@@ -71,6 +71,24 @@ func.func @fold_dq_per_axis() -> tensor<2x2xf32> {
 
 // -----
 
+// Per-axis along the last axis with int4 data and a per-axis zero point.
+// scale [0.5, 0.25, 2], zp [1, -1, 0]:
+// row0: [(1-1)*0.5, (-2+1)*0.25, 3*2] = [0, -0.25, 6]
+// row1: [(4-1)*0.5, (5+1)*0.25, -6*2] = [1.5, 1.5, -12]
+func.func @fold_dq_per_last_axis_int4_zp() -> tensor<2x3xf32> {
+  %x = onnx.Constant dense<[[1, -2, 3], [4, 5, -6]]> : tensor<2x3xi4>
+  %scale = onnx.Constant dense<[5.000000e-01, 2.500000e-01, 2.000000e+00]> : tensor<3xf32>
+  %zp = onnx.Constant dense<[1, -1, 0]> : tensor<3xi4>
+  %dq = "onnx.DequantizeLinear"(%x, %scale, %zp) {axis = 1 : si64, block_size = 0 : si64} : (tensor<2x3xi4>, tensor<3xf32>, tensor<3xi4>) -> tensor<2x3xf32>
+  return %dq : tensor<2x3xf32>
+}
+
+// CHECK-LABEL: @fold_dq_per_last_axis_int4_zp
+// CHECK-NOT: onnx.DequantizeLinear
+// CHECK: onnx.Constant dense<{{\[}}[0.000000e+00, -2.500000e-01, 6.000000e+00], [1.500000e+00, 1.500000e+00, -1.200000e+01]]> : tensor<2x3xf32>
+
+// -----
+
 // No zero point operand (None). (4-0)*0.5 = 2.
 func.func @fold_dq_no_zp() -> tensor<1xf32> {
   %x = onnx.Constant dense<[4]> : tensor<1xi8>

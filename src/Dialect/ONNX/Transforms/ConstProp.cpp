@@ -2629,8 +2629,18 @@ public:
             dqOp, "unsupported per-axis scale/zp");
     }
 
-    FloatType f64Type = rewriter.getF64Type();
     OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
+
+    // Splat x stays a lazy broadcast below.
+    if (!xElems.isSplat()) {
+      ElementsAttr dequantized = dequantizeDirect(elementsBuilder, xElems,
+          scaleElems, zpElems, axis, RankedTensorType::get(xShape, floatType));
+      rewriter.replaceOp(
+          dqOp, createReplacingConstantOp(rewriter, dqOp.getY(), dequantized));
+      return success();
+    }
+
+    FloatType f64Type = rewriter.getF64Type();
 
     // Reshape a per-axis scale/zp (1-D of length xShape[axis]) so it
     // broadcasts against x's shape; per-tensor (scalar) needs no reshape.
@@ -2673,6 +2683,70 @@ public:
   }
 
 private:
+  // y = (x - zp) * scale over [outer, axisDim, inner], one rounding per value.
+  template <BType XTag, BType YTag>
+  static void dequantizeInto(ArrayRef<CppType<XTag>> x,
+      MutableArrayRef<CppType<YTag>> y, ArrayRef<double> scales,
+      ArrayRef<double> zps, int64_t axisDim, int64_t inner) {
+    auto at = [](ArrayRef<double> v, int64_t c) {
+      return v.size() == 1 ? v[0] : v[c];
+    };
+    for (size_t i = 0, n = y.size(); i < n;) {
+      for (int64_t c = 0; c < axisDim; ++c) {
+        double s = at(scales, c), z = at(zps, c);
+        for (int64_t k = 0; k < inner; ++k, ++i) {
+          double v = static_cast<double>(static_cast<WideType<XTag>>(x[i]));
+          y[i] = WideNum::widen<BType::DOUBLE>((v - z) * s).narrow<YTag>();
+        }
+      }
+    }
+  }
+
+  // Writes the result straight into yType's element type instead of keeping
+  // the lazy generic path's f64 buffer alive.
+  static ElementsAttr dequantizeDirect(OnnxElementsAttrBuilder &builder,
+      ElementsAttr xElems, ElementsAttr scaleElems, ElementsAttr zpElems,
+      int64_t axis, ShapedType yType) {
+    static const double zero = 0.0;
+    FloatType f64 = Float64Type::get(yType.getContext());
+    ArrayBuffer<double> scales =
+        getElementsArray<double>(builder.castToFPElementType(scaleElems, f64));
+    ArrayBuffer<double> zps =
+        zpElems ? getElementsArray<double>(
+                      builder.castToFPElementType(zpElems, f64))
+                : ArrayBuffer<double>(ArrayRef<double>(zero));
+
+    int64_t axisDim = 1, inner = yType.getNumElements();
+    if (scales.get().size() > 1 || zps.get().size() > 1) {
+      axisDim = yType.getDimSize(axis);
+      inner = ShapedType::getNumElements(yType.getShape().drop_front(axis + 1));
+    }
+
+    BType yBType = btypeOfMlirType(yType.getElementType());
+    return dispatchByBType(btypeOfMlirType(xElems.getElementType()),
+        [&](auto xbt) -> ElementsAttr {
+          constexpr BType xTag = decltype(xbt)::value;
+          if constexpr (!BTypeTrait<xTag>::isInt || xTag == BType::BOOL) {
+            llvm_unreachable("DequantizeLinear input must be an integer");
+          } else {
+            ArrayBuffer<CppType<xTag>> x =
+                getElementsArray<CppType<xTag>>(xElems);
+            return dispatchByBType(yBType, [&](auto ybt) -> ElementsAttr {
+              constexpr BType yTag = decltype(ybt)::value;
+              if constexpr (!BTypeTrait<yTag>::isFloat) {
+                llvm_unreachable("DequantizeLinear output must be float");
+              } else {
+                return builder.fromArray<CppType<yTag>>(
+                    yType, [&](MutableArrayRef<CppType<yTag>> y) {
+                      dequantizeInto<xTag, yTag>(
+                          x.get(), y, scales.get(), zps.get(), axisDim, inner);
+                    });
+              }
+            });
+          }
+        });
+  }
+
   bool foldWeights;
 };
 
