@@ -1,4 +1,4 @@
-// RUN: onnx-mlir-opt --unsafe-math-optimizations=false --canonicalize --constprop-onnx --canonicalize %s --split-input-file | FileCheck %s
+// RUN: onnx-mlir-opt --unsafe-fp-math-optimizations=false --canonicalize --constprop-onnx --canonicalize %s --split-input-file | FileCheck %s
 
 func.func @signed_lower() -> tensor<2xi32> {
   %x = onnx.Constant dense<[5, 2147483647]> : tensor<2xi32>

@@ -82,7 +82,9 @@ extern std::vector<std::string> functionsToDecompose;         // common for both
 extern std::string opsForCall;                                // common for both
 extern bool disableKrnlOpFusion;                              // common for both
 extern bool disableQuantZeroPoint;                            // common for both
-extern bool enableUnsafeMathOptimizations;                    // common for both
+extern bool enableUnsafeFPMathOptimizations;                  // common for both
+extern bool enableUnsafeQuantizationOptimizations;            // common for both
+extern bool enableApproximateLpPoolDecomposition;             // common for both
 extern bool enableQDQDataMovementCanonicalization;            // common for both
 extern bool enableKrnlBufferReuse;                            // common for both
 extern bool enableSafeCodeGen;                                // common for both

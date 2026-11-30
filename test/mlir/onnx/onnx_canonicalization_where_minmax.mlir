@@ -1,5 +1,5 @@
-// RUN: onnx-mlir-opt --unsafe-math-optimizations=false --canonicalize="test-convergence=true" %s --split-input-file | FileCheck %s
-// RUN: onnx-mlir-opt --unsafe-math-optimizations=true --canonicalize="test-convergence=true" %s --split-input-file | FileCheck %s --check-prefix=UNSAFE
+// RUN: onnx-mlir-opt --unsafe-fp-math-optimizations=false --canonicalize="test-convergence=true" %s --split-input-file | FileCheck %s
+// RUN: onnx-mlir-opt --unsafe-fp-math-optimizations=true --canonicalize="test-convergence=true" %s --split-input-file | FileCheck %s --check-prefix=UNSAFE
 
 func.func @greaterorequal_input_true(%x: tensor<2xi32>) -> tensor<2xi32> {
   %c = onnx.Constant dense<3> : tensor<1xi32>

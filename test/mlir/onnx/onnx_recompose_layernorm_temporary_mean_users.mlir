@@ -1,4 +1,4 @@
-// RUN: onnx-mlir-opt --onnx-hybrid-transform="decomposition=false" --canonicalize-with-rn %s | FileCheck %s
+// RUN: onnx-mlir-opt --unsafe-fp-math-optimizations=true --onnx-hybrid-transform="decomposition=false" --canonicalize-with-rn %s | FileCheck %s
 
 // Temporary squared-mean users must not force an RMSNorm fallback.
 func.func @singleton_moments(%x: tensor<1x512xf32>) -> tensor<1x512xf32> {

@@ -1,10 +1,10 @@
 // Copyright 2026 Advanced Micro Devices, Inc. or its affiliates
-// RUN: onnx-mlir-opt --unsafe-math-optimizations=false --shape-inference --canonicalize="test-convergence=true" --shape-inference --cse %s -split-input-file -verify-diagnostics | FileCheck %s
+// RUN: onnx-mlir-opt --unsafe-quantization-optimizations=false --unsafe-fp-math-optimizations=true --enable-approximate-lppool-decomposition=true --shape-inference --canonicalize="test-convergence=true" --shape-inference --cse %s -split-input-file -verify-diagnostics | FileCheck %s
 
 // -----
 
 // Negative: variant with none bias.
-func.func @test_fuse_add_conv_qdq_null_bias_unsafe_math_off(%arg0 : tensor<1x1x4x4xf32>, %arg1 : tensor<8x1x3x3xf32>) -> tensor<1x8x4x4xf32> {
+func.func @test_fuse_add_conv_qdq_null_bias_unsafe_quantization_off(%arg0 : tensor<1x1x4x4xf32>, %arg1 : tensor<8x1x3x3xf32>) -> tensor<1x8x4x4xf32> {
     %cst = "onnx.NoValue"() {value} : () -> none
     %scale = onnx.Constant dense<0.5> : tensor<f32>
     %zp = onnx.Constant dense<0> : tensor<i8>
@@ -19,7 +19,7 @@ func.func @test_fuse_add_conv_qdq_null_bias_unsafe_math_off(%arg0 : tensor<1x1x4
     onnx.Return %3 : tensor<1x8x4x4xf32>
 }
 
-// CHECK-LABEL:  func.func @test_fuse_add_conv_qdq_null_bias_unsafe_math_off
+// CHECK-LABEL:  func.func @test_fuse_add_conv_qdq_null_bias_unsafe_quantization_off
 // CHECK:           [[CONV_:%.+]] = "onnx.Conv"({{.*}}, {{.*}}, {{.*}}) {{.*}}: (tensor<1x1x4x4xf32>, tensor<8x1x3x3xf32>, none) -> tensor<{{.*}}>
 // CHECK:           [[Q_:%.+]] = "onnx.QuantizeLinear"([[CONV_]], {{.*}}, {{.*}})
 // CHECK:           [[DQ_:%.+]] = "onnx.DequantizeLinear"([[Q_]], {{.*}}, {{.*}})
@@ -29,7 +29,7 @@ func.func @test_fuse_add_conv_qdq_null_bias_unsafe_math_off(%arg0 : tensor<1x1x4
 // -----
 
 // Negative: variant with zero bias.
-func.func @test_fuse_add_conv_qdq_zero_bias_unsafe_math_off(%arg0 : tensor<1x3x4x4xf32>, %arg1 : tensor<3x3x1x1xf32>) -> tensor<1x3x4x4xf32> {
+func.func @test_fuse_add_conv_qdq_zero_bias_unsafe_quantization_off(%arg0 : tensor<1x3x4x4xf32>, %arg1 : tensor<3x3x1x1xf32>) -> tensor<1x3x4x4xf32> {
     %bq = onnx.Constant dense<0> : tensor<3xi8>
     %bias_scale = onnx.Constant dense<2.000000e+00> : tensor<f32>
     %bias_zp = onnx.Constant dense<0> : tensor<i8>
@@ -47,7 +47,7 @@ func.func @test_fuse_add_conv_qdq_zero_bias_unsafe_math_off(%arg0 : tensor<1x3x4
     onnx.Return %3 : tensor<1x3x4x4xf32>
 }
 
-// CHECK-LABEL:  func.func @test_fuse_add_conv_qdq_zero_bias_unsafe_math_off
+// CHECK-LABEL:  func.func @test_fuse_add_conv_qdq_zero_bias_unsafe_quantization_off
 // CHECK:           [[CONV_:%.+]] = "onnx.Conv"({{.*}}, {{.*}}, {{.*}}) {{.*}}: (tensor<1x3x4x4xf32>, tensor<3x3x1x1xf32>, tensor<3xf32>) -> tensor<{{.*}}>
 // CHECK:           [[Q_:%.+]] = "onnx.QuantizeLinear"([[CONV_]], {{.*}}, {{.*}})
 // CHECK:           [[DQ_:%.+]] = "onnx.DequantizeLinear"([[Q_]], {{.*}}, {{.*}})

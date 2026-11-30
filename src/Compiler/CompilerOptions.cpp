@@ -47,7 +47,9 @@ std::vector<std::string> functionsToDecompose;         // common for both
 std::string opsForCall;                                // common for both
 bool disableKrnlOpFusion;                              // common for both
 bool disableQuantZeroPoint;                            // common for both
-bool enableUnsafeMathOptimizations;                    // common for both
+bool enableUnsafeFPMathOptimizations;                  // common for both
+bool enableUnsafeQuantizationOptimizations;            // common for both
+bool enableApproximateLpPoolDecomposition;             // common for both
 bool enableQDQDataMovementCanonicalization;            // common for both
 bool enableKrnlBufferReuse;                            // common for both
 std::string onnxTransformOptions;                      // onnx-mlir only
@@ -279,15 +281,28 @@ static llvm::cl::opt<bool, true> disable_quantization_zero_point(
     llvm::cl::location(disableQuantZeroPoint), llvm::cl::init(false),
     llvm::cl::cat(OnnxMlirCommonOptions));
 
-static llvm::cl::opt<bool, true> enableUnsafeMathOptimizationsOpt(
-    "unsafe-math-optimizations",
+static llvm::cl::opt<bool, true> enableUnsafeFPMathOptimizationsOpt(
+    "unsafe-fp-math-optimizations",
     llvm::cl::desc(
-        "Enable ONNX-level optimizations that may not be fully numerically "
-        "equivalent due to continuous to quantized conversion (like "
-        "quantization operations or floating-point arithmetic) "
-        "(default=true)."),
-    llvm::cl::location(enableUnsafeMathOptimizations), llvm::cl::init(true),
+        "Enable floating-point rewrites that may change rounding, exceptional "
+        "values, or real-arithmetic domains (default=true)."),
+    llvm::cl::location(enableUnsafeFPMathOptimizations), llvm::cl::init(true),
     llvm::cl::cat(OnnxMlirCommonOptions));
+
+static llvm::cl::opt<bool, true> enableUnsafeQuantizationOptimizationsOpt(
+    "unsafe-quantization-optimizations",
+    llvm::cl::desc("Enable rewrites that may change quantization rounding "
+                   "(default=true)."),
+    llvm::cl::location(enableUnsafeQuantizationOptimizations),
+    llvm::cl::init(true), llvm::cl::cat(OnnxMlirCommonOptions));
+
+static llvm::cl::opt<bool, true> enableApproximateLpPoolDecompositionOpt(
+    "enable-approximate-lppool-decomposition",
+    llvm::cl::desc(
+        "Decompose LpPool through AveragePool and volume scaling, allowing "
+        "reduced-precision errors and overflow (default=false)."),
+    llvm::cl::location(enableApproximateLpPoolDecomposition),
+    llvm::cl::init(false), llvm::cl::cat(OnnxMlirCommonOptions));
 
 static llvm::cl::opt<bool, true> enableQDQDataMovementCanonicalizationOpt(
     "enable-qdq-data-movement-canonicalization",

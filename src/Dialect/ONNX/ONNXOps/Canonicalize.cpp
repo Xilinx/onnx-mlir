@@ -59,8 +59,10 @@
 // Populated by configureBatchNormCanonicalization().
 static bool disableBatchNormDecompose = false;
 
-// Populated by configureUnsafeMathCanonicalization().
-static bool enableUnsafeMath = true;
+// Populated by configureUnsafeOptimizations().
+static bool enableUnsafeFPMath = true;
+static bool enableUnsafeQuantization = true;
+static bool enableApproximateLpPool = false;
 
 // Populated by configureReshapeCanonicalization().
 static bool enableReshapeCanonicalization = true;
@@ -5727,7 +5729,7 @@ struct WhereToMinMaxPattern : public OpRewritePattern<ONNXWhereOp> {
           (input != trueValue && input != falseValue))
         return DenseElementsAttr{};
       // Float rewrites are not unconditionally safe due to NaN propagation.
-      return getScalarClipBound(bound, input, enableUnsafeMath);
+      return getScalarClipBound(bound, input, enableUnsafeFPMath);
     };
 
     auto bound = getBoundForSelectedInput(lhs, rhs);
@@ -5741,7 +5743,7 @@ struct WhereToMinMaxPattern : public OpRewritePattern<ONNXWhereOp> {
     const bool inputOnTrueBranch = trueValue == input;
     Value selectedValue = inputOnTrueBranch ? falseValue : trueValue;
     auto selectedBound =
-        getScalarClipBound(selectedValue, input, enableUnsafeMath);
+        getScalarClipBound(selectedValue, input, enableUnsafeFPMath);
     if (!selectedBound || selectedBound != bound)
       return failure();
 
@@ -5788,7 +5790,7 @@ struct ElideEmptyDeferredFoldable
 
 // In real arithmetic, max(E[X^2] - E[X]^2, 0) equals E[(X - E[X])^2].
 // This changes rounding and exceptional-value behavior, so it requires unsafe
-// math.
+// math. Reuse an existing centered subtraction to avoid adding computation.
 // Example (both means reduce axis 1 with keepdims=1):
 //   mean = ReduceMean(X)
 //   max(ReduceMean(X * X) - mean * mean, 0)
@@ -5909,6 +5911,11 @@ struct CenteredVariancePattern : public OpRewritePattern<ONNXMaxOp> {
       return rewriter.notifyMatchFailure(
           op, "second moment and subtraction must be in the same block");
 
+    auto existing = findCenteredSub(meanInfo.input, mean, sub);
+    if (!existing)
+      return rewriter.notifyMatchFailure(
+          op, "no existing centered subtraction to reuse");
+
     Location loc =
         rewriter.getFusedLoc({op.getLoc(), sub.getLoc(), meanSquare.getLoc(),
             square.getLoc(), secondMoment.getLoc(), mean.getLoc()});
@@ -5916,18 +5923,13 @@ struct CenteredVariancePattern : public OpRewritePattern<ONNXMaxOp> {
     // computation before the subtraction, where both statistics are available.
     rewriter.setInsertionPoint(sub);
     MultiDialectBuilder<OnnxBuilder> create(rewriter, loc);
-    Value centered;
-    if (auto existing = findCenteredSub(meanInfo.input, mean, sub)) {
-      // Both operands dominate the variance, so a later subtraction can move.
-      if (sub->isBeforeInBlock(existing))
-        rewriter.moveOpBefore(existing, sub);
-      rewriter.modifyOpInPlace(existing, [&] {
-        existing->setLoc(rewriter.getFusedLoc({existing.getLoc(), loc}));
-      });
-      centered = existing.getResult();
-    } else {
-      centered = create.onnx.sub(meanInfo.input, mean);
-    }
+    // Both operands dominate the variance, so a later subtraction can move.
+    if (sub->isBeforeInBlock(existing))
+      rewriter.moveOpBefore(existing, sub);
+    rewriter.modifyOpInPlace(existing, [&] {
+      existing->setLoc(rewriter.getFusedLoc({existing.getLoc(), loc}));
+    });
+    Value centered = existing.getResult();
     Value centeredSquare = create.onnx.mul(centered, centered);
     rewriter.moveOpBefore(centeredMean, sub);
     rewriter.modifyOpInPlace(centeredMean, [&] {
@@ -6003,7 +6005,7 @@ void ONNXAddOp::getCanonicalizationPatterns(
   results.insert<FuseGemmFollowedByAddition>(context);
   results.insert<FuseAddConvPattern>(context);
   results.insert<FuseAddConvNullBiasPattern>(context);
-  if (enableUnsafeMath) {
+  if (enableUnsafeQuantization) {
     results.insert<FuseAddConvQDQBiasPattern>(context);
   }
   results.insert<BinaryOpBroadcastAxisPattern<ONNXAddOp>>(context);
@@ -6155,7 +6157,7 @@ void ONNXEqualOp::getCanonicalizationPatterns(
 void ONNXExpOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   // Exp/Log cancellation assumes real arithmetic, including its domain.
-  if (enableUnsafeMath)
+  if (enableUnsafeFPMath)
     results.insert<SimplifyUnaryChainPattern<ONNXExpOp, ONNXLogOp,
         UnaryChainKeep::None, FloatElementType>>(context);
 }
@@ -6248,7 +6250,7 @@ void ONNXLessOp::getCanonicalizationPatterns(
 /// on the ONNXLogOp.
 void ONNXLogOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
-  if (enableUnsafeMath)
+  if (enableUnsafeFPMath)
     results.insert<SimplifyUnaryChainPattern<ONNXLogOp, ONNXExpOp,
         UnaryChainKeep::None, FloatElementType>>(context);
 }
@@ -6272,7 +6274,7 @@ void ONNXMaxOp::getCanonicalizationPatterns(
   results.insert<SingleOperandMinMaxPattern<ONNXMaxOp>>(context);
   results.insert<NormalizeMinMaxPattern<ONNXMaxOp>>(context);
   results.insert<PropagateReshapeThroughBinaryOpPattern<ONNXMaxOp>>(context);
-  if (enableUnsafeMath)
+  if (enableUnsafeFPMath)
     results.insert<CenteredVariancePattern>(context);
 }
 
@@ -6702,12 +6704,16 @@ void onnx_mlir::configureBatchNormCanonicalization(
   disableBatchNormDecompose = disableBatchNormDecomposeOption;
 }
 
-void onnx_mlir::configureUnsafeMathCanonicalization(
-    bool enableUnsafeMathOptimizations) {
-  enableUnsafeMath = enableUnsafeMathOptimizations;
+void onnx_mlir::configureUnsafeOptimizations(
+    bool enableFP, bool enableQuantization, bool enableLpPool) {
+  enableUnsafeFPMath = enableFP;
+  enableUnsafeQuantization = enableQuantization;
+  enableApproximateLpPool = enableLpPool;
 }
 
-bool onnx_mlir::isUnsafeMathEnabled() { return enableUnsafeMath; }
+bool onnx_mlir::isApproximateLpPoolDecompositionEnabled() {
+  return enableApproximateLpPool;
+}
 
 void onnx_mlir::configureReshapeCanonicalization(bool enable) {
   enableReshapeCanonicalization = enable;
