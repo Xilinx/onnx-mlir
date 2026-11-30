@@ -3728,9 +3728,22 @@ public:
 
     // The condition may broadcast x to a larger shape.
     auto xType = dyn_cast<RankedTensorType>(x.getType());
-    if (!xType || !xType.hasStaticShape() || xType != whereOp.getType())
+    auto resultType = dyn_cast<RankedTensorType>(whereOp.getType());
+    if (!xType || !resultType || !xType.hasStaticShape() ||
+        !resultType.hasStaticShape() ||
+        xType.getElementType() != resultType.getElementType() ||
+        xType.getRank() > resultType.getRank())
       return rewriter.notifyMatchFailure(
-          whereOp, "branch and result must have identical static types");
+          whereOp, "branch and result must have compatible static types");
+
+    if (xType != resultType) {
+      if (isInQuantizedDomain(whereOp, whereOp.getResult()))
+        return rewriter.notifyMatchFailure(
+            whereOp, "broadcasting quantized types is not supported");
+      onnx_mlir::OnnxBuilder create(rewriter, whereOp.getLoc());
+      x = create.expand(
+          resultType, x, create.constantInt64(resultType.getShape()));
+    }
 
     rewriter.replaceOp(whereOp, x);
     return success();
