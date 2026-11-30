@@ -772,10 +772,10 @@ def MulConstAssociative4 : NamedPat<"MulConstAssociative4",
 
 // mul(add(x, b), a) -> add(mul(x, a), mul(a, b)).
 // mul(a, b) is folded to a single constant by MulConstProp.
-// Not applied when x is a Conv/MatMul/Gemm: the Add is then a bias that
-// downstream fusion folds into x, and distributing the Mul over it would
-// separate the bias from x (cf. the OpIsUnlikelyToBeFusedWithBias guards on the
-// Add associativity rules above).
+// Not applied when x is a Conv/MatMul/Gemm, or a last-axis Slice of a
+// MatMul/Gemm (fused QKV): the Add is then a bias that downstream fusion folds
+// into x, and distributing the Mul over it would separate the bias from x (cf.
+// the OpIsUnlikelyToBeFusedWithBias guards on the Add associativity rules above).
 def MulAddConstDistributive : NamedPat<"MulAddConstDistributive",
   // From mul(add(x, b), a) where a, b are constants.
   (ONNXMulOp
