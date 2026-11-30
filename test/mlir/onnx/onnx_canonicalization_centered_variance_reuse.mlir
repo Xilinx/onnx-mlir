@@ -1,4 +1,4 @@
-// RUN: onnx-mlir-opt --unsafe-math-optimizations=true --canonicalize-with-rn %s --split-input-file | FileCheck %s
+// RUN: onnx-mlir-opt --unsafe-fp-math-optimizations=true --canonicalize-with-rn %s --split-input-file | FileCheck %s
 
 // Reuse an earlier centered subtraction while preserving its shared users.
 func.func @earlier(%x: tensor<2x4xf32>) -> (tensor<2x1xf32>, tensor<2x4xf32>, tensor<2x4xf32>) {

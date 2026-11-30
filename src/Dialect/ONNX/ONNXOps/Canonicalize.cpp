@@ -59,8 +59,10 @@
 // Populated by configureBatchNormCanonicalization().
 static bool disableBatchNormDecompose = false;
 
-// Populated by configureUnsafeMathCanonicalization().
-static bool enableUnsafeMath = true;
+// Populated by configureUnsafeOptimizations().
+static bool enableUnsafeFPMath = true;
+static bool enableUnsafeQuantization = true;
+static bool enableApproximateLpPool = false;
 
 // Populated by configureReshapeCanonicalization().
 static bool enableReshapeCanonicalization = true;
@@ -5727,7 +5729,7 @@ struct WhereToMinMaxPattern : public OpRewritePattern<ONNXWhereOp> {
           (input != trueValue && input != falseValue))
         return DenseElementsAttr{};
       // Float rewrites are not unconditionally safe due to NaN propagation.
-      return getScalarClipBound(bound, input, enableUnsafeMath);
+      return getScalarClipBound(bound, input, enableUnsafeFPMath);
     };
 
     auto bound = getBoundForSelectedInput(lhs, rhs);
@@ -5741,7 +5743,7 @@ struct WhereToMinMaxPattern : public OpRewritePattern<ONNXWhereOp> {
     const bool inputOnTrueBranch = trueValue == input;
     Value selectedValue = inputOnTrueBranch ? falseValue : trueValue;
     auto selectedBound =
-        getScalarClipBound(selectedValue, input, enableUnsafeMath);
+        getScalarClipBound(selectedValue, input, enableUnsafeFPMath);
     if (!selectedBound || selectedBound != bound)
       return failure();
 
@@ -6003,7 +6005,7 @@ void ONNXAddOp::getCanonicalizationPatterns(
   results.insert<FuseGemmFollowedByAddition>(context);
   results.insert<FuseAddConvPattern>(context);
   results.insert<FuseAddConvNullBiasPattern>(context);
-  if (enableUnsafeMath) {
+  if (enableUnsafeQuantization) {
     results.insert<FuseAddConvQDQBiasPattern>(context);
   }
   results.insert<BinaryOpBroadcastAxisPattern<ONNXAddOp>>(context);
@@ -6155,7 +6157,7 @@ void ONNXEqualOp::getCanonicalizationPatterns(
 void ONNXExpOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   // Exp/Log cancellation assumes real arithmetic, including its domain.
-  if (enableUnsafeMath)
+  if (enableUnsafeFPMath)
     results.insert<SimplifyUnaryChainPattern<ONNXExpOp, ONNXLogOp,
         UnaryChainKeep::None, FloatElementType>>(context);
 }
@@ -6248,7 +6250,7 @@ void ONNXLessOp::getCanonicalizationPatterns(
 /// on the ONNXLogOp.
 void ONNXLogOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
-  if (enableUnsafeMath)
+  if (enableUnsafeFPMath)
     results.insert<SimplifyUnaryChainPattern<ONNXLogOp, ONNXExpOp,
         UnaryChainKeep::None, FloatElementType>>(context);
 }
@@ -6272,7 +6274,7 @@ void ONNXMaxOp::getCanonicalizationPatterns(
   results.insert<SingleOperandMinMaxPattern<ONNXMaxOp>>(context);
   results.insert<NormalizeMinMaxPattern<ONNXMaxOp>>(context);
   results.insert<PropagateReshapeThroughBinaryOpPattern<ONNXMaxOp>>(context);
-  if (enableUnsafeMath)
+  if (enableUnsafeFPMath)
     results.insert<CenteredVariancePattern>(context);
 }
 
@@ -6702,12 +6704,16 @@ void onnx_mlir::configureBatchNormCanonicalization(
   disableBatchNormDecompose = disableBatchNormDecomposeOption;
 }
 
-void onnx_mlir::configureUnsafeMathCanonicalization(
-    bool enableUnsafeMathOptimizations) {
-  enableUnsafeMath = enableUnsafeMathOptimizations;
+void onnx_mlir::configureUnsafeOptimizations(
+    bool enableFP, bool enableQuantization, bool enableLpPool) {
+  enableUnsafeFPMath = enableFP;
+  enableUnsafeQuantization = enableQuantization;
+  enableApproximateLpPool = enableLpPool;
 }
 
-bool onnx_mlir::isUnsafeMathEnabled() { return enableUnsafeMath; }
+bool onnx_mlir::isApproximateLpPoolDecompositionEnabled() {
+  return enableApproximateLpPool;
+}
 
 void onnx_mlir::configureReshapeCanonicalization(bool enable) {
   enableReshapeCanonicalization = enable;

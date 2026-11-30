@@ -1,5 +1,5 @@
-// RUN: onnx-mlir-opt --unsafe-math-optimizations=true --canonicalize-with-rn --canonicalize="test-convergence=true" --cse %s --split-input-file | FileCheck %s --check-prefixes=CHECK,UNSAFE
-// RUN: onnx-mlir-opt --unsafe-math-optimizations=false --canonicalize="test-convergence=true" --cse %s --split-input-file | FileCheck %s --check-prefix=STRICT
+// RUN: onnx-mlir-opt --unsafe-fp-math-optimizations=true --canonicalize-with-rn --canonicalize="test-convergence=true" --cse %s --split-input-file | FileCheck %s --check-prefixes=CHECK,UNSAFE
+// RUN: onnx-mlir-opt --unsafe-fp-math-optimizations=false --unsafe-quantization-optimizations=true --enable-approximate-lppool-decomposition=true --canonicalize="test-convergence=true" --cse %s --split-input-file | FileCheck %s --check-prefix=STRICT
 
 func.func @direct(%x: tensor<1x512x256xf32>, %y: tensor<1x512x256xf32>) -> tensor<1x1x256xf32> {
   %axes = onnx.Constant dense<1> : tensor<1xi64>

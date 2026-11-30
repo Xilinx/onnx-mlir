@@ -59,7 +59,9 @@ void addONNXToMLIRPasses(mlir::PassManager &pm, bool targetCPU,
       opts.enableReluHardSigmoidRecomposition;
 
   configureBatchNormCanonicalization(opts.disableBatchNormDecompose);
-  configureUnsafeMathCanonicalization(opts.enableUnsafeMathOptimizations);
+  configureUnsafeOptimizations(opts.enableUnsafeFPMathOptimizations,
+      opts.enableUnsafeQuantizationOptimizations,
+      opts.enableApproximateLpPoolDecomposition);
   configureReshapeCanonicalization(opts.enableReshapeCanonicalization);
   configurePositiveAxisCanonicalization(
       opts.enablePositiveAxisCanonicalization);

@@ -1,4 +1,4 @@
-// RUN: onnx-mlir-opt --canonicalize-with-rn --recompose-onnx --canonicalize-with-rn %s --split-input-file | FileCheck %s
+// RUN: onnx-mlir-opt --unsafe-fp-math-optimizations=true --canonicalize-with-rn --recompose-onnx --canonicalize-with-rn %s --split-input-file | FileCheck %s
 
 // Axis-1 normalization with reshaped moments and constant affine parameters.
 func.func @reshaped_moments(%input: tensor<1x2048x64xf32>) -> tensor<1x512x256x1xf32> {

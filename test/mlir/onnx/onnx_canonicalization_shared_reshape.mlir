@@ -1,4 +1,4 @@
-// RUN: onnx-mlir-opt --unsafe-math-optimizations=false --canonicalize="test-convergence=true" %s --split-input-file | FileCheck %s
+// RUN: onnx-mlir-opt --unsafe-fp-math-optimizations=false --canonicalize="test-convergence=true" %s --split-input-file | FileCheck %s
 
 func.func @shared_reshape(%x: tensor<2x3xf32>, %y: tensor<2x3xf32>) -> tensor<6xf32> {
   %shape = onnx.Constant dense<6> : tensor<1xi64>

@@ -67,12 +67,12 @@ void configureConstPropMaxTileFoldSize(int64_t maxTileFoldSize);
 // To configure whether BatchNorm decomposition is disabled in canonicalization.
 void configureBatchNormCanonicalization(bool disableBatchNormDecompose);
 
-// Configure patterns that are not numerically safe.
-void configureUnsafeMathCanonicalization(bool enableUnsafeMathOptimizations);
+// Configure independent permissions for FP, quantization, and LpPool rewrites.
+void configureUnsafeOptimizations(
+    bool enableFP, bool enableQuantization, bool enableLpPool);
 
-// True when --unsafe-math-optimizations is on. Rewrites that change the order
-// or precision of floating-point arithmetic ask this before they fire.
-bool isUnsafeMathEnabled();
+// Return whether approximate LpPool decomposition is enabled.
+bool isApproximateLpPoolDecompositionEnabled();
 
 // Configure whether Flatten/Squeeze/Unsqueeze-to-Reshape canonicalization is
 // enabled.
