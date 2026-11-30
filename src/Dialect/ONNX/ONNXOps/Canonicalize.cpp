@@ -3716,6 +3716,42 @@ public:
 // Rewrite pattern for Where
 // =============================================================================
 
+// Simplify Where(p, x, x) -> x
+class RemoveWhereIdenticalBranchesPattern
+    : public OpRewritePattern<ONNXWhereOp> {
+public:
+  using OpRewritePattern<ONNXWhereOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXWhereOp whereOp, PatternRewriter &rewriter) const override {
+    Value x = whereOp.getX();
+    if (x != whereOp.getY())
+      return failure();
+
+    // The condition may broadcast x to a larger shape.
+    auto xType = dyn_cast<RankedTensorType>(x.getType());
+    auto resultType = dyn_cast<RankedTensorType>(whereOp.getType());
+    if (!xType || !resultType || !xType.hasStaticShape() ||
+        !resultType.hasStaticShape() ||
+        xType.getElementType() != resultType.getElementType() ||
+        xType.getRank() > resultType.getRank())
+      return rewriter.notifyMatchFailure(
+          whereOp, "branch and result must have compatible static types");
+
+    if (xType != resultType) {
+      if (isInQuantizedDomain(whereOp, whereOp.getResult()))
+        return rewriter.notifyMatchFailure(
+            whereOp, "broadcasting quantized types is not supported");
+      onnx_mlir::OnnxBuilder create(rewriter, whereOp.getLoc());
+      x = create.expand(
+          resultType, x, create.constantInt64(resultType.getShape()));
+    }
+
+    rewriter.replaceOp(whereOp, x);
+    return success();
+  }
+};
+
 class RemoveWhereConstantConditionPattern
     : public OpRewritePattern<ONNXWhereOp> {
 public:
@@ -6663,6 +6699,7 @@ void ONNXXorOp::getCanonicalizationPatterns(
 void ONNXWhereOp::getCanonicalizationPatterns(
     RewritePatternSet &result, MLIRContext *context) {
   result.insert<WhereToMinMaxPattern>(context);
+  result.insert<RemoveWhereIdenticalBranchesPattern>(context);
   result.insert<RemoveWhereConstantConditionPattern>(context);
   result.insert<RemoveWhereEqualPattern>(context);
   result.insert<NotWhereOptPattern>(context);
