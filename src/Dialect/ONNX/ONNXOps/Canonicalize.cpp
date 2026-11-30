@@ -3714,6 +3714,29 @@ public:
 // Rewrite pattern for Where
 // =============================================================================
 
+// Simplify Where(p, x, x) -> x
+class RemoveWhereIdenticalBranchesPattern
+    : public OpRewritePattern<ONNXWhereOp> {
+public:
+  using OpRewritePattern<ONNXWhereOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXWhereOp whereOp, PatternRewriter &rewriter) const override {
+    Value x = whereOp.getX();
+    if (x != whereOp.getY())
+      return failure();
+
+    // The condition may broadcast x to a larger shape.
+    auto xType = dyn_cast<RankedTensorType>(x.getType());
+    if (!xType || !xType.hasStaticShape() || xType != whereOp.getType())
+      return rewriter.notifyMatchFailure(
+          whereOp, "branch and result must have identical static types");
+
+    rewriter.replaceOp(whereOp, x);
+    return success();
+  }
+};
+
 class RemoveWhereConstantConditionPattern
     : public OpRewritePattern<ONNXWhereOp> {
 public:
@@ -6661,6 +6684,7 @@ void ONNXXorOp::getCanonicalizationPatterns(
 void ONNXWhereOp::getCanonicalizationPatterns(
     RewritePatternSet &result, MLIRContext *context) {
   result.insert<WhereToMinMaxPattern>(context);
+  result.insert<RemoveWhereIdenticalBranchesPattern>(context);
   result.insert<RemoveWhereConstantConditionPattern>(context);
   result.insert<RemoveWhereEqualPattern>(context);
   result.insert<NotWhereOptPattern>(context);
