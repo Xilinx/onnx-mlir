@@ -1,6 +1,7 @@
 // RUN: onnx-mlir-opt --unsafe-fp-math-optimizations=true --canonicalize-with-rn --canonicalize="test-convergence=true" --cse %s --split-input-file | FileCheck %s --check-prefixes=CHECK,UNSAFE
 // RUN: onnx-mlir-opt --unsafe-fp-math-optimizations=false --unsafe-quantization-optimizations=true --enable-approximate-lppool-decomposition=true --canonicalize="test-convergence=true" --cse %s --split-input-file | FileCheck %s --check-prefix=STRICT
 
+// Standalone variance must not introduce a full-size centered subtraction.
 func.func @direct(%x: tensor<1x512x256xf32>, %y: tensor<1x512x256xf32>) -> tensor<1x1x256xf32> {
   %axes = onnx.Constant dense<1> : tensor<1xi64>
   %zero = onnx.Constant dense<0.0> : tensor<f32>
@@ -15,12 +16,13 @@ func.func @direct(%x: tensor<1x512x256xf32>, %y: tensor<1x512x256xf32>) -> tenso
 
 // CHECK-LABEL:  func.func @direct(
 // CHECK-SAME:   [[PARAM_0_:%.+]]: tensor<1x512x256xf32>, [[PARAM_1_:%.+]]: tensor<1x512x256xf32>) -> tensor<1x1x256xf32> {
-// UNSAFE:           [[VAR_0_:%.+]] = onnx.Constant dense<1> : tensor<1xi64>
-// UNSAFE:           [[VAR_1_:%.+]] = "onnx.ReduceMean"([[PARAM_0_]], [[VAR_0_]]) {keepdims = 1 : si64, noop_with_empty_axes = 1 : si64} : (tensor<1x512x256xf32>, tensor<1xi64>) -> tensor<1x1x256xf32>
-// UNSAFE:           [[VAR_2_:%.+]] = "onnx.Sub"([[PARAM_0_]], [[VAR_1_]]) : (tensor<1x512x256xf32>, tensor<1x1x256xf32>) -> tensor<1x512x256xf32>
-// UNSAFE:           [[VAR_3_:%.+]] = "onnx.Mul"([[VAR_2_]], [[VAR_2_]]) : (tensor<1x512x256xf32>, tensor<1x512x256xf32>) -> tensor<1x512x256xf32>
-// UNSAFE:           [[VAR_4_:%.+]] = "onnx.ReduceMean"([[VAR_3_]], [[VAR_0_]]) {keepdims = 1 : si64, noop_with_empty_axes = 1 : si64} : (tensor<1x512x256xf32>, tensor<1xi64>) -> tensor<1x1x256xf32>
-// UNSAFE:           return [[VAR_4_]] : tensor<1x1x256xf32>
+// UNSAFE:           [[SQUARE:%.+]] = "onnx.Mul"([[PARAM_0_]], [[PARAM_0_]])
+// UNSAFE:           [[SECOND:%.+]] = "onnx.ReduceMean"([[SQUARE]],
+// UNSAFE:           [[MEAN:%.+]] = "onnx.ReduceMean"([[PARAM_0_]],
+// UNSAFE:           [[MEAN_SQUARE:%.+]] = "onnx.Mul"([[MEAN]], [[MEAN]])
+// UNSAFE:           [[VARIANCE:%.+]] = "onnx.Sub"([[SECOND]], [[MEAN_SQUARE]])
+// UNSAFE:           [[CLAMP:%.+]] = "onnx.Max"([[VARIANCE]],
+// UNSAFE:           return [[CLAMP]] : tensor<1x1x256xf32>
 // UNSAFE:         }
 // STRICT-LABEL: func.func @direct(
 // STRICT-NOT: func.func
@@ -29,7 +31,7 @@ func.func @direct(%x: tensor<1x512x256xf32>, %y: tensor<1x512x256xf32>) -> tenso
 
 // -----
 
-func.func @singleton_reshape(%x: tensor<1x512x256xf32>, %y: tensor<1x512x256xf32>) -> tensor<1x256xf32> {
+func.func @singleton_reshape(%x: tensor<1x512x256xf32>, %y: tensor<1x512x256xf32>) -> (tensor<1x256xf32>, tensor<1x512x256xf32>) {
   %axes = onnx.Constant dense<1> : tensor<1xi64>
   %zero = onnx.Constant dense<0.0> : tensor<f32>
   %shape = onnx.Constant dense<[1, 256]> : tensor<2xi64>
@@ -38,14 +40,15 @@ func.func @singleton_reshape(%x: tensor<1x512x256xf32>, %y: tensor<1x512x256xf32
   %mean = "onnx.ReduceMean"(%x, %axes) {keepdims = 1 : si64, noop_with_empty_axes = 1 : si64} : (tensor<1x512x256xf32>, tensor<1xi64>) -> tensor<1x1x256xf32>
   %second_r = "onnx.Reshape"(%second, %shape) {allowzero = 0 : si64} : (tensor<1x1x256xf32>, tensor<2xi64>) -> tensor<1x256xf32>
   %mean_r = "onnx.Reshape"(%mean, %shape) {allowzero = 0 : si64} : (tensor<1x1x256xf32>, tensor<2xi64>) -> tensor<1x256xf32>
+  %centered = "onnx.Sub"(%x, %mean) : (tensor<1x512x256xf32>, tensor<1x1x256xf32>) -> tensor<1x512x256xf32>
   %mean_square = "onnx.Mul"(%mean_r, %mean_r) : (tensor<1x256xf32>, tensor<1x256xf32>) -> tensor<1x256xf32>
   %variance = "onnx.Sub"(%second_r, %mean_square) : (tensor<1x256xf32>, tensor<1x256xf32>) -> tensor<1x256xf32>
   %clamp = "onnx.Max"(%zero, %variance) : (tensor<f32>, tensor<1x256xf32>) -> tensor<1x256xf32>
-  return %clamp : tensor<1x256xf32>
+  return %clamp, %centered : tensor<1x256xf32>, tensor<1x512x256xf32>
 }
 
 // CHECK-LABEL:  func.func @singleton_reshape(
-// CHECK-SAME:   [[PARAM_0_:%.+]]: tensor<1x512x256xf32>, [[PARAM_1_:%.+]]: tensor<1x512x256xf32>) -> tensor<1x256xf32> {
+// CHECK-SAME:   [[PARAM_0_:%.+]]: tensor<1x512x256xf32>, [[PARAM_1_:%.+]]: tensor<1x512x256xf32>) -> (tensor<1x256xf32>, tensor<1x512x256xf32>) {
 // UNSAFE-DAG:       [[VAR_0_:%.+]] = onnx.Constant dense<1> : tensor<1xi64>
 // UNSAFE-DAG:       [[VAR_1_:%.+]] = onnx.Constant dense<[1, 256]> : tensor<2xi64>
 // UNSAFE:           [[VAR_2_:%.+]] = "onnx.ReduceMean"([[PARAM_0_]], [[VAR_0_]]) {keepdims = 1 : si64, noop_with_empty_axes = 1 : si64} : (tensor<1x512x256xf32>, tensor<1xi64>) -> tensor<1x1x256xf32>
@@ -53,32 +56,33 @@ func.func @singleton_reshape(%x: tensor<1x512x256xf32>, %y: tensor<1x512x256xf32
 // UNSAFE:           [[VAR_4_:%.+]] = "onnx.Mul"([[VAR_3_]], [[VAR_3_]]) : (tensor<1x512x256xf32>, tensor<1x512x256xf32>) -> tensor<1x512x256xf32>
 // UNSAFE:           [[VAR_5_:%.+]] = "onnx.ReduceMean"([[VAR_4_]], [[VAR_0_]]) {keepdims = 1 : si64, noop_with_empty_axes = 1 : si64} : (tensor<1x512x256xf32>, tensor<1xi64>) -> tensor<1x1x256xf32>
 // UNSAFE:           [[VAR_6_:%.+]] = "onnx.Reshape"([[VAR_5_]], [[VAR_1_]]) {allowzero = 0 : si64} : (tensor<1x1x256xf32>, tensor<2xi64>) -> tensor<1x256xf32>
-// UNSAFE:           return [[VAR_6_]] : tensor<1x256xf32>
+// UNSAFE:           return [[VAR_6_]], [[VAR_3_]] : tensor<1x256xf32>, tensor<1x512x256xf32>
 // UNSAFE:         }
 
 // -----
 
 // V13 reductions upgrade to ReduceMean before the variance pattern matches.
-func.func @v13_negative_axis(%x: tensor<1x512x256xf32>, %y: tensor<1x512x256xf32>) -> tensor<1x1x256xf32> {
+func.func @v13_negative_axis(%x: tensor<1x512x256xf32>, %y: tensor<1x512x256xf32>) -> (tensor<1x1x256xf32>, tensor<1x512x256xf32>) {
   %axes = onnx.Constant dense<1> : tensor<1xi64>
   %zero = onnx.Constant dense<0.0> : tensor<f32>
   %square = "onnx.Mul"(%x, %x) : (tensor<1x512x256xf32>, tensor<1x512x256xf32>) -> tensor<1x512x256xf32>
   %second = "onnx.ReduceMeanV13"(%square) {axes = [-2], keepdims = 1 : si64} : (tensor<1x512x256xf32>) -> tensor<1x1x256xf32>
   %mean = "onnx.ReduceMeanV13"(%x) {axes = [1], keepdims = 1 : si64} : (tensor<1x512x256xf32>) -> tensor<1x1x256xf32>
+  %centered = "onnx.Sub"(%x, %mean) : (tensor<1x512x256xf32>, tensor<1x1x256xf32>) -> tensor<1x512x256xf32>
   %mean_square = "onnx.Mul"(%mean, %mean) : (tensor<1x1x256xf32>, tensor<1x1x256xf32>) -> tensor<1x1x256xf32>
   %variance = "onnx.Sub"(%second, %mean_square) : (tensor<1x1x256xf32>, tensor<1x1x256xf32>) -> tensor<1x1x256xf32>
   %clamp = "onnx.Max"(%zero, %variance) : (tensor<f32>, tensor<1x1x256xf32>) -> tensor<1x1x256xf32>
-  return %clamp : tensor<1x1x256xf32>
+  return %clamp, %centered : tensor<1x1x256xf32>, tensor<1x512x256xf32>
 }
 
 // CHECK-LABEL:  func.func @v13_negative_axis(
-// CHECK-SAME:   [[PARAM_0_:%.+]]: tensor<1x512x256xf32>, [[PARAM_1_:%.+]]: tensor<1x512x256xf32>) -> tensor<1x1x256xf32> {
+// CHECK-SAME:   [[PARAM_0_:%.+]]: tensor<1x512x256xf32>, [[PARAM_1_:%.+]]: tensor<1x512x256xf32>) -> (tensor<1x1x256xf32>, tensor<1x512x256xf32>) {
 // UNSAFE:           [[VAR_0_:%.+]] = onnx.Constant dense<1> : tensor<1xi64>
 // UNSAFE:           [[VAR_1_:%.+]] = "onnx.ReduceMean"([[PARAM_0_]], [[VAR_0_]]) {keepdims = 1 : si64, noop_with_empty_axes = 0 : si64} : (tensor<1x512x256xf32>, tensor<1xi64>) -> tensor<1x1x256xf32>
 // UNSAFE:           [[VAR_2_:%.+]] = "onnx.Sub"([[PARAM_0_]], [[VAR_1_]]) : (tensor<1x512x256xf32>, tensor<1x1x256xf32>) -> tensor<1x512x256xf32>
 // UNSAFE:           [[VAR_3_:%.+]] = "onnx.Mul"([[VAR_2_]], [[VAR_2_]]) : (tensor<1x512x256xf32>, tensor<1x512x256xf32>) -> tensor<1x512x256xf32>
 // UNSAFE:           [[VAR_4_:%.+]] = "onnx.ReduceMean"([[VAR_3_]], [[VAR_0_]]) {keepdims = 1 : si64, noop_with_empty_axes = 0 : si64} : (tensor<1x512x256xf32>, tensor<1xi64>) -> tensor<1x1x256xf32>
-// UNSAFE:           return [[VAR_4_]] : tensor<1x1x256xf32>
+// UNSAFE:           return [[VAR_4_]], [[VAR_2_]] : tensor<1x1x256xf32>, tensor<1x512x256xf32>
 // UNSAFE:         }
 
 // -----
@@ -165,7 +169,7 @@ func.func @not_a_square(%x: tensor<1x512x256xf32>, %y: tensor<1x512x256xf32>) ->
 
 // -----
 
-func.func @non_singleton_reshape(%x: tensor<2x3x4xf32>, %y: tensor<2x3x4xf32>) -> tensor<4x2xf32> {
+func.func @non_singleton_reshape(%x: tensor<2x3x4xf32>, %y: tensor<2x3x4xf32>) -> (tensor<4x2xf32>, tensor<2x3x4xf32>) {
   %axes = onnx.Constant dense<1> : tensor<1xi64>
   %zero = onnx.Constant dense<0.0> : tensor<f32>
   %shape = onnx.Constant dense<[4, 2]> : tensor<2xi64>
@@ -174,14 +178,15 @@ func.func @non_singleton_reshape(%x: tensor<2x3x4xf32>, %y: tensor<2x3x4xf32>) -
   %mean = "onnx.ReduceMean"(%x, %axes) {keepdims = 1 : si64, noop_with_empty_axes = 1 : si64} : (tensor<2x3x4xf32>, tensor<1xi64>) -> tensor<2x1x4xf32>
   %second_r = "onnx.Reshape"(%second, %shape) {allowzero = 0 : si64} : (tensor<2x1x4xf32>, tensor<2xi64>) -> tensor<4x2xf32>
   %mean_r = "onnx.Reshape"(%mean, %shape) {allowzero = 0 : si64} : (tensor<2x1x4xf32>, tensor<2xi64>) -> tensor<4x2xf32>
+  %centered = "onnx.Sub"(%x, %mean) : (tensor<2x3x4xf32>, tensor<2x1x4xf32>) -> tensor<2x3x4xf32>
   %mean_square = "onnx.Mul"(%mean_r, %mean_r) : (tensor<4x2xf32>, tensor<4x2xf32>) -> tensor<4x2xf32>
   %variance = "onnx.Sub"(%second_r, %mean_square) : (tensor<4x2xf32>, tensor<4x2xf32>) -> tensor<4x2xf32>
   %clamp = "onnx.Max"(%zero, %variance) : (tensor<f32>, tensor<4x2xf32>) -> tensor<4x2xf32>
-  return %clamp : tensor<4x2xf32>
+  return %clamp, %centered : tensor<4x2xf32>, tensor<2x3x4xf32>
 }
 
 // CHECK-LABEL:  func.func @non_singleton_reshape(
-// CHECK-SAME:   [[PARAM_0_:%.+]]: tensor<2x3x4xf32>, [[PARAM_1_:%.+]]: tensor<2x3x4xf32>) -> tensor<4x2xf32> {
+// CHECK-SAME:   [[PARAM_0_:%.+]]: tensor<2x3x4xf32>, [[PARAM_1_:%.+]]: tensor<2x3x4xf32>) -> (tensor<4x2xf32>, tensor<2x3x4xf32>) {
 // UNSAFE-DAG:       [[VAR_0_:%.+]] = onnx.Constant dense<1> : tensor<1xi64>
 // UNSAFE-DAG:       [[VAR_1_:%.+]] = onnx.Constant dense<[4, 2]> : tensor<2xi64>
 // UNSAFE:           [[VAR_2_:%.+]] = "onnx.ReduceMean"([[PARAM_0_]], [[VAR_0_]]) {keepdims = 1 : si64, noop_with_empty_axes = 1 : si64} : (tensor<2x3x4xf32>, tensor<1xi64>) -> tensor<2x1x4xf32>
@@ -189,7 +194,7 @@ func.func @non_singleton_reshape(%x: tensor<2x3x4xf32>, %y: tensor<2x3x4xf32>) -
 // UNSAFE:           [[VAR_4_:%.+]] = "onnx.Mul"([[VAR_3_]], [[VAR_3_]]) : (tensor<2x3x4xf32>, tensor<2x3x4xf32>) -> tensor<2x3x4xf32>
 // UNSAFE:           [[VAR_5_:%.+]] = "onnx.ReduceMean"([[VAR_4_]], [[VAR_0_]]) {keepdims = 1 : si64, noop_with_empty_axes = 1 : si64} : (tensor<2x3x4xf32>, tensor<1xi64>) -> tensor<2x1x4xf32>
 // UNSAFE:           [[VAR_6_:%.+]] = "onnx.Reshape"([[VAR_5_]], [[VAR_1_]]) {allowzero = 0 : si64} : (tensor<2x1x4xf32>, tensor<2xi64>) -> tensor<4x2xf32>
-// UNSAFE:           return [[VAR_6_]] : tensor<4x2xf32>
+// UNSAFE:           return [[VAR_6_]], [[VAR_3_]] : tensor<4x2xf32>, tensor<2x3x4xf32>
 // UNSAFE:         }
 
 // -----
@@ -369,48 +374,50 @@ func.func @clamp_changes_rank(%x: tensor<1x512x256xf32>, %y: tensor<1x512x256xf3
 
 // -----
 
-func.func @absent_axes(%x: tensor<2x3x4xf32>, %y: tensor<2x3x4xf32>) -> tensor<1x1x1xf32> {
+func.func @absent_axes(%x: tensor<2x3x4xf32>, %y: tensor<2x3x4xf32>) -> (tensor<1x1x1xf32>, tensor<2x3x4xf32>) {
   %axes = "onnx.NoValue"() {value} : () -> none
   %zero = onnx.Constant dense<0.0> : tensor<f32>
   %square = "onnx.Mul"(%x, %x) : (tensor<2x3x4xf32>, tensor<2x3x4xf32>) -> tensor<2x3x4xf32>
   %second = "onnx.ReduceMean"(%square, %axes) {keepdims = 1 : si64, noop_with_empty_axes = 0 : si64} : (tensor<2x3x4xf32>, none) -> tensor<1x1x1xf32>
   %mean = "onnx.ReduceMean"(%x, %axes) {keepdims = 1 : si64, noop_with_empty_axes = 0 : si64} : (tensor<2x3x4xf32>, none) -> tensor<1x1x1xf32>
+  %centered = "onnx.Sub"(%x, %mean) : (tensor<2x3x4xf32>, tensor<1x1x1xf32>) -> tensor<2x3x4xf32>
   %mean_square = "onnx.Mul"(%mean, %mean) : (tensor<1x1x1xf32>, tensor<1x1x1xf32>) -> tensor<1x1x1xf32>
   %variance = "onnx.Sub"(%second, %mean_square) : (tensor<1x1x1xf32>, tensor<1x1x1xf32>) -> tensor<1x1x1xf32>
   %clamp = "onnx.Max"(%zero, %variance) : (tensor<f32>, tensor<1x1x1xf32>) -> tensor<1x1x1xf32>
-  return %clamp : tensor<1x1x1xf32>
+  return %clamp, %centered : tensor<1x1x1xf32>, tensor<2x3x4xf32>
 }
 // CHECK-LABEL:  func.func @absent_axes(
-// CHECK-SAME:   [[PARAM_0_:%.+]]: tensor<2x3x4xf32>, [[PARAM_1_:%.+]]: tensor<2x3x4xf32>) -> tensor<1x1x1xf32> {
+// CHECK-SAME:   [[PARAM_0_:%.+]]: tensor<2x3x4xf32>, [[PARAM_1_:%.+]]: tensor<2x3x4xf32>) -> (tensor<1x1x1xf32>, tensor<2x3x4xf32>) {
 // UNSAFE:           [[VAR_0_:%.+]] = onnx.Constant dense<[0, 1, 2]> : tensor<3xi64>
 // UNSAFE:           [[VAR_1_:%.+]] = "onnx.ReduceMean"([[PARAM_0_]], [[VAR_0_]]) {keepdims = 1 : si64, noop_with_empty_axes = 0 : si64} : (tensor<2x3x4xf32>, tensor<3xi64>) -> tensor<1x1x1xf32>
 // UNSAFE:           [[VAR_2_:%.+]] = "onnx.Sub"([[PARAM_0_]], [[VAR_1_]]) : (tensor<2x3x4xf32>, tensor<1x1x1xf32>) -> tensor<2x3x4xf32>
 // UNSAFE:           [[VAR_3_:%.+]] = "onnx.Mul"([[VAR_2_]], [[VAR_2_]]) : (tensor<2x3x4xf32>, tensor<2x3x4xf32>) -> tensor<2x3x4xf32>
 // UNSAFE:           [[VAR_4_:%.+]] = "onnx.ReduceMean"([[VAR_3_]], [[VAR_0_]]) {keepdims = 1 : si64, noop_with_empty_axes = 0 : si64} : (tensor<2x3x4xf32>, tensor<3xi64>) -> tensor<1x1x1xf32>
-// UNSAFE:           return [[VAR_4_]] : tensor<1x1x1xf32>
+// UNSAFE:           return [[VAR_4_]], [[VAR_2_]] : tensor<1x1x1xf32>, tensor<2x3x4xf32>
 // UNSAFE:         }
 
 // -----
 
-func.func @empty_axes(%x: tensor<2x3x4xf32>, %y: tensor<2x3x4xf32>) -> tensor<1x1x1xf32> {
+func.func @empty_axes(%x: tensor<2x3x4xf32>, %y: tensor<2x3x4xf32>) -> (tensor<1x1x1xf32>, tensor<2x3x4xf32>) {
   %axes = onnx.Constant dense<> : tensor<0xi64>
   %zero = onnx.Constant dense<0.0> : tensor<f32>
   %square = "onnx.Mul"(%x, %x) : (tensor<2x3x4xf32>, tensor<2x3x4xf32>) -> tensor<2x3x4xf32>
   %second = "onnx.ReduceMean"(%square, %axes) {keepdims = 1 : si64, noop_with_empty_axes = 0 : si64} : (tensor<2x3x4xf32>, tensor<0xi64>) -> tensor<1x1x1xf32>
   %mean = "onnx.ReduceMean"(%x, %axes) {keepdims = 1 : si64, noop_with_empty_axes = 0 : si64} : (tensor<2x3x4xf32>, tensor<0xi64>) -> tensor<1x1x1xf32>
+  %centered = "onnx.Sub"(%x, %mean) : (tensor<2x3x4xf32>, tensor<1x1x1xf32>) -> tensor<2x3x4xf32>
   %mean_square = "onnx.Mul"(%mean, %mean) : (tensor<1x1x1xf32>, tensor<1x1x1xf32>) -> tensor<1x1x1xf32>
   %variance = "onnx.Sub"(%second, %mean_square) : (tensor<1x1x1xf32>, tensor<1x1x1xf32>) -> tensor<1x1x1xf32>
   %clamp = "onnx.Max"(%zero, %variance) : (tensor<f32>, tensor<1x1x1xf32>) -> tensor<1x1x1xf32>
-  return %clamp : tensor<1x1x1xf32>
+  return %clamp, %centered : tensor<1x1x1xf32>, tensor<2x3x4xf32>
 }
 // CHECK-LABEL:  func.func @empty_axes(
-// CHECK-SAME:   [[PARAM_0_:%.+]]: tensor<2x3x4xf32>, [[PARAM_1_:%.+]]: tensor<2x3x4xf32>) -> tensor<1x1x1xf32> {
+// CHECK-SAME:   [[PARAM_0_:%.+]]: tensor<2x3x4xf32>, [[PARAM_1_:%.+]]: tensor<2x3x4xf32>) -> (tensor<1x1x1xf32>, tensor<2x3x4xf32>) {
 // UNSAFE:           [[VAR_0_:%.+]] = onnx.Constant dense<[0, 1, 2]> : tensor<3xi64>
 // UNSAFE:           [[VAR_1_:%.+]] = "onnx.ReduceMean"([[PARAM_0_]], [[VAR_0_]]) {keepdims = 1 : si64, noop_with_empty_axes = 0 : si64} : (tensor<2x3x4xf32>, tensor<3xi64>) -> tensor<1x1x1xf32>
 // UNSAFE:           [[VAR_2_:%.+]] = "onnx.Sub"([[PARAM_0_]], [[VAR_1_]]) : (tensor<2x3x4xf32>, tensor<1x1x1xf32>) -> tensor<2x3x4xf32>
 // UNSAFE:           [[VAR_3_:%.+]] = "onnx.Mul"([[VAR_2_]], [[VAR_2_]]) : (tensor<2x3x4xf32>, tensor<2x3x4xf32>) -> tensor<2x3x4xf32>
 // UNSAFE:           [[VAR_4_:%.+]] = "onnx.ReduceMean"([[VAR_3_]], [[VAR_0_]]) {keepdims = 1 : si64, noop_with_empty_axes = 0 : si64} : (tensor<2x3x4xf32>, tensor<3xi64>) -> tensor<1x1x1xf32>
-// UNSAFE:           return [[VAR_4_]] : tensor<1x1x1xf32>
+// UNSAFE:           return [[VAR_4_]], [[VAR_2_]] : tensor<1x1x1xf32>, tensor<2x3x4xf32>
 // UNSAFE:         }
 
 // -----

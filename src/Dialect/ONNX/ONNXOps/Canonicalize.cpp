@@ -5790,7 +5790,7 @@ struct ElideEmptyDeferredFoldable
 
 // In real arithmetic, max(E[X^2] - E[X]^2, 0) equals E[(X - E[X])^2].
 // This changes rounding and exceptional-value behavior, so it requires unsafe
-// math.
+// math. Reuse an existing centered subtraction to avoid adding computation.
 // Example (both means reduce axis 1 with keepdims=1):
 //   mean = ReduceMean(X)
 //   max(ReduceMean(X * X) - mean * mean, 0)
@@ -5911,6 +5911,11 @@ struct CenteredVariancePattern : public OpRewritePattern<ONNXMaxOp> {
       return rewriter.notifyMatchFailure(
           op, "second moment and subtraction must be in the same block");
 
+    auto existing = findCenteredSub(meanInfo.input, mean, sub);
+    if (!existing)
+      return rewriter.notifyMatchFailure(
+          op, "no existing centered subtraction to reuse");
+
     Location loc =
         rewriter.getFusedLoc({op.getLoc(), sub.getLoc(), meanSquare.getLoc(),
             square.getLoc(), secondMoment.getLoc(), mean.getLoc()});
@@ -5918,18 +5923,13 @@ struct CenteredVariancePattern : public OpRewritePattern<ONNXMaxOp> {
     // computation before the subtraction, where both statistics are available.
     rewriter.setInsertionPoint(sub);
     MultiDialectBuilder<OnnxBuilder> create(rewriter, loc);
-    Value centered;
-    if (auto existing = findCenteredSub(meanInfo.input, mean, sub)) {
-      // Both operands dominate the variance, so a later subtraction can move.
-      if (sub->isBeforeInBlock(existing))
-        rewriter.moveOpBefore(existing, sub);
-      rewriter.modifyOpInPlace(existing, [&] {
-        existing->setLoc(rewriter.getFusedLoc({existing.getLoc(), loc}));
-      });
-      centered = existing.getResult();
-    } else {
-      centered = create.onnx.sub(meanInfo.input, mean);
-    }
+    // Both operands dominate the variance, so a later subtraction can move.
+    if (sub->isBeforeInBlock(existing))
+      rewriter.moveOpBefore(existing, sub);
+    rewriter.modifyOpInPlace(existing, [&] {
+      existing->setLoc(rewriter.getFusedLoc({existing.getLoc(), loc}));
+    });
+    Value centered = existing.getResult();
     Value centeredSquare = create.onnx.mul(centered, centered);
     rewriter.moveOpBefore(centeredMean, sub);
     rewriter.modifyOpInPlace(centeredMean, [&] {
