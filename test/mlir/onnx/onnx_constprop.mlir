@@ -398,8 +398,8 @@ func.func @test_mul_add_const_distributive_conv_bias(%x: tensor<1x2x4x4xf32>) ->
 
 // -----
 
-// Same for a last-axis Slice of a fused (QKV) MatMul: the Slice is split into
-// per-slice MatMuls later, so the Add is still a bias.
+// Same for a last-axis Slice of a MatMul: the Add is still a per-N bias of the
+// MatMul.
 // CHECK-LABEL: @test_mul_add_const_distributive_matmul_slice_bias
 func.func @test_mul_add_const_distributive_matmul_slice_bias(%x: tensor<1x2x4xf32>) -> tensor<1x2x3xf32> {
   %w = onnx.Constant dense<1.0> : tensor<4x9xf32>
@@ -422,7 +422,7 @@ func.func @test_mul_add_const_distributive_matmul_slice_bias(%x: tensor<1x2x4xf3
 
 // -----
 
-// A Slice on a non-N axis cannot be split into per-slice MatMuls: distribute.
+// A Slice on a non-N axis is not treated as bias-fusible: distribute.
 // CHECK-LABEL: @test_mul_add_const_distributive_matmul_slice_other_axis
 func.func @test_mul_add_const_distributive_matmul_slice_other_axis(%x: tensor<1x4x4xf32>) -> tensor<1x2x3xf32> {
   %w = onnx.Constant dense<1.0> : tensor<4x3xf32>

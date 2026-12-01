@@ -874,9 +874,9 @@ bool isMatMulIntegerRhsZero(Value matrixValue, Value zeroPointValue) {
       matrixValue, zeroPointValue, reshapeMatMulIntegerRhsZero);
 }
 
-// True if slice only slices the last axis with positive constant steps, so a
-// per-N bias on its result can still be fused once the linear op is split per
-// slice (e.g. the Q/K/V slices of a fused QKV MatMul).
+// True if slice only slices the last axis with positive constant steps. Such a
+// slice keeps the per-N layout of its input, so a per-N bias on its result is
+// still a bias of the producing linear op.
 static bool isLastAxisSlice(ONNXSliceOp slice) {
   auto dataType = dyn_cast<ShapedType>(slice.getData().getType());
   if (!dataType || !dataType.hasRank())
