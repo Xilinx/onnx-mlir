@@ -5564,6 +5564,40 @@ struct SimplifyUnaryChainPattern : public OpRewritePattern<OuterOp> {
   }
 };
 
+// Rewrites Mul(x, Reciprocal(y)) to Div(x, y), or Div(x, Reciprocal(y))
+// to Mul(x, y). Reciprocal must preserve its input type so broadcasting is
+// unchanged. Register only when unsafe floating-point math is enabled.
+template <typename BinaryOp, typename ReplacementOp>
+struct SimplifyBinaryReciprocalPattern : public OpRewritePattern<BinaryOp> {
+  using OpRewritePattern<BinaryOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      BinaryOp op, PatternRewriter &rewriter) const override {
+    Value x = op.getA();
+    auto reciprocal = op.getB().template getDefiningOp<ONNXReciprocalOp>();
+    if constexpr (std::is_same_v<BinaryOp, ONNXMulOp>) {
+      if (!reciprocal) {
+        reciprocal = op.getA().template getDefiningOp<ONNXReciprocalOp>();
+        x = op.getB();
+      }
+    }
+    if (!reciprocal)
+      return failure();
+
+    Value y = reciprocal.getX();
+    Type elementType = getElementTypeOrSelf(x);
+    if (!FloatElementType::accepts(elementType) ||
+        getElementTypeOrSelf(y) != elementType ||
+        getElementTypeOrSelf(op.getResult()) != elementType ||
+        reciprocal.getResult().getType() != y.getType())
+      return failure();
+
+    rewriter.replaceOpWithNewOp<ReplacementOp>(
+        op, op.getResult().getType(), x, y);
+    return success();
+  }
+};
+
 // Rewrites Mul(Neg(x), c) -> Mul(x, Neg(c)) when c is a constant,
 // such that constant folding can remove the Neg.
 struct MoveNegToMulConstantPattern : public OpRewritePattern<ONNXMulOp> {
@@ -6161,6 +6195,9 @@ void ONNXDepthToSpaceOp::getCanonicalizationPatterns(
 /// on the ONNXDivOp.
 void ONNXDivOp::getCanonicalizationPatterns(
     RewritePatternSet &result, MLIRContext *context) {
+  if (enableUnsafeFPMath)
+    result.insert<SimplifyBinaryReciprocalPattern<ONNXDivOp, ONNXMulOp>>(
+        context);
   result.insert<DivZeroPattern>(context);
   result.insert<BinaryOpBroadcastAxisPattern<ONNXDivOp>>(context);
   result.insert<PropagateScalarConstantExpandPattern<ONNXDivOp>>(context);
@@ -6333,6 +6370,9 @@ void ONNXMinOp::getCanonicalizationPatterns(
 /// on the ONNXMulOp.
 void ONNXMulOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
+  if (enableUnsafeFPMath)
+    results.insert<SimplifyBinaryReciprocalPattern<ONNXMulOp, ONNXDivOp>>(
+        context);
   results.insert<MulZeroPattern>(context);
   results.insert<NormalizeMulPattern>(context);
   results.insert<MoveNegToMulConstantPattern>(context);
@@ -6373,6 +6413,14 @@ void ONNXPadOp::getCanonicalizationPatterns(
   results.insert<MaterializeAbsentPadConstantValuePattern>(context);
   results.insert<FusePadPadPattern>(context);
   results.insert<SlicePadPoisonOptimization>(context);
+}
+
+/// on the ONNXReciprocalOp.
+void ONNXReciprocalOp::getCanonicalizationPatterns(
+    RewritePatternSet &results, MLIRContext *context) {
+  if (enableUnsafeFPMath)
+    results.insert<SimplifyUnaryChainPattern<ONNXReciprocalOp, ONNXReciprocalOp,
+        UnaryChainKeep::None, FloatElementType>>(context);
 }
 
 /// on the ONNXReduceL1Op.
