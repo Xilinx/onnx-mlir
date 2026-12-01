@@ -394,6 +394,8 @@ void registerOMPasses(int optLevel) {
 
   mlir::registerPass(
       []() { return createCanonicalizeElementwiseOperandRanksPass(); });
+  mlir::registerPass(
+      []() { return createCanonicalizeCommutativeOperandsPass(); });
 
   mlir::registerPass([]() -> std::unique_ptr<mlir::Pass> {
     return createXFEONNXOpsetVerifierPass();

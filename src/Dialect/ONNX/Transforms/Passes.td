@@ -301,6 +301,19 @@ def ONNXHybridTransformPass
   let genOptionsParser = 1;
 }
 
+def CanonicalizeCommutativeOperandsPass
+    : Pass<"canonicalize-commutative-operands", "::mlir::func::FuncOp"> {
+  let summary = "Order binary commutative operands by producer depth.";
+  let description = [{
+    Move constants to the right and otherwise put the operand with the
+    shallower producer depth first. Preserve equal-depth operand order.
+    Depth is local to each SSA block; block arguments and values defined
+    outside the block have depth zero. Only operations with the Commutative
+    trait and exactly two operands are reordered, regardless of dialect.
+    Nested regions are not visited.
+  }];
+}
+
 def CanonicalizeElementwiseOperandRanksPass
     : Pass<"canonicalize-elementwise-operand-ranks", "::mlir::func::FuncOp"> {
   let summary = "Reshape elementwise broadcast operands to equal ranks.";
