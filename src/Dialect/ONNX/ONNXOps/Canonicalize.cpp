@@ -5747,14 +5747,17 @@ struct MinMaxToClipPattern : public OpRewritePattern<ONNXMinOp> {
 
 // Rewrite Where(x >= c, x, c) to Max(x, c), and
 // Where(x <= c, x, c) to Min(x, c), for a constant bound c.
+// Strict integer comparisons are also valid: either branch agrees at equality.
+// Floating-point comparisons can change NaN propagation or signed zero, so
+// both strict and inclusive float comparisons require unsafe math.
 struct WhereToMinMaxPattern : public OpRewritePattern<ONNXWhereOp> {
   using OpRewritePattern<ONNXWhereOp>::OpRewritePattern;
 
   LogicalResult matchAndRewrite(
       ONNXWhereOp op, PatternRewriter &rewriter) const override {
     Operation *comparison = op->getOperand(0).getDefiningOp();
-    if (!comparison ||
-        !isa<ONNXGreaterOrEqualOp, ONNXLessOrEqualOp>(comparison))
+    if (!comparison || !isa<ONNXGreaterOrEqualOp, ONNXLessOrEqualOp,
+                           ONNXGreaterOp, ONNXLessOp>(comparison))
       return failure();
     Value lhs = comparison->getOperand(0);
     Value rhs = comparison->getOperand(1);
@@ -5784,7 +5787,7 @@ struct WhereToMinMaxPattern : public OpRewritePattern<ONNXWhereOp> {
       return failure();
 
     const bool inputAtLeastBound =
-        isa<ONNXGreaterOrEqualOp>(comparison) == inputOnLeft;
+        isa<ONNXGreaterOrEqualOp, ONNXGreaterOp>(comparison) == inputOnLeft;
     const bool lower = inputAtLeastBound == inputOnTrueBranch;
     auto boundOp =
         ONNXConstantOp::create(rewriter, op.getLoc(), Attribute{}, bound);
