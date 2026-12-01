@@ -1419,6 +1419,70 @@ struct RecomposeMishFromMulPattern : public OpRewritePattern<ONNXMulOp> {
   }
 };
 
+// Recompose E / ReduceSum(E), with E = Exp(X) or Exp(X - ReduceMax(X)).
+struct RecomposeSoftmaxFromDivPattern : public OpRewritePattern<ONNXDivOp> {
+  using OpRewritePattern<ONNXDivOp>::OpRewritePattern;
+
+  // Read a single nonnegative constant axis after axis canonicalization.
+  static FailureOr<int64_t> getCanonicalAxis(Value axes, int64_t rank) {
+    int64_t axis;
+    if (!onnx_mlir::extractI64Scalar(axes, axis) || axis < 0 || axis >= rank)
+      return failure();
+    return axis;
+  }
+
+  // Return the input before stabilization, or fail if it cannot be absorbed.
+  static FailureOr<Value> getUnshiftedInput(Value input, int64_t axis,
+      int64_t rank, SmallVectorImpl<Location> &locs) {
+    auto sub = input.getDefiningOp<ONNXSubOp>();
+    if (!sub)
+      return input;
+    auto max = sub.getOperand(1).getDefiningOp<ONNXReduceMaxOp>();
+    if (!max || max.getData() != sub.getOperand(0) || !max.getKeepdims() ||
+        sub.getOperand(0).getType() != input.getType() ||
+        !sub.getResult().hasOneUse() || !max.getResult().hasOneUse())
+      return failure();
+    auto maxAxis = getCanonicalAxis(max.getAxes(), rank);
+    if (failed(maxAxis) || *maxAxis != axis)
+      return failure();
+    locs.append({sub.getLoc(), max.getLoc()});
+    return sub.getOperand(0);
+  }
+
+  LogicalResult matchAndRewrite(
+      ONNXDivOp op, PatternRewriter &rewriter) const override {
+    auto exp = op.getOperand(0).getDefiningOp<ONNXExpOp>();
+    auto sum = op.getOperand(1).getDefiningOp<ONNXReduceSumOp>();
+    if (!exp || !sum || sum.getData() != exp.getResult() || !sum.getKeepdims())
+      return rewriter.notifyMatchFailure(
+          op, "expected Exp divided by its keepdims ReduceSum");
+    if (!exp.getResult().hasNUses(2) || !sum.getResult().hasOneUse())
+      return rewriter.notifyMatchFailure(
+          op, "Softmax intermediates have external consumers");
+    Value input = exp.getOperand();
+    auto inputType = dyn_cast<RankedTensorType>(input.getType());
+    if (!inputType || !isa<FloatType>(inputType.getElementType()) ||
+        input.getType() != op.getResult().getType())
+      return rewriter.notifyMatchFailure(
+          op, "expected ranked floating-point input and matching output type");
+    auto sumAxis = getCanonicalAxis(sum.getAxes(), inputType.getRank());
+    if (failed(sumAxis))
+      return rewriter.notifyMatchFailure(
+          op, "expected one canonical nonnegative constant sum axis");
+    SmallVector<Location> locs{op.getLoc(), exp.getLoc(), sum.getLoc()};
+    auto unshiftedInput =
+        getUnshiftedInput(input, *sumAxis, inputType.getRank(), locs);
+    if (failed(unshiftedInput))
+      return rewriter.notifyMatchFailure(
+          op, "cannot absorb the complete Softmax stabilization branch");
+    onnx_mlir::OnnxBuilder create(rewriter, rewriter.getFusedLoc(locs));
+    Value result =
+        create.softmax(op.getResult().getType(), *unshiftedInput, *sumAxis);
+    rewriter.replaceOp(op, result);
+    return success();
+  }
+};
+
 struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
   using OpRewritePattern<ONNXMulOp>::OpRewritePattern;
 
@@ -2742,6 +2806,7 @@ void onnx_mlir::getRecomposeONNXToONNXPatterns(
       context, enableReluHardSigmoidRecomposition);
   patterns.insert<RecomposeHardSigmoidFromClipMulPattern>(context);
   patterns.insert<RecomposeGeluFromMulPattern>(context);
+  patterns.insert<RecomposeSoftmaxFromDivPattern>(context);
   patterns.insert<RecomposeLayerNormFromDivPattern<ONNXDivOp, false>>(context);
   patterns.insert<RecomposeLayerNormFromDivPattern<ONNXMulOp, false>>(context);
   patterns.insert<RecomposeLayerNormFromDivPattern<ONNXPowOp, false>>(context);
