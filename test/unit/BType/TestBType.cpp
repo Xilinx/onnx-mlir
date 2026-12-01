@@ -11,6 +11,7 @@
 #include "src/Dialect/ONNX/ElementsAttr/BType.hpp"
 #include "src/Dialect/ONNX/ElementsAttr/WideNum.hpp"
 #include "src/Dialect/ONNX/ONNXDialect.hpp"
+#include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 
 #include "mlir/IR/Builders.h"
 
@@ -135,6 +136,21 @@ public:
     return 0;
   }
 
+  int test_FloatingPoint6Import() {
+    std::cout << "test_FloatingPoint6Import:" << std::endl;
+    for (BType bt : {BType::FLOAT6E2M3, BType::FLOAT6E3M2}) {
+      auto onnxType = static_cast<onnx::TensorProto_DataType>(bt);
+      Type type = convertONNXTypeToMLIRType(builder, onnxType);
+      assert(type && type == mlirTypeOfBType(bt, ctx));
+      assert(cast<FloatType>(type).getWidth() == 6);
+      assert(mlirTypeToOnnxType(type) == static_cast<int64_t>(bt));
+      assert(storageBitwidthOfBType(bt) == 8);
+      // Unsupported constant folding must remain guarded after import.
+      assert(!btypeOfMlirTypeIfSupported(type));
+    }
+    return 0;
+  }
+
   int test_FloatingPoint8() {
     std::cout << "test_FloatingPoint8:" << std::endl;
 
@@ -172,6 +188,7 @@ int main(int argc, char *argv[]) {
   failures += test.test_Int4();
   failures += test.test_FloatingPoint16();
   failures += test.test_FloatingPoint8();
+  failures += test.test_FloatingPoint6Import();
   if (failures != 0) {
     std::cerr << failures << " test failures\n";
     return 1;

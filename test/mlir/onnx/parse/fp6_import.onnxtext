@@ -1,0 +1,23 @@
+// RUN: onnx-mlir --EmitONNXBasic --printIR %s | FileCheck %s
+
+<
+ir_version: 13,
+opset_import: [ "" : 28 ]
+>
+agraph (float6e2m3[1] e2m3_input, float6e3m2[1] e3m2_input)
+    => (float6e2m3[1] e2m3_output, float6e3m2[1] e3m2_output)
+{
+    e2m3_optional = Optional (e2m3_input)
+    e2m3_output = OptionalGetElement (e2m3_optional)
+    e3m2_optional = Optional (e3m2_input)
+    e3m2_output = OptionalGetElement (e3m2_optional)
+}
+
+// CHECK-LABEL: func.func @main_graph
+// CHECK-SAME: tensor<1xf6E2M3FN>
+// CHECK-SAME: tensor<1xf6E3M2FN>
+// CHECK: %[[E2M3_OPT:.*]] = "onnx.Optional"({{.*}}) : (tensor<1xf6E2M3FN>) -> !onnx.Opt<tensor<1xf6E2M3FN>>
+// CHECK: %[[E2M3:.*]] = "onnx.OptionalGetElement"(%[[E2M3_OPT]]) : (!onnx.Opt<tensor<1xf6E2M3FN>>) -> tensor<1xf6E2M3FN>
+// CHECK: %[[E3M2_OPT:.*]] = "onnx.Optional"({{.*}}) : (tensor<1xf6E3M2FN>) -> !onnx.Opt<tensor<1xf6E3M2FN>>
+// CHECK: %[[E3M2:.*]] = "onnx.OptionalGetElement"(%[[E3M2_OPT]]) : (!onnx.Opt<tensor<1xf6E3M2FN>>) -> tensor<1xf6E3M2FN>
+// CHECK: onnx.Return %[[E2M3]], %[[E3M2]] : tensor<1xf6E2M3FN>, tensor<1xf6E3M2FN>

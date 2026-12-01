@@ -1158,105 +1158,25 @@ private:
 
   static constexpr int MAX_NUM_TYPES = 30;
 
-  // clang-format off
-  // Get these indices from TensorProto in
-  // https://github.com/onnx/onnx/blob/main/onnx/onnx.in.proto#L481.
-  // enum DataType {
-  //     UNDEFINED = 0;
-  //     // Basic types.
-  //     FLOAT = 1;   // float
-  //     UINT8 = 2;   // uint8_t
-  //     INT8 = 3;    // int8_t
-  //     UINT16 = 4;  // uint16_t
-  //     INT16 = 5;   // int16_t
-  //     INT32 = 6;   // int32_t
-  //     INT64 = 7;   // int64_t
-  //     STRING = 8;  // string
-  //     BOOL = 9;    // bool
-  //
-  //     // IEEE754 half-precision floating-point format (16 bits wide).
-  //     // This format has 1 sign bit, 5 exponent bits, and 10 mantissa bits.
-  //     FLOAT16 = 10;
-  //
-  //     DOUBLE = 11;
-  //     UINT32 = 12;
-  //     UINT64 = 13;
-  //     COMPLEX64 = 14;     // complex with float32 real and imaginary
-  //     components COMPLEX128 = 15;    // complex with float64 real and
-  //     imaginary components
-  //
-  //     // Non-IEEE floating-point format based on IEEE754 single-precision
-  //     // floating-point number truncated to 16 bits.
-  //     // This format has 1 sign bit, 8 exponent bits, and 7 mantissa bits.
-  //     BFLOAT16 = 16;
-  //
-  //     // Non-IEEE floating-point format based on papers
-  //     // FP8 Formats for Deep Learning, https://arxiv.org/abs/2209.05433,
-  //     // 8-bit Numerical Formats For Deep Neural Networks, https://arxiv.org/pdf/2206.02915.pdf.
-  //     // Operators supported FP8 are Cast, CastLike, QuantizeLinear, DequantizeLinear.
-  //     // The computation usually happens inside a block quantize / dequantize
-  //     // fused by the runtime.
-  //     FLOAT8E4M3FN = 17;    // float 8, mostly used for coefficients, supports nan, not inf
-  //     FLOAT8E4M3FNUZ = 18;  // float 8, mostly used for coefficients, supports nan, not inf, no negative zero
-  //     FLOAT8E5M2 = 19;      // follows IEEE 754, supports nan, inf, mostly used for gradients
-  //     FLOAT8E5M2FNUZ = 20;  // follows IEEE 754, supports nan, inf, mostly used for gradients, no negative zero
-  //
-  //     // Future extensions go here.
-  //   }
-  //
-  // They must be consistent witn onnx_types in utils/gen_onnx_mlir.py
-  // onnx_types = (
-  //     'undefined', 'float', 'uint8', 'int8', 'uint16', 'int16', 'int32',
-  //     'int64', 'string', 'bool', 'float16', 'double', 'uint32', 'uint64',
-  //     'complex64', 'complex128',
-  //     'bfloat16', 'float8e4m3fn', 'float8e4m3fnuz', 'float8e5m2', 'float8e5m2fnuz'
-  // )
-  // clang-format on
   Type buildTypeFromIndex(int index) {
     switch (index) {
-    case 1:
-      return builder_.getF32Type();
-    case 2:
-      return builder_.getIntegerType(8, /*isSigned=*/false);
-    case 3:
-      return builder_.getIntegerType(8);
-    case 4:
-      return builder_.getIntegerType(16, /*isSigned=*/false);
-    case 5:
-      return builder_.getIntegerType(16);
-    case 6:
-      return builder_.getIntegerType(32);
-    case 7:
-      return builder_.getIntegerType(64);
-    case 8:
-      return mlir::ONNXStringType::get(builder_.getContext());
-    case 9:
-      return builder_.getI1Type();
-    case 10:
-      return builder_.getF16Type();
-    case 11:
-      return builder_.getF64Type();
-    case 12:
-      return builder_.getIntegerType(32, /*isSigned=*/false);
-    case 13:
-      return builder_.getIntegerType(64, /*isSigned=*/false);
-    case 14: {
+    case onnx::TensorProto::STRING:
+      return ONNXStringType::get(&context_);
+    case onnx::TensorProto::COMPLEX64: {
       std::vector<Type> typeTuple(2);
       typeTuple.push_back(builder_.getF32Type());
       typeTuple.push_back(builder_.getF32Type());
       return builder_.getTupleType(llvm::ArrayRef<Type>(typeTuple));
     }
-    case 15: {
+    case onnx::TensorProto::COMPLEX128: {
       std::vector<Type> typeTuple(2);
       typeTuple.push_back(builder_.getF64Type());
       typeTuple.push_back(builder_.getF64Type());
       return builder_.getTupleType(llvm::ArrayRef<Type>(typeTuple));
     }
-    case 16:
-      return builder_.getBF16Type();
     default:
-      assert(false && "Unsupported type index encountered.");
-      return nullptr;
+      return convertONNXTypeToMLIRType(
+          builder_, static_cast<onnx::TensorProto_DataType>(index));
     }
   }
 

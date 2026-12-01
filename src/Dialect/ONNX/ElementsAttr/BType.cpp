@@ -56,6 +56,12 @@ Type mlirTypeOfBType(BType btype, MLIRContext *ctx) {
   // clang-format off
   switch (btype) {
     case BType::BOOL           : return b.getI1Type();
+    case BType::INT2           : return b.getIntegerType(2);
+    case BType::UINT2          : return b.getIntegerType(2, false);
+    case BType::FLOAT4E2M1     : return b.getType<Float4E2M1FNType>();
+    case BType::FLOAT6E2M3     : return b.getType<Float6E2M3FNType>();
+    case BType::FLOAT6E3M2     : return b.getType<Float6E3M2FNType>();
+    case BType::FLOAT8E8M0     : return b.getType<Float8E8M0FNUType>();
     case BType::INT4           : return b.getIntegerType(4);
     case BType::UINT4          : return b.getIntegerType(4, false);
     case BType::INT8           : return b.getIntegerType(8);
@@ -127,6 +133,8 @@ std::optional<unsigned> storageBitwidthOfBType(BType d) {
   case BType::FLOAT8E5M2:
   case BType::FLOAT8E5M2FNUZ:
   case BType::FLOAT8E8M0:
+  case BType::FLOAT6E2M3:
+  case BType::FLOAT6E3M2:
     return 8;
   case BType::UINT16:
   case BType::INT16:

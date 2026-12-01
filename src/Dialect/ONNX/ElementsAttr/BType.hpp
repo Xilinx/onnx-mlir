@@ -82,6 +82,8 @@ enum class BType : int8_t {
   FLOAT8E8M0 = 24,
   UINT2 = 25,
   INT2 = 26,
+  FLOAT6E2M3 = 27,
+  FLOAT6E3M2 = 28,
 
   // Storage-only types for a DisposableElementsAttr buffer that holds two
   // UINT4/INT4 values per byte, in the layout of ONNX's packed int4/uint4 data.
