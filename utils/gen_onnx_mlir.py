@@ -579,7 +579,7 @@ def load_custom_ops_from_yaml(yaml_paths: List[str]) -> List[CustomOpSchema]:
     return custom_schemas
 
 
-# Shared smaller data widths for ops that already admit 64-bit integers.
+# Shared smaller integer widths for data and indices.
 narrow_integer_data_types = [
     "tensor(int8)",
     "tensor(uint8)",
@@ -615,20 +615,20 @@ special_type_constraints = {
         "T": ["tensor(uint4)", "tensor(int4)"],
     },
     "Gather": {
-        "Tind": ["tensor(int16)", "tensor(uint16)", "tensor(uint32)"],
+        "Tind": narrow_integer_data_types,
     },
     "GatherElements": {
-        "Tind": ["tensor(uint16)", "tensor(uint32)"],
+        "Tind": narrow_integer_data_types,
+    },
+    "Scatter": {
+        "Tind": narrow_integer_data_types,
     },
     "ScatterElements": {
-        "Tind": ["tensor(uint16)", "tensor(uint32)"],
+        "Tind": narrow_integer_data_types,
     },
     # Index consumers whose indices operand is a named type-constraint param.
     # Widen so they accept the smaller unsigned index widths (ui16/ui32) that
     # our index producers can emit.
-    "Scatter": {
-        "Tind": ["tensor(uint16)", "tensor(uint32)"],
-    },
     "OneHot": {
         # T1 is the `indices` operand's type param.
         "T1": ["tensor(uint16)", "tensor(uint32)"],
@@ -693,11 +693,11 @@ special_type_constraints = {
 # *direct* type string (e.g. tensor(int64)) rather than a named type-constraint
 # param. This is the input-side analog of special_direct_output_types: it lets
 # index consumers whose indices operand is hard-coded to tensor(int64) also
-# accept the smaller unsigned index widths (ui16/ui32) our producers emit.
+# accept signed and unsigned 8-, 16- and 32-bit indices selected by the frontend.
 # Keyed by op name -> {input_name: [extra allowed type strings]}.
 special_direct_input_types = {
-    "GatherND": {"indices": ["tensor(uint16)", "tensor(uint32)"]},
-    "ScatterND": {"indices": ["tensor(uint16)", "tensor(uint32)"]},
+    "GatherND": {"indices": narrow_integer_data_types},
+    "ScatterND": {"indices": narrow_integer_data_types},
 }
 
 # Standard ONNX inputs whose values are inspected for compile-time semantics,
