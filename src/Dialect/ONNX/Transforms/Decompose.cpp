@@ -855,7 +855,7 @@ bool isNearestUpsampleConvTranspose(ONNXConvTransposeOp op) {
     return false;
   Type et = wAttr.getElementType();
   SmallVector<double> raw;
-  if (mlir::isa<FloatType>(et))
+  if (hasFloatElementType(et))
     raw = llvm::to_vector(llvm::map_range(wAttr.getValues<APFloat>(),
         [](const APFloat &f) { return f.convertToDouble(); }));
   else if (auto intTy = mlir::dyn_cast<IntegerType>(et))
@@ -4913,7 +4913,7 @@ struct MicrosoftGroupQueryAttention : public CustomOpToOnnxOps {
       attentionBias = none;
 
     auto queryElementType = getElementTypeOrSelf(query.getType());
-    if (!isa<FloatType>(queryElementType))
+    if (!hasFloatElementType(queryElementType))
       return rewriter.notifyMatchFailure(
           customOp, "expected floating-point query type");
     const int64_t batchSize = queryType.getShape()[0];
@@ -5812,7 +5812,7 @@ struct DecomposeLpPoolPattern : public OpRewritePattern<ONNXLpPoolOp> {
           "--enable-approximate-lppool-decomposition");
     Value input = op.getX();
     auto inputType = dyn_cast<ShapedType>(input.getType());
-    if (!inputType || !isa<FloatType>(inputType.getElementType()))
+    if (!inputType || !hasFloatElementType(inputType))
       return rewriter.notifyMatchFailure(
           op, "LpPool decomposition requires a float tensor");
 
