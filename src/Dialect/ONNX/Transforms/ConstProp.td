@@ -717,7 +717,7 @@ def MulConstAssociative1 : NamedPat<"MulConstAssociative1",
    (IsDenseOrDeferredConstant:$c2),
    (IsNotDenseOrDeferredConstant:$x), (HasOneUse:$lhs)]>;
 
-// Do not apply this when both x and c are scalar since it is cheap to do.
+// Move constant coefficients outward when the data is not scalar.
 def MulConstAssociative2 : NamedPat<"MulConstAssociative2",
   // From mul(mul(x, c), y).
   (ONNXMulOp
@@ -730,9 +730,9 @@ def MulConstAssociative2 : NamedPat<"MulConstAssociative2",
   [(IsDenseOrDeferredConstant:$c),
    (IsNotDenseOrDeferredConstant:$x),
    (IsNotDenseOrDeferredConstant:$y), (HasOneUse:$lhs),
-   (IsNotScalar:$x), (IsNotScalar:$c)]>;
+   (IsNotScalar:$x)]>;
 
-// Do not apply this when both y and c are scalar since it is cheap to do.
+// Move constant coefficients outward when the data is not scalar.
 def MulConstAssociative3 : NamedPat<"MulConstAssociative3",
   // From mul(x, mul(y, c)).
   (ONNXMulOp
@@ -745,7 +745,7 @@ def MulConstAssociative3 : NamedPat<"MulConstAssociative3",
   [(IsDenseOrDeferredConstant:$c),
    (IsNotDenseOrDeferredConstant:$x),
    (IsNotDenseOrDeferredConstant:$y), (HasOneUse:$rhs),
-   (IsNotScalar:$y), (IsNotScalar:$c)]>;
+   (IsNotScalar:$y)]>;
 
 def MulConstAssociative4 : NamedPat<"MulConstAssociative4",
   // From mul(mul(x, c1), mul(y, c2)).

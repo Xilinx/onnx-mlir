@@ -1489,34 +1489,109 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
   LogicalResult matchAndRewrite(
       ONNXMulOp mulOp, PatternRewriter &rewriter) const final {
     using namespace onnx_mlir;
-    Location loc = mulOp.getLoc();
-    // Match:
-    // - for exact gelu
-    // gelu(x) = 0.5 * x * (1 + erf(x/1.41421354))
-    // where 1.41421354 is sqrt(2).
-    //
-    // or
-    //
-    // - for approximate gelu
-    // gelu(x) = 0.5 * x * (1 + tanh[0.797884583 * (x + 0.044715 * x^3)])
-    // where 0.797884583 is sqrt(2/pi).
     Value x;
     bool isExactGelu = false;
     if (!matchGeluPattern(mulOp, x, isExactGelu))
       return failure();
 
-    // Replace
-    MultiDialectBuilder<OnnxBuilder> create(rewriter, loc);
+    OnnxBuilder create(rewriter, mulOp.getLoc());
     StringAttr approximateAttr =
         rewriter.getStringAttr(isExactGelu ? "none" : "tanh");
-    Value res = create.onnx.gelu(x, approximateAttr);
+    Value res = create.gelu(x, approximateAttr);
     copySingleResultType(mulOp, res);
     rewriter.replaceOp(mulOp, res);
     return success();
   }
 
+  template <typename Op>
+  static bool matchShapePreservingConstAndOp(
+      Value lhs, Value rhs, double constant, Value x, Op &matched) {
+    if (!onnx_mlir::matchConstAndOp<Op>(lhs, rhs, constant, matched))
+      return false;
+    Value bound = lhs == matched.getResult() ? rhs : lhs;
+    return onnx_mlir::isShapePreservingBroadcast(bound, x);
+  }
+
+  // Recognize x cubed as either Pow(x, 3) or Mul(Mul(x, x), x).
+  static bool matchCubic(Value value, Value x) {
+    using namespace onnx_mlir;
+    if (auto pow = value.getDefiningOp<ONNXPowOp>())
+      return pow->hasOneUse() && pow.getOperand(0) == x &&
+             isConstOf(pow.getOperand(1), 3.0) &&
+             isShapePreservingBroadcast(pow.getOperand(1), x);
+    auto mul = value.getDefiningOp<ONNXMulOp>();
+    ONNXMulOp square;
+    return mul && mul->hasOneUse() &&
+           matchValueAndOp<ONNXMulOp>(
+               mul.getOperand(0), mul.getOperand(1), x, square) &&
+           square->hasOneUse() && square.getOperand(0) == x &&
+           square.getOperand(1) == x;
+  }
+
+  // Match the tanh argument sqrt(2/pi) * (x + 0.044715 * x cubed).
+  static bool matchTanhArgument(ONNXTanhOp tanh, Value x) {
+    using namespace onnx_mlir;
+    auto argument = tanh.getOperand().getDefiningOp<ONNXMulOp>();
+    ONNXAddOp sum;
+    if (!tanh->hasOneUse() || !argument || !argument->hasOneUse() ||
+        !matchShapePreservingConstAndOp<ONNXAddOp>(argument.getOperand(0),
+            argument.getOperand(1), 0.797884583, x, sum))
+      return false;
+    if (!sum->hasOneUse())
+      return false;
+    ONNXMulOp scaledCubic;
+    if (!matchValueAndOp<ONNXMulOp>(
+            sum.getOperand(0), sum.getOperand(1), x, scaledCubic))
+      return false;
+    if (!scaledCubic->hasOneUse())
+      return false;
+    auto matchScaledCubic = [x](Value coefficient, Value cubic) {
+      return isConstOf(coefficient, 0.044715) &&
+             isShapePreservingBroadcast(coefficient, x) && matchCubic(cubic, x);
+    };
+    Value lhs = scaledCubic.getOperand(0);
+    Value rhs = scaledCubic.getOperand(1);
+    return matchScaledCubic(lhs, rhs) || matchScaledCubic(rhs, lhs);
+  }
+
+  // Match activation = 0.5 * tanh(GELU argument for input) + 0.5.
+  static bool matchDistributedTanhGeluOperands(Value input, Value activation) {
+    using namespace onnx_mlir;
+    auto sum = activation.getDefiningOp<ONNXAddOp>();
+    ONNXMulOp scaledTanh;
+    if (!sum || !sum->hasOneUse() ||
+        !matchShapePreservingConstAndOp<ONNXMulOp>(
+            sum.getOperand(0), sum.getOperand(1), 0.5, input, scaledTanh))
+      return false;
+    if (!scaledTanh->hasOneUse())
+      return false;
+    ONNXTanhOp tanh;
+    return matchShapePreservingConstAndOp<ONNXTanhOp>(scaledTanh.getOperand(0),
+               scaledTanh.getOperand(1), 0.5, input, tanh) &&
+           matchTanhArgument(tanh, input);
+  }
+
+  // Match the distributed form x * (0.5 * tanh(argument) + 0.5).
+  static bool matchDistributedTanhGelu(ONNXMulOp root, Value &x) {
+    Value lhs = root.getOperand(0);
+    Value rhs = root.getOperand(1);
+    if (matchDistributedTanhGeluOperands(lhs, rhs)) {
+      x = lhs;
+      return true;
+    }
+    if (matchDistributedTanhGeluOperands(rhs, lhs)) {
+      x = rhs;
+      return true;
+    }
+    return false;
+  }
+
   static bool matchGeluPattern(ONNXMulOp mulOp, Value &x, bool &isExactGelu) {
     using namespace onnx_mlir;
+    if (matchDistributedTanhGelu(mulOp, x)) {
+      isExactGelu = false;
+      return true;
+    }
     // Subgraph to match:
     // - for exact gelu
     // gelu(x) = 0.5 * x * (1 + erf(x/1.41421354))
@@ -1549,6 +1624,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
 
     ONNXMulOp innerMulOp;
     if (matchConstAndOp<ONNXMulOp>(lhs, rhs, 0.5, innerMulOp)) {
+      if (!innerMulOp->hasOneUse())
+        return reportFailure("shared inner multiplication");
       // - 0.5 * (a * b) or (a * b) * 0.5
       fstMulVal = innerMulOp.getOperand(0);
       sndMulVal = innerMulOp.getOperand(1);
@@ -1560,10 +1637,14 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
         Value l = lhsMulOp.getOperand(0);
         Value r = lhsMulOp.getOperand(1);
         if (constOf(l, 0.5)) {
+          if (!lhsMulOp->hasOneUse())
+            return reportFailure("shared half multiplication");
           fstMulVal = r;
           sndMulVal = rhs;
           foundHalf = true;
         } else if (constOf(r, 0.5)) {
+          if (!lhsMulOp->hasOneUse())
+            return reportFailure("shared half multiplication");
           fstMulVal = l;
           sndMulVal = rhs;
           foundHalf = true;
@@ -1575,10 +1656,14 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
           Value l = rhsMulOp.getOperand(0);
           Value r = rhsMulOp.getOperand(1);
           if (constOf(l, 0.5)) {
+            if (!rhsMulOp->hasOneUse())
+              return reportFailure("shared half multiplication");
             fstMulVal = lhs;
             sndMulVal = r;
             foundHalf = true;
           } else if (constOf(r, 0.5)) {
+            if (!rhsMulOp->hasOneUse())
+              return reportFailure("shared half multiplication");
             fstMulVal = lhs;
             sndMulVal = l;
             foundHalf = true;
@@ -1597,6 +1682,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
     if (auto add1Op = fstMulVal.getDefiningOp<ONNXAddOp>()) {
       foundErf = matchConstAndOp<ONNXErfOp>(
           add1Op.getOperand(0), add1Op.getOperand(1), 1.0, erfOp);
+      if (foundErf && !add1Op->hasOneUse())
+        return reportFailure("[Exact] shared (1 + erf)");
       if (foundErf)
         x = sndMulVal;
     }
@@ -1605,6 +1692,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
       if (auto add1Op = sndMulVal.getDefiningOp<ONNXAddOp>()) {
         foundErf = matchConstAndOp<ONNXErfOp>(
             add1Op.getOperand(0), add1Op.getOperand(1), 1.0, erfOp);
+        if (foundErf && !add1Op->hasOneUse())
+          return reportFailure("[Exact] shared (1 + erf)");
         if (foundErf)
           x = fstMulVal;
       }
@@ -1615,6 +1704,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
       auto divOp = erfInput.getDefiningOp<ONNXDivOp>();
       if (!divOp)
         return reportFailure("[Exact] missing div op");
+      if (!erfOp->hasOneUse() || !divOp->hasOneUse())
+        return reportFailure("[Exact] shared erf or division");
       if (divOp.getOperand(0) != x)
         return reportFailure("[Exact] missing x in x/1.41421354");
       if (!constOf(divOp.getOperand(1), 1.41421354))
@@ -1635,6 +1726,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
     if (auto add1Op = fstMulVal.getDefiningOp<ONNXAddOp>()) {
       foundTanh = matchConstAndOp<ONNXTanhOp>(
           add1Op.getOperand(0), add1Op.getOperand(1), 1.0, tanhOp);
+      if (foundTanh && !add1Op->hasOneUse())
+        return reportFailure("[Approximate] shared (1 + tanh)");
       if (foundTanh)
         x = sndMulVal;
     }
@@ -1643,6 +1736,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
       if (auto add1Op = sndMulVal.getDefiningOp<ONNXAddOp>()) {
         foundTanh = matchConstAndOp<ONNXTanhOp>(
             add1Op.getOperand(0), add1Op.getOperand(1), 1.0, tanhOp);
+        if (foundTanh && !add1Op->hasOneUse())
+          return reportFailure("[Approximate] shared (1 + tanh)");
         if (foundTanh)
           x = fstMulVal;
       }
@@ -1650,35 +1745,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
     if (!foundTanh)
       return reportFailure("[Approximate] missing (1 + tanh)");
 
-    // Match 0.797884583 * (x + 0.044715 * x^3)
-    auto mul1Op = tanhOp.getOperand().getDefiningOp<ONNXMulOp>();
-    if (!mul1Op)
-      return reportFailure("[Approximate] missing mul op for (0.797884583 *)");
-    ONNXAddOp add2Op;
-    if (!matchConstAndOp<ONNXAddOp>(
-            mul1Op.getOperand(0), mul1Op.getOperand(1), 0.797884583, add2Op))
-      return reportFailure(
-          "[Approximate] missing add op for (x + 0.044715*x^3))");
-
-    // Match x + 0.044715 * x^3
-    ONNXMulOp mul2Op;
-    if (!matchValueAndOp<ONNXMulOp>(
-            add2Op.getOperand(0), add2Op.getOperand(1), x, mul2Op))
-      return reportFailure("[Approximate] missing mul op for 0.044715 * x^3");
-
-    // Match 0.044715 * x^3
-    ONNXPowOp powOp;
-    if (!matchConstAndOp<ONNXPowOp>(
-            mul2Op.getOperand(0), mul2Op.getOperand(1), 0.044715, powOp))
-      return reportFailure("[Approximate] missing 0.044715 and/or pow op");
-
-    // Match x^3
-    lhs = powOp.getOperand(0);
-    rhs = powOp.getOperand(1);
-    if (lhs == x && constOf(rhs, 3.0))
-      return true;
-
-    return reportFailure("subgraph not found");
+    return matchTanhArgument(tanhOp, x) ||
+           reportFailure("[Approximate] tanh argument does not match GELU");
   }
 
   static bool reportFailure(std::string msg) {
