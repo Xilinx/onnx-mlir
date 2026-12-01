@@ -1382,6 +1382,7 @@ struct RecomposeMishFromMulPattern : public OpRewritePattern<ONNXMulOp> {
 
   LogicalResult matchAndRewrite(
       ONNXMulOp mulOp, PatternRewriter &rewriter) const final {
+    using namespace onnx_mlir;
     if (!hasFloatElementType(mulOp.getResult()))
       return rewriter.notifyMatchFailure(
           mulOp, "Mish recompose requires floating point data");

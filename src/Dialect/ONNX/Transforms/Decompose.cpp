@@ -5812,7 +5812,7 @@ struct DecomposeLpPoolPattern : public OpRewritePattern<ONNXLpPoolOp> {
           "--enable-approximate-lppool-decomposition");
     Value input = op.getX();
     auto inputType = dyn_cast<ShapedType>(input.getType());
-    if (!inputType || !hasFloatElementType(inputType))
+    if (!inputType || !onnx_mlir::hasFloatElementType(inputType))
       return rewriter.notifyMatchFailure(
           op, "LpPool decomposition requires a float tensor");
 
