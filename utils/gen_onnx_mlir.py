@@ -608,6 +608,9 @@ special_type_constraints = {
     "QLinearMatMul": {
         "*": ["tensor(int16)", "tensor(uint16)"],
     },
+    "MatMul": {
+        "T": ["tensor(int8)"],
+    },
     "Concat": {
         "T": ["tensor(uint4)", "tensor(int4)"],
     },
