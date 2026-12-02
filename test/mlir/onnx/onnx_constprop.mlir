@@ -398,6 +398,53 @@ func.func @test_mul_add_const_distributive_conv_bias(%x: tensor<1x2x4x4xf32>) ->
 
 // -----
 
+// Same for a last-axis Slice of a MatMul: the Add is still a per-N bias of the
+// MatMul.
+// CHECK-LABEL: @test_mul_add_const_distributive_matmul_slice_bias
+func.func @test_mul_add_const_distributive_matmul_slice_bias(%x: tensor<1x2x4xf32>) -> tensor<1x2x3xf32> {
+  %w = onnx.Constant dense<1.0> : tensor<4x9xf32>
+  %b = onnx.Constant dense<3.0> : tensor<3xf32>
+  %a = onnx.Constant dense<2.0> : tensor<f32>
+  %starts = onnx.Constant dense<0> : tensor<1xi64>
+  %ends = onnx.Constant dense<3> : tensor<1xi64>
+  %axes = onnx.Constant dense<-1> : tensor<1xi64>
+  %steps = onnx.Constant dense<1> : tensor<1xi64>
+  %mm = "onnx.MatMul"(%x, %w) : (tensor<1x2x4xf32>, tensor<4x9xf32>) -> tensor<1x2x9xf32>
+  %q = "onnx.Slice"(%mm, %starts, %ends, %axes, %steps) : (tensor<1x2x9xf32>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>) -> tensor<1x2x3xf32>
+  %add = "onnx.Add"(%b, %q) : (tensor<3xf32>, tensor<1x2x3xf32>) -> tensor<1x2x3xf32>
+  %mul = "onnx.Mul"(%add, %a) : (tensor<1x2x3xf32>, tensor<f32>) -> tensor<1x2x3xf32>
+  onnx.Return %mul : tensor<1x2x3xf32>
+  // CHECK: [[SLICE:%.+]] = "onnx.Slice"
+  // CHECK: [[ADD:%.+]] = "onnx.Add"([[SLICE]], %{{.*}})
+  // CHECK: [[MUL:%.+]] = "onnx.Mul"([[ADD]], %{{.*}})
+  // CHECK: onnx.Return [[MUL]]
+}
+
+// -----
+
+// A Slice on a non-N axis is not treated as bias-fusible: distribute.
+// CHECK-LABEL: @test_mul_add_const_distributive_matmul_slice_other_axis
+func.func @test_mul_add_const_distributive_matmul_slice_other_axis(%x: tensor<1x4x4xf32>) -> tensor<1x2x3xf32> {
+  %w = onnx.Constant dense<1.0> : tensor<4x3xf32>
+  %b = onnx.Constant dense<3.0> : tensor<3xf32>
+  %a = onnx.Constant dense<2.0> : tensor<f32>
+  %starts = onnx.Constant dense<0> : tensor<1xi64>
+  %ends = onnx.Constant dense<2> : tensor<1xi64>
+  %axes = onnx.Constant dense<1> : tensor<1xi64>
+  %steps = onnx.Constant dense<1> : tensor<1xi64>
+  %mm = "onnx.MatMul"(%x, %w) : (tensor<1x4x4xf32>, tensor<4x3xf32>) -> tensor<1x4x3xf32>
+  %s = "onnx.Slice"(%mm, %starts, %ends, %axes, %steps) : (tensor<1x4x3xf32>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>) -> tensor<1x2x3xf32>
+  %add = "onnx.Add"(%s, %b) : (tensor<1x2x3xf32>, tensor<3xf32>) -> tensor<1x2x3xf32>
+  %mul = "onnx.Mul"(%add, %a) : (tensor<1x2x3xf32>, tensor<f32>) -> tensor<1x2x3xf32>
+  onnx.Return %mul : tensor<1x2x3xf32>
+  // CHECK: [[SLICE:%.+]] = "onnx.Slice"
+  // CHECK: [[MUL:%.+]] = "onnx.Mul"([[SLICE]], %{{.*}})
+  // CHECK: [[ADD:%.+]] = "onnx.Add"([[MUL]], %{{.*}})
+  // CHECK: onnx.Return [[ADD]]
+}
+
+// -----
+
 // CHECK-LABEL: @test_mul_clip_const_distributive
 func.func @test_mul_clip_const_distributive(%x: tensor<3xf32>) -> tensor<3xf32> {
   %a = onnx.Constant dense<2.0> : tensor<3xf32>
