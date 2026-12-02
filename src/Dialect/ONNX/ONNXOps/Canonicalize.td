@@ -361,15 +361,20 @@ def GemmTransB : NativeCodeCall<"IntegerAttr::get($_builder.getIntegerType(64, /
 // Canonicalization for ONNXAddOp
 //===----------------------------------------------------------------------===//
 
+def CopyFusedResultNames : NativeCodeCallVoid<
+  "copyFusedResultNames($0, $1)">;
+
 // onnx.add(onnx.matmul(%X, %Y), %Z) = onnx.Gemm(%X, %Y, %Z)
-def MulAddToGemmOptPattern : Pat<(ONNXAddOp (ONNXMatMulOp:$res $m1, $m2), $m3),
-                                 (ONNXGemmOp $m1, $m2, $m3, (GemmAlpha), (GemmBeta), (GemmTransA), (GemmTransB)),
-                                 [(HasOneUse $res), (HasRankOf<2> $m1), (HasRankOf<2> $m2)]>;
+def MulAddToGemmOptPattern : Pat<(ONNXAddOp:$add (ONNXMatMulOp:$res $m1, $m2), $m3),
+                                 (ONNXGemmOp:$newGemm $m1, $m2, $m3, (GemmAlpha), (GemmBeta), (GemmTransA), (GemmTransB)),
+                                 [(HasOneUse $res), (HasRankOf<2> $m1), (HasRankOf<2> $m2)],
+                                 [(CopyFusedResultNames $add, $newGemm)]>;
 
 // onnx.add(onnx.Gemm(%X, %Y, None), %Z) = onnx.Gemm(%X, %Y, %Z) {beta=1.0}
-def FuseGemmFollowedByAddition : Pat<(ONNXAddOp (ONNXGemmOp:$res $m1, $m2, $none, $alpha, $beta, $transA, $transB), $bias),
-                                     (ONNXGemmOp $m1, $m2, $bias, $alpha, (GemmBeta), $transA, $transB),
-                                     [(HasOneUse $res), (HasNoneType $none)]>;
+def FuseGemmFollowedByAddition : Pat<(ONNXAddOp:$add (ONNXGemmOp:$res $m1, $m2, $none, $alpha, $beta, $transA, $transB), $bias),
+                                     (ONNXGemmOp:$newGemm $m1, $m2, $bias, $alpha, (GemmBeta), $transA, $transB),
+                                     [(HasOneUse $res), (HasNoneType $none)],
+                                     [(CopyFusedResultNames $add, $newGemm)]>;
 
 //===----------------------------------------------------------------------===//
 // This is to fuse the composition: 'Add o Conv' into 'Conv' if the other input
@@ -797,7 +802,7 @@ def SwapReshapeMatMulPattern: Pattern<
  // This rule will put reshape ops together, then the reshape fusion rule can be applied.
  // TODO: Support dynamic dimensions.
  (ONNXMatMulOp:$res2 (ONNXReshapeOp:$res1 $A, $_, $az), $B),
- [(ONNXReshapeOp (ONNXMatMulOp $A, $B, (returnType (GetReturnTypeForMatMulOpND2D $A, $B))),
+ [(ONNXReshapeOp (ONNXMatMulOp:$newMatMul $A, $B, (returnType (GetReturnTypeForMatMulOpND2D $A, $B))),
                  (ONNXConstantOpFromDenseAttr
                     (createDenseElementsAttrFromShape $res2)
                  ), $az)],

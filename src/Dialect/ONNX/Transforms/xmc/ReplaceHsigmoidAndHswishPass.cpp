@@ -1,4 +1,4 @@
-// Copyright (C) 2023 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2023-2026 Advanced Micro Devices, Inc. All rights reserved.
 //
 // This pass replaces quantized HardSigmoid operations with
 // XCOMPILERFusedEltwise ops that work directly with quantized tensor types.
@@ -243,11 +243,9 @@ struct ReplaceHsigmoidAndHswishPass
     RewritePatternSet patterns(context);
     patterns.add<ReplaceQuantizedHardSigmoidPattern>(context);
     patterns.add<FuseHardSigmoidMulToFusedEltwisePattern>(context);
-    ResultNamesUpdater rnUpdater;
-    GreedyRewriteConfig config;
-    config.setListener(&rnUpdater);
-    if (failed(applyPatternsGreedily(
-            getOperation(), std::move(patterns), config))) {
+
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns)))) {
       signalPassFailure();
     }
   }

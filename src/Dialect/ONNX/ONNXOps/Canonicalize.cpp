@@ -521,7 +521,9 @@ bool areAllDimSizes(ValueRange vals) {
 // shape.
 // A and B are constant-foldable expressions.
 bool matchShapeAddMatMul(Value v, Value &matA, Value &biasB,
-    Operation *&matmulOrGemmOp, Operation *&addOp, bool &isGemm) {
+    Operation *&matmulOrGemmOp, Operation *&addOp, bool &isGemm,
+    SmallVectorImpl<Operation *> &projectionPath) {
+  projectionPath.clear();
   if (mlir::isa<BlockArgument>(v))
     return false;
   if (!hasOneUseExceptDimOp(v))
@@ -533,6 +535,7 @@ bool matchShapeAddMatMul(Value v, Value &matA, Value &biasB,
     if (!isa<ONNXReshapeOp, ONNXTransposeOp, ONNXSqueezeOp, ONNXUnsqueezeOp>(
             defOp))
       break;
+    projectionPath.push_back(defOp);
     origV = defOp->getOperands()[0];
     if (!hasOneUseExceptDimOp(origV))
       break;
@@ -552,6 +555,7 @@ bool matchShapeAddMatMul(Value v, Value &matA, Value &biasB,
     matA = onnxGemmOp.getB();
     biasB = onnxGemmOp.getC();
     isGemm = true;
+    projectionPath.push_back(matmulOrGemmOp);
     return true;
   }
 
@@ -582,7 +586,8 @@ bool matchShapeAddMatMul(Value v, Value &matA, Value &biasB,
   matA = rhsMatMul;
   biasB = rhsAdd;
   isGemm = false;
-
+  projectionPath.push_back(addOp);
+  projectionPath.push_back(matmulOrGemmOp);
   return true;
 }
 
@@ -641,6 +646,19 @@ static bool haveSamePadFillValue(ONNXPadOp lhs, ONNXPadOp rhs) {
   ElementsAttr rhsAttribute = getDenseOrDisposableConstLikeElements(rhsValue);
   return lhsAttribute && rhsAttribute &&
          compareValueFromElementAttribute(lhsAttribute, rhsAttribute);
+}
+
+// These fusions replace the outer result, not the pre-bias matrix result.
+// Preserve its whole attribute, including malformed metadata and unknown peers.
+static void copyFusedResultNames(Value source, Value target) {
+  auto from = dyn_cast<OpResult>(source);
+  auto to = dyn_cast<OpResult>(target);
+  if (!from || !to || source.getType() != target.getType() ||
+      from.getOwner()->getNumResults() != 1 ||
+      to.getOwner()->getNumResults() != 1)
+    return;
+  if (Attribute names = from.getOwner()->getAttr("ResultNames"))
+    to.getOwner()->setAttr("ResultNames", names);
 }
 
 // =============================================================================
@@ -762,8 +780,11 @@ public:
         const Type outputType = user->getResult(0).getType();
 
         Operation *newUnary = rewriter.clone(*user);
-        newUnary->setOperands({d2sOp.getInput()});
-        newUnary->getResult(0).setType(inputType);
+        rewriter.modifyOpInPlace(newUnary, [&] {
+          newUnary->setOperands({d2sOp.getInput()});
+          newUnary->getResult(0).setType(inputType);
+          newUnary->removeAttr("ResultNames");
+        });
         rewriter.replaceOpWithNewOp<ONNXDepthToSpaceOp>(user, {d2sOp.getLoc()},
             outputType, newUnary->getResult(0), d2sOp.getBlocksizeAttr(),
             d2sOp.getModeAttr());
@@ -794,8 +815,11 @@ public:
           continue;
 
         Operation *newBinary = rewriter.clone(*user);
-        newBinary->setOperands({lhs.getInput(), rhs.getInput()});
-        newBinary->getResult(0).setType(lhsInputType);
+        rewriter.modifyOpInPlace(newBinary, [&] {
+          newBinary->setOperands({lhs.getInput(), rhs.getInput()});
+          newBinary->getResult(0).setType(lhsInputType);
+          newBinary->removeAttr("ResultNames");
+        });
         rewriter.replaceOpWithNewOp<ONNXDepthToSpaceOp>(user,
             {lhs.getLoc(), rhs.getLoc()}, outputType, newBinary->getResult(0),
             lhs.getBlocksizeAttr(), lhs.getModeAttr());
@@ -1032,6 +1056,31 @@ public:
   };
 };
 
+static void setResultNamesForScaling(
+    PatternRewriter &rewriter, Value result, const TensorNameEntry &names) {
+  rewriter.modifyOpInPlace(
+      result.getDefiningOp(), [&] { (void)setTensorNames(result, names); });
+}
+
+static bool hasTensorNameEvidence(Operation *op) {
+  if (op->hasAttr("ResultNames"))
+    return true;
+  return llvm::any_of(op->getOperands(), [](Value operand) {
+    return getTensorNames(operand).getState() != TensorNameEntry::State::Absent;
+  });
+}
+
+// The scaled endpoint computes the outer operation's result. A missing name
+// there does not make the original, unscaled result an alternative.
+static void copyScaledEndpointNames(
+    PatternRewriter &rewriter, Value scaled, Value endpoint) {
+  auto names = getTensorNames(scaled);
+  if (names.getState() != TensorNameEntry::State::Known &&
+      !(names.hasUnknown() && !names.isLegacyEmptyResult()))
+    names = TensorNameEntry::explicitUnknown();
+  setResultNamesForScaling(rewriter, endpoint, names);
+}
+
 // This rewriting is to optimize the scalar Div/Mul in self-attention layers.
 // In particular, it rewrites the following pattern:
 // ```
@@ -1089,12 +1138,14 @@ struct PropagateConstantScalingInAttentionLayerPattern
     Value A, B;
     Operation *matmulOrGemmOp, *addOp;
     bool isGemm;
-    bool matched =
-        matchShapeAddMatMul(lhs, A, B, matmulOrGemmOp, addOp, isGemm);
+    SmallVector<Operation *> projectionPath;
+    bool matched = matchShapeAddMatMul(
+        lhs, A, B, matmulOrGemmOp, addOp, isGemm, projectionPath);
 
     if (!matched) {
       // Match rhs = shape_transform(X2*A2 + B2)
-      matched = matchShapeAddMatMul(rhs, A, B, matmulOrGemmOp, addOp, isGemm);
+      matched = matchShapeAddMatMul(
+          rhs, A, B, matmulOrGemmOp, addOp, isGemm, projectionPath);
     }
 
     if (!matched)
@@ -1102,37 +1153,47 @@ struct PropagateConstantScalingInAttentionLayerPattern
           "There is no constant tensor to replace the first operand "
           "of Div/Mul");
 
-    // Rewrite.
-    // Move K up before MatMul/Gemm to make sure it is in the dominant region.
+    bool named = hasTensorNameEvidence(genericOp) ||
+                 hasTensorNameEvidence(onnxMatMulOp) ||
+                 llvm::any_of(projectionPath, hasTensorNameEvidence);
+    bool unitScale = named && isConstOf(K, 1.0);
+    auto unknown = TensorNameEntry::explicitUnknown();
+    auto scaleCoefficient = [&](Operation *op, unsigned index) {
+      OpBuilder::InsertionGuard guard(rewriter);
+      auto &operand = op->getOpOperand(index);
+      Value input = operand.get();
+      auto inputNames = named && unitScale ? getRecordedTensorNames(input)
+                                           : TensorNameEntry{};
+      if (inputNames.getState() == TensorNameEntry::State::Invalid)
+        inputNames = TensorNameEntry::explicitUnknown();
+      rewriter.setInsertionPoint(op);
+      Value scaled =
+          ONNXOp::create(rewriter, op->getLoc(), input.getType(), input, K);
+      if (named) {
+        auto names = unitScale ? inputNames : unknown;
+        if (names.getState() == TensorNameEntry::State::Known ||
+            names.hasUnknown())
+          setResultNamesForScaling(rewriter, scaled, names);
+      }
+      operand.set(scaled);
+    };
     K.getDefiningOp()->moveBefore(matmulOrGemmOp);
-    if (isGemm) {
-      auto onnxGemmOp = cast<ONNXGemmOp>(matmulOrGemmOp);
-      // Update in place B and C of Gemm.
-      rewriter.modifyOpInPlace(onnxGemmOp, [&] {
-        rewriter.setInsertionPoint(onnxGemmOp);
-        onnxGemmOp.getBMutable().assign(ONNXOp::create(
-            rewriter, onnxGemmOp.getLoc(), onnxGemmOp.getB().getType(), A, K));
-        if (!isNoneValue(onnxGemmOp.getC()))
-          onnxGemmOp.getCMutable().assign(ONNXOp::create(rewriter,
-              onnxGemmOp.getLoc(), onnxGemmOp.getC().getType(), B, K));
-      });
-    } else {
-      auto onnxSubMatOp = mlir::cast<ONNXMatMulOp>(matmulOrGemmOp);
-      auto onnxAddOp = mlir::cast<ONNXAddOp>(addOp);
-      // Update in place MatMul and Add.
-      rewriter.modifyOpInPlace(onnxSubMatOp, [&] {
-        rewriter.setInsertionPoint(onnxSubMatOp);
-        onnxSubMatOp.getBMutable().assign(ONNXOp::create(rewriter,
-            onnxSubMatOp.getLoc(), onnxSubMatOp.getB().getType(), A, K));
-      });
-      rewriter.modifyOpInPlace(onnxAddOp, [&] {
-        OnnxBuilder createONNX(rewriter, onnxAddOp.getLoc());
-        rewriter.setInsertionPoint(onnxAddOp);
-        onnxAddOp.getBMutable().assign(ONNXOp::create(
-            rewriter, onnxAddOp.getLoc(), onnxAddOp.getB().getType(), B, K));
-      });
-    }
+    rewriter.modifyOpInPlace(matmulOrGemmOp, [&] {
+      scaleCoefficient(matmulOrGemmOp, 1);
+      if (isGemm && !isNoneValue(B))
+        scaleCoefficient(matmulOrGemmOp, 2);
+    });
+    if (!isGemm)
+      rewriter.modifyOpInPlace(addOp, [&] { scaleCoefficient(addOp, 1); });
 
+    if (named && !unitScale) {
+      // Each projection and view on this path now carries scaled elements.
+      for (Operation *changed : projectionPath) {
+        setResultNamesForScaling(rewriter, changed->getResult(0), unknown);
+      }
+      copyScaledEndpointNames(
+          rewriter, genericOp->getResult(0), onnxMatMulOp.getY());
+    }
     // Bypass Div/Mul.
     rewriter.replaceOp(genericOp, onnxMatMulOp.getY());
     return success();
@@ -2666,31 +2727,6 @@ public:
           createONNX.concat(RankedTensorType::get({s2}, rewriter.getI64Type()),
               fusedDims, /*axis=*/0);
     }
-    // If reshape1 (the first/inner reshape) fans out to consumers beyond this
-    // fold (i.e. reshape1 survives, shared with other users), tag reshape1's
-    // parent (its input producer) with MultiUseConflict so the fold does not
-    // clobber the shared producer's name. Checked BEFORE creating the fused
-    // reshape below.
-    if (std::distance(secondData.use_begin(), secondData.use_end()) > 1) {
-      Value conflictVal = firstData; // parent of reshape1
-      onnx_mlir::TensorName conflictName(conflictVal);
-      while (!conflictName) {
-        Operation *defOp = conflictVal.getDefiningOp();
-        if (!defOp || defOp->getNumResults() != 1 ||
-            defOp->getNumOperands() != 1)
-          break;
-        conflictVal = defOp->getOperand(0);
-        conflictName = onnx_mlir::TensorName(conflictVal);
-      }
-      if (conflictName && llvm::none_of(conflictName.getTransforms(),
-                              [](onnx_mlir::Transform *t) {
-                                return isa<onnx_mlir::MultiUseConflict>(t);
-                              })) {
-        conflictName.push_back(std::make_unique<onnx_mlir::MultiUseConflict>());
-        (void)conflictName.setTo(conflictVal);
-      }
-    }
-
     // Emit a new Reshape.
     Value res = createONNX.reshape(secondReshapeOp.getResult().getType(),
         firstData, fusedShape, secondReshapeOp.getAllowzeroAttr());
@@ -3605,6 +3641,11 @@ struct PropagateBiasOrScaleIntoLayerNormRewritePatternBase
           "compatible");
     }
 
+    bool named = hasTensorNameEvidence(matchOp) ||
+                 hasTensorNameEvidence(lnOp) ||
+                 (reshapeOp && hasTensorNameEvidence(reshapeOp));
+    bool neutral = named && isConstOf(scaleOrBias,
+                                OPERAND_TO_MODIFY_INDEX == 1 ? 1.0 : 0.0);
     rewriter.moveOpAfter(
         lnOp, matchOp); // Make sure we can use the const of the mul
     rewriter.setInsertionPoint(matchOp);
@@ -3621,6 +3662,13 @@ struct PropagateBiasOrScaleIntoLayerNormRewritePatternBase
       lnOp.setOperand(OPERAND_TO_MODIFY_INDEX, scaleOrBias);
       lnOp->setLoc(rewriter.getFusedLoc({lnOp.getLoc(), matchOp->getLoc()}));
     });
+    if (named && !neutral) {
+      if (reshapeOp)
+        setResultNamesForScaling(
+            rewriter, lnOp.getY(), TensorNameEntry::explicitUnknown());
+      Value output = reshapeOp ? reshapeOp->getResult(0) : lnOp.getY();
+      copyScaledEndpointNames(rewriter, matchOp->getResult(0), output);
+    }
     if (reshapeOp) {
       rewriter.moveOpAfter(reshapeOp, lnOp);
       rewriter.replaceOp(matchOp, reshapeOp->getResult(0));
@@ -4054,11 +4102,14 @@ struct PullReluLikeOpsThroughSplitPattern
     auto *newRelu = rewriter.clone(*reluLikeOps.front());
     rewriter.modifyOpInPlace(newRelu, [&]() {
       newRelu->setOperand(0, splitOp.getOperand(0));
+      newRelu->removeAttr("ResultNames");
       newRelu->getResult(0).setType(splitOp.getOperand(0).getType());
       newRelu->setLoc(newLoc);
     });
-    rewriter.modifyOpInPlace(
-        splitOp, [&]() { splitOp->setOperand(0, newRelu->getResult(0)); });
+    rewriter.modifyOpInPlace(splitOp, [&] {
+      splitOp->setOperand(0, newRelu->getResult(0));
+      splitOp->removeAttr("ResultNames");
+    });
     for (Operation *op : reluLikeOps) {
       rewriter.replaceOp(op, op->getOperands());
     }

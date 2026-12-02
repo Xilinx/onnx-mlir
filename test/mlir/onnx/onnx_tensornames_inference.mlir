@@ -168,17 +168,14 @@ func.func @conv_double_shielding(%arg0: tensor<1x320x64x64xf32> {onnx.name = "in
 // CHECK-SAME: ResultNames = [
 // CHECK-SAME: ["input", ["Transpose", [1, 320, 64, 64], [0, 2, 3, 1], [1, 64, 64, 320]]]]
 // CHECK-NEXT: onnx.Transpose
-// CHECK-SAME: ResultNames = [
-// CHECK-SAME: ["input", ["Transpose", [1, 320, 64, 64], [0, 2, 3, 1], [1, 64, 64, 320]], ["Transpose", [1, 64, 64, 320], [0, 3, 1, 2], [1, 320, 64, 64]]]]
+// CHECK-SAME: ResultNames = ["input"]
 // CHECK-NEXT: onnx.Transpose
 // CHECK-SAME: ResultNames = [
 // CHECK-SAME: ["wgt", ["Transpose", [320, 320, 3, 3], [3, 2, 1, 0], [3, 3, 320, 320]]]]
 // CHECK-NEXT: onnx.Transpose
-// CHECK-SAME: ResultNames = [
-// CHECK-SAME: ["wgt", ["Transpose", [320, 320, 3, 3], [3, 2, 1, 0], [3, 3, 320, 320]], ["Transpose", [3, 3, 320, 320], [3, 2, 1, 0], [320, 320, 3, 3]]]]
+// CHECK-SAME: ResultNames = ["wgt"]
 // CHECK-NEXT: onnx.Conv
-// CHECK-SAME: ResultNames = [
-// CHECK-SAME: ["conv", ["Transpose", [1, 320, 64, 64], [0, 2, 3, 1], [1, 64, 64, 320]], ["Transpose", [1, 64, 64, 320], [0, 3, 1, 2], [1, 320, 64, 64]]]]
+// CHECK-SAME: ResultNames = ["conv"]
 // CHECK-NEXT: onnx.Transpose
 // CHECK-SAME: ResultNames = [
 // CHECK-SAME: ["conv", ["Transpose", [1, 320, 64, 64], [0, 2, 3, 1], [1, 64, 64, 320]]]]

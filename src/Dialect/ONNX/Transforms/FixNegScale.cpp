@@ -1,3 +1,5 @@
+// Modifications Copyright (C) 2026 Advanced Micro Devices, Inc. All rights
+// reserved.
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/IR/BuiltinAttributes.h>
 #include <mlir/IR/PatternMatch.h>
@@ -120,10 +122,9 @@ class FixNegScalePass
     auto *ctx = &getContext();
     RewritePatternSet patterns(ctx);
     patterns.add<FixNegScale>(ctx);
-    GreedyRewriteConfig config;
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-    if (failed(applyPatternsGreedily(func, std::move(patterns), config)))
+
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            func, std::move(patterns))))
       signalPassFailure();
   }
 };

@@ -1,4 +1,4 @@
-// Copyright (C) 2022 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2022-2026 Advanced Micro Devices, Inc. All rights reserved.
 
 #include <memory>
 
@@ -72,9 +72,8 @@ public:
   }
 
   void runOnOperation() override {
-    onnx_mlir::ResultNamesUpdater rnUpdater;
-    if (failed(applyPatternsGreedily(getOperation(), frozenPatterns,
-            GreedyRewriteConfig().setListener(&rnUpdater))))
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), frozenPatterns)))
       signalPassFailure();
   }
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2022 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2022-2026 Advanced Micro Devices, Inc. All rights reserved.
 //
 // This pass converts 1D operations to 2D operations:
 // - Conv1D → Conv2D
@@ -550,10 +550,8 @@ struct TransferOp1dToOp2dPass
 
     GreedyRewriteConfig config;
     config.setStrictness(GreedyRewriteStrictness::ExistingAndNewOps);
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
 
-    if (failed(applyPatternsGreedily(
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
             getOperation(), std::move(patterns), config))) {
       signalPassFailure();
     }

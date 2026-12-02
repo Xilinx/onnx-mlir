@@ -4,7 +4,7 @@
 
 //===---------------- Tanspose.cpp - Transpose Op --------------------===//
 //
-// Copyright (c) 2022 Advanced Micro Devices, Inc.
+// Copyright (c) 2022-2026 Advanced Micro Devices, Inc.
 //
 // =============================================================================
 //
@@ -75,7 +75,7 @@ public:
 
     Value transposeOp = tosaBuilder.transpose(input, permVectorI32);
 
-    rewriter.replaceOp(op, transposeOp);
+    tosa::replaceOpWithFreshEndpoint(rewriter, op, transposeOp);
 
     return success();
   }

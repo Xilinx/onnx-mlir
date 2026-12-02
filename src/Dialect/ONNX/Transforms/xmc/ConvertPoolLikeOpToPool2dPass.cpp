@@ -1,7 +1,7 @@
 //===- LowerReduceToPoolIPUPass.cpp - Lower Reduce to Pool for IPU --------===//
 //
-// Copyright (C) 2019 - 2022 Xilinx, Inc. All rights reserved.
-// Copyright (C) 2022 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2019-2026 Xilinx, Inc. All rights reserved.
+// Copyright (C) 2022-2026 Advanced Micro Devices, Inc. All rights reserved.
 //
 //===----------------------------------------------------------------------===//
 
@@ -733,10 +733,8 @@ struct LowerReduceToPoolPass
 
     GreedyRewriteConfig config;
     config.setMaxIterations(3);
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
 
-    if (failed(applyPatternsGreedily(
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
             getOperation(), std::move(patterns), config))) {
       signalPassFailure();
     }

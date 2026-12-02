@@ -24,6 +24,7 @@
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
+#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Pass/Passes.hpp"
 
 using namespace mlir;
@@ -287,7 +288,8 @@ struct PropagateQuantTypeThroughDataFlowPass
     {
       RewritePatternSet patterns(&getContext());
       patterns.add<PropagateQuantTypeGroupAPattern>(&getContext());
-      if (failed(applyPatternsGreedily(getOperation(), std::move(patterns)))) {
+      if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+              getOperation(), std::move(patterns)))) {
         signalPassFailure();
         return;
       }
@@ -296,7 +298,8 @@ struct PropagateQuantTypeThroughDataFlowPass
     {
       RewritePatternSet patterns(&getContext());
       patterns.add<PropagateQuantTypeGroupBPattern>(&getContext());
-      if (failed(applyPatternsGreedily(getOperation(), std::move(patterns))))
+      if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+              getOperation(), std::move(patterns))))
         signalPassFailure();
     }
   }

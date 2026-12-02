@@ -30,6 +30,7 @@
 #include "src/Interface/ResultTypeInferenceOpInterface.hpp"
 #include "src/Interface/ShapeInferenceOpInterface.hpp"
 #include "src/Interface/StructuralOperandOpInterface.hpp"
+#include "src/Interface/TensorNameInference.hpp"
 
 namespace onnx {
 class TensorProto;

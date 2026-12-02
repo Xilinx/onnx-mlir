@@ -90,6 +90,15 @@ bool finalCastSubsumesIntermediate(Type src, Type mid, Type dst) {
 
 } // namespace
 
+bool isExactIntegerCast(Type src, Type dst) {
+  auto from = dyn_cast<IntegerType>(src);
+  auto to = dyn_cast<IntegerType>(dst);
+  if (!from || !to || from.getWidth() == 1 || to.getWidth() == 1 ||
+      !btypeOfMlirTypeIfSupported(from) || !btypeOfMlirTypeIfSupported(to))
+    return false;
+  return castPreservesAllValues(from, to);
+}
+
 bool canElideIntermediateCast(Type src, Type mid, Type dst) {
   return castPreservesAllValues(src, mid) ||
          finalCastSubsumesIntermediate(src, mid, dst);

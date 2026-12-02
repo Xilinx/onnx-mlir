@@ -1,6 +1,6 @@
 //
-// Copyright (C) 2019 - 2022 Xilinx, Inc. All rights reserved.
-// Copyright (C) 2022 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2019-2026 Xilinx, Inc. All rights reserved.
+// Copyright (C) 2022-2026 Advanced Micro Devices, Inc. All rights reserved.
 //
 //===----------------------------------------------------------------------===//
 
@@ -333,11 +333,8 @@ struct StandardizeSliceOpsPass
     patterns.add<StandardizeSlicePattern>(context);
     patterns.add<ConvertGatherToSlicePattern>(context);
 
-    ResultNamesUpdater rnUpdater;
-    GreedyRewriteConfig config;
-    config.setListener(&rnUpdater);
-    if (failed(applyPatternsGreedily(
-            getOperation(), std::move(patterns), config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns)))) {
       signalPassFailure();
     }
   }

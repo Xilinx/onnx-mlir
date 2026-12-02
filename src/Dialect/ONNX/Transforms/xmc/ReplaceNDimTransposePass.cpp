@@ -1,4 +1,4 @@
-// Copyright (C) 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2025-2026 Advanced Micro Devices, Inc. All rights reserved.
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/BuiltinAttributes.h"
@@ -105,10 +105,9 @@ struct ReplaceNDimTransposePass : public PassWrapper<ReplaceNDimTransposePass,
     patterns.add<ReplaceNDimTransposePattern>(context);
     GreedyRewriteConfig config;
     config.setStrictness(GreedyRewriteStrictness::ExistingAndNewOps);
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-    if (failed(
-            applyPatternsGreedily(getOperation(), std::move(patterns), config)))
+
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns), config)))
       signalPassFailure();
   }
 };

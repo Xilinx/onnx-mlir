@@ -24,6 +24,8 @@ public:
     Quantize,
     List,
     MultiUseConflict,
+    IntegerCast,
+    Cast,
   };
 
   Transform(
@@ -34,12 +36,18 @@ public:
   [[nodiscard]] virtual mlir::Attribute toAttr(
       mlir::MLIRContext *context) const = 0;
 
-  /// Creates a new transform which is inversion of the current transform
+  /// Create an inverse when available; otherwise return nullptr. Callers
+  /// must check availability before dereferencing or creating inverse IR.
   [[nodiscard]] virtual std::unique_ptr<Transform> invert() const = 0;
 
   virtual ~Transform() = default;
 
   [[nodiscard]] Kind getKind() const { return kind; };
+
+  /// Whether shape vectors describe ranked tensors. In particular, an empty
+  /// vector is a scalar only when this returns true. Legacy transforms are
+  /// ranked; typed transforms can retain an unranked tensor correspondence.
+  [[nodiscard]] virtual bool hasRankedShape() const { return true; }
 
   [[nodiscard]] mlir::ArrayRef<int64_t> getInShape() const { return inShape; }
   [[nodiscard]] mlir::ArrayRef<int64_t> getOutShape() const { return outShape; }

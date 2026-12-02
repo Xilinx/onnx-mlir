@@ -1,4 +1,4 @@
-// (c) Copyright 2022 - 2025 Advanced Micro Devices, Inc. All Rights reserved.
+// (c) Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights reserved.
 
 // RUN: onnx-mlir-opt %s --constprop-onnx --decompose-onnx=enable-split-to-slice --canonicalize-with-rn --onnx-hybrid-transform --qdq-canonicalize=remove-qdq-around-ops | FileCheck %s
 // RUN: onnx-mlir-opt %s --canonicalize-with-rn | FileCheck --check-prefix ONLYCANON %s
@@ -124,10 +124,8 @@ func.func @two_reshapes(%arg0: tensor<1x20x12xf32>) -> tensor<4x5x3xf32> {
 // ONLYCANON-NEXT: return
 
 // -----
-// FuseTwoReshapes with a multi-use inner reshape (reshape1): folding reshape2
-// into reshape1's parent keeps reshape1 alive (it is still returned), so the
-// parent producer's shared name must be protected. reshape1's parent (Relu,
-// named "producer") is tagged with MultiUseConflict.
+// Fusing one branch of a shared reshape preserves the unchanged producer's
+// own identity. Other consumers retain their selected view frames.
 func.func @two_reshapes_multiuse_tags_parent(%arg0: tensor<1x3x4x5xf32>)
     -> (tensor<4x5x3xf32>, tensor<3x4x5xf32>) {
   %p = "onnx.Relu"(%arg0) {ResultNames = ["producer"]} : (tensor<1x3x4x5xf32>) -> tensor<1x3x4x5xf32>
@@ -140,8 +138,8 @@ func.func @two_reshapes_multiuse_tags_parent(%arg0: tensor<1x3x4x5xf32>)
 
 // ONLYCANON-LABEL: @two_reshapes_multiuse_tags_parent
 // ONLYCANON: "onnx.Relu"(%arg0)
-// ONLYCANON-SAME: ResultNames = [
-// ONLYCANON-SAME: ["producer", ["MultiUseConflict"]]]
+// ONLYCANON-SAME{LITERAL}: ResultNames = ["producer"]
+// ONLYCANON-NOT: MultiUseConflict
 // The multi-use inner reshape survives, and the fused reshape reads the parent.
 // ONLYCANON: onnx.Reshape
 // ONLYCANON: onnx.Reshape

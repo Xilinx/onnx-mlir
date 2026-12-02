@@ -165,11 +165,9 @@ struct ReplaceQDQSigmoidPass
     // to do: enable these advancedpatterns as when required
     // patterns.add<ReplaceQuantizedSigmoidPattern>(ctx, enableLutSigmoid);
     // patterns.add<ReplaceQuantizedSigmoidMulPattern>(ctx, enableLutSigmoid);
-    GreedyRewriteConfig config;
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-    if (failed(
-            applyPatternsGreedily(getOperation(), std::move(patterns), config)))
+
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns))))
       signalPassFailure();
   }
 };
