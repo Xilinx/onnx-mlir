@@ -1,4 +1,4 @@
-// (c) Copyright 2022 - 2025 Advanced Micro Devices, Inc. All Rights reserved.
+// (c) Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights reserved.
 
 #include "mlir/IR/Attributes.h"
 #include "mlir/IR/OperationSupport.h"

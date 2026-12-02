@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // RUN: onnx-mlir-opt --onnx-transpose-optimization %s | FileCheck %s
 
 // Transpose pushing preserves operand order, axis controls and output

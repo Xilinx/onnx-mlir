@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // RUN: onnx-mlir-opt --canonicalize %s | FileCheck %s
 
 func.func @swap_reshape(%a: tensor<1x2x3xf32>, %b: tensor<3x4xf32>) -> tensor<2x4xf32> {

@@ -1,4 +1,4 @@
-// (c) Copyright 2023 - 2024 Advanced Micro Devices, Inc. All Rights reserved.
+// (c) Copyright 2023-2026 Advanced Micro Devices, Inc. All Rights reserved.
 
 #include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include <llvm/ADT/APFloat.h>

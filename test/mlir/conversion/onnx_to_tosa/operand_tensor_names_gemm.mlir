@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // RUN: onnx-mlir-opt --convert-onnx-to-tosa %s | FileCheck %s
 
 func.func @gemm_views(%a: tensor<2x3xf32> {onnx.name = "matrix_a"}, %b: tensor<4x3xf32> {onnx.name = "matrix_b"}) -> tensor<2x4xf32> {

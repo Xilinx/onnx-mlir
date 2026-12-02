@@ -1,3 +1,4 @@
+// Modifications Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // RUN: onnx-mlir-opt -onnx-cse %s -split-input-file | FileCheck %s
 
 // COM: Test ONNX CSE pass with ONNX operations to remove common sub-expressions.

@@ -1,4 +1,4 @@
-// Copyright (C) 2022 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2022-2026 Advanced Micro Devices, Inc. All rights reserved.
 //
 // This pass transfers element-wise operations with non-4D shapes to 4D.
 // Handles broadcasting by computing per-input 4D shapes based on which

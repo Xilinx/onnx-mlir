@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // RUN: onnx-mlir-opt --decompose-onnx=enable-split-to-slice %s --split-input-file | FileCheck %s
 
 // Two differently sized outputs have independent identities. The third has

@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // RUN: onnx-mlir-opt %s --canonicalize-with-rn | FileCheck %s
 
 // A named producer keeps its own complete identity even when a shared view

@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // RUN: onnx-mlir-opt --canonicalize-with-rn %s | FileCheck %s
 
 // CHECK-LABEL: func.func @commute(

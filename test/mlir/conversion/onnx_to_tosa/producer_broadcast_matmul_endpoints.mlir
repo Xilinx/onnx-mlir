@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // RUN: onnx-mlir-opt --convert-onnx-to-tosa %s | FileCheck %s
 
 // Broadcasting requires a terminal transpose after the three-dimensional MatMul.

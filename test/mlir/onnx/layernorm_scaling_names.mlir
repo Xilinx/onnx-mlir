@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // RUN: onnx-mlir-opt --canonicalize %s | FileCheck %s
 // CHECK-LABEL: @add_after_reshaped_norm
 // CHECK: "onnx.LayerNormalization"{{.*}}ResultNames = {{\[\[}}""], "mean", "inv_stddev"]

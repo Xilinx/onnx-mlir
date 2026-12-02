@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // RUN: onnx-mlir-opt --convert-onnx-to-tosa %s | FileCheck %s
 
 // A named source and its independent MatMul result retain producer identities.

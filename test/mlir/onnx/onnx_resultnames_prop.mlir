@@ -1,4 +1,4 @@
-// (c) Copyright 2022 - 2025 Advanced Micro Devices, Inc. All Rights reserved.
+// (c) Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights reserved.
 
 // RUN: onnx-mlir-opt %s --constprop-onnx --decompose-onnx=enable-split-to-slice --canonicalize-with-rn --onnx-hybrid-transform --qdq-canonicalize=remove-qdq-around-ops | FileCheck %s
 // RUN: onnx-mlir-opt %s --canonicalize-with-rn | FileCheck --check-prefix ONLYCANON %s

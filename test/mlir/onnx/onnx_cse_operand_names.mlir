@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // RUN: onnx-mlir-opt -onnx-cse %s | FileCheck %s
 
 // Equal constants and consumers retain both original producer identities.
