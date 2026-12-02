@@ -3198,7 +3198,7 @@ func.func @test_reorder_relu_maxpool(%arg0: tensor<1x64x32x32xf32>) -> tensor<1x
 
   // CHECK-LABEL: func @test_reorder_relu_maxpool
   // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<1x64x32x32xf32>) -> tensor<1x64x16x16xf32> {
-  // CHECK:      [[VAR_0_:%.+]] = "onnx.MaxPoolSingleOut"([[PARAM_0_]]) {auto_pad = "NOTSET", ceil_mode = 0 : si64, kernel_shape = [2, 2], storage_order = 0 : si64, strides = [2, 2]} : (tensor<1x64x32x32xf32>) -> tensor<1x64x16x16xf32>
+  // CHECK:      [[VAR_0_:%.+]] = "onnx.MaxPoolSingleOut"([[PARAM_0_]]) {auto_pad = "NOTSET", ceil_mode = 0 : si64, kernel_shape = [2, 2], pads = [0, 0, 0, 0], storage_order = 0 : si64, strides = [2, 2]} : (tensor<1x64x32x32xf32>) -> tensor<1x64x16x16xf32>
   // CHECK:      [[VAR_1_:%.+]] = "onnx.Relu"([[VAR_0_]]) : (tensor<1x64x16x16xf32>) -> tensor<1x64x16x16xf32>
   // CHECK-NEXT:     return [[VAR_1_]] : tensor<1x64x16x16xf32>
   // CHECK:         }
@@ -3928,11 +3928,11 @@ func.func @maxpool_back_to_back_no_explicit_padding(%arg0: tensor<1x192x23x40xf3
   return %1 : tensor<1x192x23x40xf32>
 }
 
+// Normalizing SAME padding allows the two pools to fuse.
 // CHECK-LABEL:   func.func @maxpool_back_to_back_no_explicit_padding(
-// CHECK-SAME:                                                        %[[VAL_0:.*]]: tensor<1x192x23x40xf32>) -> tensor<1x192x23x40xf32> {
-// CHECK:           %[[VAL_1:.*]] = "onnx.MaxPoolSingleOut"(%[[VAL_0]]) {auto_pad = "SAME_UPPER", ceil_mode = 0 : si64, kernel_shape = [3, 3], pads = [0, 0, 0, 0], storage_order = 0 : si64, strides = [1, 1]} : (tensor<1x192x23x40xf32>) -> tensor<1x192x23x40xf32>
-// CHECK:           %[[VAL_2:.*]] = "onnx.MaxPoolSingleOut"(%[[VAL_1]]) {auto_pad = "NOTSET", ceil_mode = 0 : si64, kernel_shape = [3, 3], pads = [1, 1, 1, 1], storage_order = 0 : si64, strides = [1, 1]} : (tensor<1x192x23x40xf32>) -> tensor<1x192x23x40xf32>
-// CHECK:           return %[[VAL_2]] : tensor<1x192x23x40xf32>
+// CHECK-SAME: %[[VAL_0:.*]]: tensor<1x192x23x40xf32>) -> tensor<1x192x23x40xf32> {
+// CHECK: %[[VAL_1:.*]] = "onnx.MaxPoolSingleOut"(%[[VAL_0]]) {auto_pad = "NOTSET", ceil_mode = 0 : si64, kernel_shape = [5, 5], pads = [2, 2, 2, 2], storage_order = 0 : si64, strides = [1, 1]} : (tensor<1x192x23x40xf32>) -> tensor<1x192x23x40xf32>
+// CHECK: return %[[VAL_1]] : tensor<1x192x23x40xf32>
 
 // -----
 func.func @maxpool_k5_p1_s1_maxpool_k3_p1_s1_quant_int8(%arg0: tensor<1x3x224x224xi8>) -> tensor<1x3x222x222xi8> {
