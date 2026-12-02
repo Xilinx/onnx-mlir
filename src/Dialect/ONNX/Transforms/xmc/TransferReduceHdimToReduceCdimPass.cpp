@@ -561,9 +561,7 @@ struct TransferReduceHdimToReduceCdimPass
 
     mlir::GreedyRewriteConfig config;
     config.setStrictness(mlir::GreedyRewriteStrictness::ExistingAndNewOps);
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-    if (mlir::failed(mlir::applyPatternsGreedily(
+    if (mlir::failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
             getOperation(), std::move(patterns), config))) {
       signalPassFailure();
     }

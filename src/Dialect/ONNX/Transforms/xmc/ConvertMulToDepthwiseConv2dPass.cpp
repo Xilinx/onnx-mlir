@@ -524,11 +524,8 @@ struct ConvertMulToDepthwiseConv2dPass
     patterns.add<MulReluToDepthwiseConvPattern>(context);
 
     // Apply patterns greedily
-    ResultNamesUpdater rnUpdater;
-    GreedyRewriteConfig config;
-    config.setListener(&rnUpdater);
-    if (failed(applyPatternsGreedily(
-            getOperation(), std::move(patterns), config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns)))) {
       signalPassFailure();
     }
   }

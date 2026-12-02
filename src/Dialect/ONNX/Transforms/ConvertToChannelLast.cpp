@@ -1183,10 +1183,8 @@ struct ConvertToChannelLastPass
         return signalPassFailure();
       }
 
-    GreedyRewriteConfig config;
-    onnx_mlir::ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-    if (failed(applyPatternsGreedily(function, std::move(patterns), config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            function, std::move(patterns)))) {
       signalPassFailure();
     }
   }

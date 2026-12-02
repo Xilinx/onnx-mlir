@@ -72,9 +72,8 @@ public:
   }
 
   void runOnOperation() override {
-    onnx_mlir::ResultNamesUpdater rnUpdater;
-    if (failed(applyPatternsGreedily(getOperation(), frozenPatterns,
-            GreedyRewriteConfig().setListener(&rnUpdater))))
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), frozenPatterns)))
       signalPassFailure();
   }
 
