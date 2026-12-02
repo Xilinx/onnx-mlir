@@ -8,7 +8,7 @@
 # `make OMONNXOpsIncTranslation` in the build dir.
 # Alternatively, gen_onnx_mlir_multiple_custom_ops.sh can be used to generate
 # the ONNX Dialect with custom dialect extensions.
-# Before running these scripts, ensure that onnx==1.22.0 is installed
+# Before running these scripts, ensure that onnx==1.23.2 is installed
 # in the python environment.
 # If the changes are not seen, then you need to rebuild the entire onnx-mlir.
 
@@ -81,7 +81,7 @@ list_operation_version = args.list_operation_version
 
 # ==UPDATE_ONNX_VERSION_OPSET==
 # Look for tag above and update all references when upgrading the ONNX support within ONNX-MLIR.
-current_onnx_version = "1.22.0"
+current_onnx_version = "1.23.2"
 
 # Check the version of onnx package being used.
 # Allow version mismatch if only processing custom ops from YAML
