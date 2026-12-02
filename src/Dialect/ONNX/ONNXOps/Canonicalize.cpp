@@ -2936,6 +2936,76 @@ struct SinkMatMulThroughConcatPattern : public OpRewritePattern<ONNXConcatOp> {
   }
 };
 
+// A @ B + C @ D = Concat(A, C, axis=-1) @ Concat(B, D, axis=-2).
+//
+//   Before                         After
+//
+//   A    B       C    D            A    C       B    D
+//    \  /         \  /              \  /         \  /
+//   MatMul       MatMul            Concat       Concat
+//       \          /               (axis -1)    (axis -2)
+//        \        /                    \          /
+//           Add                         \        /
+//                                         MatMul
+//
+struct SinkMatMulThroughAddPattern : public OpRewritePattern<ONNXAddOp> {
+  using OpRewritePattern<ONNXAddOp>::OpRewritePattern;
+
+  static RankedTensorType getMatrixType(Value value) {
+    auto type = mlir::dyn_cast<RankedTensorType>(value.getType());
+    if (!type || type.getRank() < 2 || !type.hasStaticShape() ||
+        type.getEncoding() || !hasFloatElementType(type))
+      return {};
+    return type;
+  }
+
+  LogicalResult matchAndRewrite(
+      ONNXAddOp addOp, PatternRewriter &rewriter) const final {
+    auto lhs = addOp.getA().getDefiningOp<ONNXMatMulOp>();
+    auto rhs = addOp.getB().getDefiningOp<ONNXMatMulOp>();
+    if (!lhs || !rhs || !lhs.getResult().hasOneUse() ||
+        !rhs.getResult().hasOneUse())
+      return failure();
+
+    auto resultType = getMatrixType(addOp.getResult());
+    if (!resultType || lhs.getResult().getType() != resultType ||
+        rhs.getResult().getType() != resultType)
+      return failure();
+
+    auto a = getMatrixType(lhs.getA());
+    auto b = getMatrixType(lhs.getB());
+    auto c = getMatrixType(rhs.getA());
+    auto d = getMatrixType(rhs.getB());
+    if (!a || !b || !c || !d)
+      return failure();
+
+    // Check that the operand types match the result type.
+    int64_t rank = resultType.getRank();
+    for (auto type : {a, b, c, d}) {
+      if (type.getRank() != rank ||
+          type.getElementType() != resultType.getElementType() ||
+          type.getShape().take_front(rank - 2) !=
+              resultType.getShape().take_front(rank - 2))
+        return failure();
+    }
+
+    int64_t m = resultType.getDimSize(rank - 2);
+    int64_t n = resultType.getDimSize(rank - 1);
+    if (a.getDimSize(rank - 2) != m || c.getDimSize(rank - 2) != m ||
+        b.getDimSize(rank - 1) != n || d.getDimSize(rank - 1) != n ||
+        a.getDimSize(rank - 1) != b.getDimSize(rank - 2) ||
+        c.getDimSize(rank - 1) != d.getDimSize(rank - 2))
+      return failure();
+
+    OnnxBuilder onnx(rewriter, addOp.getLoc());
+    Value lhsConcat = onnx.concat({lhs.getA(), rhs.getA()}, rank - 1);
+    Value rhsConcat = onnx.concat({lhs.getB(), rhs.getB()}, rank - 2);
+    rewriter.replaceOpWithNewOp<ONNXMatMulOp>(
+        addOp, resultType, lhsConcat, rhsConcat);
+    return success();
+  }
+};
+
 // Walk upward through zero-or-more `onnx.Transpose`s, each consumed by a
 // single user, appending them to `chain` in walk order (closest-to-`v`
 // first). The returned `Value` is the source-side input to the chain (i.e.
@@ -6052,6 +6122,8 @@ void ONNXBatchNormalizationInferenceModeOp::getCanonicalizationPatterns(
 void ONNXAddOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   results.insert<NormalizeAddPattern>(context);
+  if (enableUnsafeFPMath)
+    results.insert<SinkMatMulThroughAddPattern>(context, /*benefit=*/3);
   results.insert<MulAddToGemmOptPattern>(context);
   results.insert<FuseGemmFollowedByAddition>(context);
   results.insert<FuseAddConvPattern>(context);
