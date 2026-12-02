@@ -733,6 +733,10 @@ bool hasQuantizedElementType(mlir::Value value);
 /// Checks only explicit types on this operation; a null operation returns
 /// false.
 bool hasQuantizedOperandsOrResults(mlir::Operation *op);
+/// Whether a cast leaves every source integer value numerically unchanged.
+/// Requires supported plain integer types, excluding boolean and quantized
+/// types. Signless ONNX integers are signed.
+bool isExactIntegerCast(mlir::Type src, mlir::Type dst);
 
 /// Whether an intermediate element-type cast is unobservable in
 /// `src -> mid -> dst` and may therefore be removed.

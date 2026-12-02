@@ -6,7 +6,13 @@ def TensorNameInference : OpInterface<"TensorNameInference"> {
   let methods = [
     InterfaceMethod<"Return Transform representing the Op",
                     "std::unique_ptr<onnx_mlir::Transform>",
-                    "inferTensorNameTransform">
+                    "inferTensorNameTransform">,
+    InterfaceMethod<
+        "Return an operand-zero to result-zero transform using only types and "
+        "attributes; never read tensor contents. Return null when unsupported.",
+        "std::unique_ptr<onnx_mlir::Transform>",
+        "inferTensorNameTransformFromMetadata", (ins), "",
+        /*defaultImplementation=*/[{ return nullptr; }]>
     ];
   let cppNamespace = "::mlir";
 }
