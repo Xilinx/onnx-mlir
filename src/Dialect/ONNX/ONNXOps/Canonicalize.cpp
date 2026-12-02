@@ -5511,36 +5511,95 @@ struct SimplifyUnaryChainPattern : public OpRewritePattern<OuterOp> {
   }
 };
 
-// Rewrites Mul(x, Reciprocal(y)) to Div(x, y), or Div(x, Reciprocal(y))
-// to Mul(x, y). Reciprocal must preserve its input type so broadcasting is
-// unchanged. Register only when unsafe floating-point math is enabled.
-template <typename BinaryOp, typename ReplacementOp>
-struct SimplifyBinaryReciprocalPattern : public OpRewritePattern<BinaryOp> {
-  using OpRewritePattern<BinaryOp>::OpRewritePattern;
+// Rewrites Mul(x, Reciprocal(y)) to Div(x, y), matching either operand order.
+// Keep multiplication when y is a constant or the result of Sqrt.
+// Reciprocal must preserve its input type so broadcasting is unchanged.
+// Register only when unsafe floating-point math is enabled.
+struct SimplifyMulReciprocalPattern : public OpRewritePattern<ONNXMulOp> {
+  using OpRewritePattern<ONNXMulOp>::OpRewritePattern;
 
   LogicalResult matchAndRewrite(
-      BinaryOp op, PatternRewriter &rewriter) const override {
+      ONNXMulOp op, PatternRewriter &rewriter) const override {
     Value x = op.getA();
-    auto reciprocal = op.getB().template getDefiningOp<ONNXReciprocalOp>();
-    if constexpr (std::is_same_v<BinaryOp, ONNXMulOp>) {
-      if (!reciprocal) {
-        reciprocal = op.getA().template getDefiningOp<ONNXReciprocalOp>();
-        x = op.getB();
-      }
+    auto reciprocal = op.getB().getDefiningOp<ONNXReciprocalOp>();
+    if (!reciprocal) {
+      reciprocal = op.getA().getDefiningOp<ONNXReciprocalOp>();
+      x = op.getB();
     }
     if (!reciprocal)
       return failure();
 
     Value y = reciprocal.getX();
+    if (y.getDefiningOp<ONNXConstantOp>() || y.getDefiningOp<ONNXSqrtOp>())
+      return failure();
+
     Type elementType = getElementTypeOrSelf(x);
-    if (!FloatElementType::accepts(elementType) ||
+    if (!hasFloatElementType(elementType) ||
         getElementTypeOrSelf(y) != elementType ||
         getElementTypeOrSelf(op.getResult()) != elementType ||
         reciprocal.getResult().getType() != y.getType())
       return failure();
 
-    rewriter.replaceOpWithNewOp<ReplacementOp>(
-        op, op.getResult().getType(), x, y);
+    rewriter.replaceOpWithNewOp<ONNXDivOp>(op, op.getResult().getType(), x, y);
+    return success();
+  }
+};
+
+// Rewrites Div(x, Reciprocal(y)) to Mul(x, y).
+// Reciprocal must preserve its input type so broadcasting is unchanged.
+// Register only when unsafe floating-point math is enabled.
+struct SimplifyDivReciprocalPattern1 : public OpRewritePattern<ONNXDivOp> {
+  using OpRewritePattern<ONNXDivOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXDivOp op, PatternRewriter &rewriter) const override {
+    auto reciprocal = op.getB().getDefiningOp<ONNXReciprocalOp>();
+    if (!reciprocal)
+      return failure();
+
+    Value x = op.getA();
+    Value y = reciprocal.getX();
+    Type elementType = getElementTypeOrSelf(x);
+    if (!hasFloatElementType(elementType) ||
+        getElementTypeOrSelf(y) != elementType ||
+        getElementTypeOrSelf(op.getResult()) != elementType ||
+        reciprocal.getResult().getType() != y.getType())
+      return failure();
+
+    rewriter.replaceOpWithNewOp<ONNXMulOp>(op, op.getResult().getType(), x, y);
+    return success();
+  }
+};
+
+// Rewrites Div(Reciprocal(x), y) to Reciprocal(Mul(x, y)).
+// Keep division when x is the result of Sqrt.
+// Reciprocal must preserve its input type so broadcasting is unchanged.
+// Register only when unsafe floating-point math is enabled.
+struct SimplifyDivReciprocalPattern2 : public OpRewritePattern<ONNXDivOp> {
+  using OpRewritePattern<ONNXDivOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXDivOp op, PatternRewriter &rewriter) const override {
+    auto reciprocal = op.getA().getDefiningOp<ONNXReciprocalOp>();
+    if (!reciprocal)
+      return failure();
+
+    Value x = reciprocal.getX();
+    if (x.getDefiningOp<ONNXSqrtOp>())
+      return failure();
+
+    Value y = op.getB();
+    Type elementType = getElementTypeOrSelf(x);
+    if (!hasFloatElementType(elementType) ||
+        getElementTypeOrSelf(y) != elementType ||
+        getElementTypeOrSelf(op.getResult()) != elementType ||
+        reciprocal.getResult().getType() != x.getType())
+      return failure();
+
+    auto product = ONNXMulOp::create(
+        rewriter, op.getLoc(), op.getResult().getType(), x, y);
+    rewriter.replaceOpWithNewOp<ONNXReciprocalOp>(
+        op, op.getResult().getType(), product.getResult());
     return success();
   }
 };
@@ -6143,7 +6202,7 @@ void ONNXDepthToSpaceOp::getCanonicalizationPatterns(
 void ONNXDivOp::getCanonicalizationPatterns(
     RewritePatternSet &result, MLIRContext *context) {
   if (enableUnsafeFPMath)
-    result.insert<SimplifyBinaryReciprocalPattern<ONNXDivOp, ONNXMulOp>>(
+    result.insert<SimplifyDivReciprocalPattern1, SimplifyDivReciprocalPattern2>(
         context);
   result.insert<DivZeroPattern>(context);
   result.insert<BinaryOpBroadcastAxisPattern<ONNXDivOp>>(context);
@@ -6318,8 +6377,7 @@ void ONNXMinOp::getCanonicalizationPatterns(
 void ONNXMulOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   if (enableUnsafeFPMath)
-    results.insert<SimplifyBinaryReciprocalPattern<ONNXMulOp, ONNXDivOp>>(
-        context);
+    results.insert<SimplifyMulReciprocalPattern>(context);
   results.insert<MulZeroPattern>(context);
   results.insert<NormalizeMulPattern>(context);
   results.insert<MoveNegToMulConstantPattern>(context);
@@ -6368,7 +6426,7 @@ void ONNXReciprocalOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   if (enableUnsafeFPMath)
     results.insert<SimplifyUnaryChainPattern<ONNXReciprocalOp, ONNXReciprocalOp,
-        UnaryChainKeep::None, FloatElementType>>(context);
+        UnaryChainKeep::None, hasFloatElementType>>(context);
 }
 
 /// on the ONNXReduceL1Op.
