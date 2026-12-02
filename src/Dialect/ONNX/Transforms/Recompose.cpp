@@ -1382,7 +1382,8 @@ struct RecomposeMishFromMulPattern : public OpRewritePattern<ONNXMulOp> {
 
   LogicalResult matchAndRewrite(
       ONNXMulOp mulOp, PatternRewriter &rewriter) const final {
-    if (!isa<FloatType>(getElementTypeOrSelf(mulOp.getType())))
+    using namespace onnx_mlir;
+    if (!hasFloatElementType(mulOp.getResult()))
       return rewriter.notifyMatchFailure(
           mulOp, "Mish recompose requires floating point data");
 
@@ -1405,9 +1406,9 @@ struct RecomposeMishFromMulPattern : public OpRewritePattern<ONNXMulOp> {
       return rewriter.notifyMatchFailure(
           mulOp, "Tanh and Softplus must have no other users");
 
-    if (!isa<FloatType>(getElementTypeOrSelf(x.getType())) ||
-        !isa<FloatType>(getElementTypeOrSelf(softplusOp.getType())) ||
-        !isa<FloatType>(getElementTypeOrSelf(tanhOp.getType())))
+    if (!hasFloatElementType(x) ||
+        !hasFloatElementType(softplusOp.getResult()) ||
+        !hasFloatElementType(tanhOp.getResult()))
       return rewriter.notifyMatchFailure(
           mulOp, "Mish recompose requires floating point data");
 
