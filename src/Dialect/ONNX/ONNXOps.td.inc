@@ -3933,6 +3933,7 @@ def ONNXInstanceNormalizationOp:ONNX_Op<"InstanceNormalization",
 
 def ONNXIsInfOp:ONNX_Op<"IsInf",
   [Pure, OpVersionTrait<20>, ONNXElementwiseTrait, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>, DeclareOpInterfaceMethods<ShapeHelperOpInterface>]> {
+  let hasCanonicalizer = 1;
   let summary = "ONNX IsInf operation";
   let description = [{
   Map infinity to true and other values to false.
@@ -3965,6 +3966,7 @@ def ONNXIsInfOp:ONNX_Op<"IsInf",
 
 def ONNXIsNaNOp:ONNX_Op<"IsNaN",
   [Pure, OpVersionTrait<20>, ONNXElementwiseTrait, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>, DeclareOpInterfaceMethods<ShapeHelperOpInterface>]> {
+  let hasCanonicalizer = 1;
   let summary = "ONNX IsNaN operation";
   let description = [{
   Returns which elements of the input are NaN.

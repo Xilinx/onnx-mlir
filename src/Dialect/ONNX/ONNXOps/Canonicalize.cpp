@@ -5709,6 +5709,129 @@ struct MinMaxToClipPattern : public OpRewritePattern<ONNXMinOp> {
   }
 };
 
+bool isSupportedClassificationFloat(Type type) {
+  return isa<Float16Type, BFloat16Type, Float32Type, Float64Type>(type);
+}
+
+// An exact widening preserves finite values and signed infinities. A narrowing
+// cast can classify a finite source value as infinite and must not be bypassed.
+bool isExactFloatWidening(FloatType source, FloatType target) {
+  const auto &from = source.getFloatSemantics();
+  const auto &to = target.getFloatSemantics();
+  return APFloat::semanticsPrecision(to) >= APFloat::semanticsPrecision(from) &&
+         APFloat::semanticsMaxExponent(to) >=
+             APFloat::semanticsMaxExponent(from) &&
+         APFloat::semanticsMinExponent(to) <=
+             APFloat::semanticsMinExponent(from);
+}
+
+// IsInf/IsNaN(Cast(x)) -> IsInf/IsNaN(x) for exact float widening. Other cast
+// consumers keep the widened value.
+template <typename Op>
+struct FloatClassificationThroughCastPattern : public OpRewritePattern<Op> {
+  using OpRewritePattern<Op>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      Op op, PatternRewriter &rewriter) const override {
+    Value classified = op.getOperand();
+    auto castOp = classified.getDefiningOp<ONNXCastOp>();
+    if (!castOp || castOp.getSaturate() != 1)
+      return failure();
+    Value input = castOp.getInput();
+    auto source = dyn_cast<RankedTensorType>(input.getType());
+    auto target = dyn_cast<RankedTensorType>(castOp.getResult().getType());
+    if (!source || !target || source.getShape() != target.getShape() ||
+        !isSupportedClassificationFloat(source.getElementType()) ||
+        !isSupportedClassificationFloat(target.getElementType()) ||
+        target.getElementType() != castOp.getTo() ||
+        isInQuantizedDomain(castOp, input) ||
+        !isExactFloatWidening(cast<FloatType>(source.getElementType()),
+            cast<FloatType>(target.getElementType())))
+      return failure();
+    rewriter.modifyOpInPlace(op, [&]() {
+      op->setOperand(0, input);
+      op->setLoc(rewriter.getFusedLoc({castOp.getLoc(), op.getLoc()}));
+    });
+    return success();
+  }
+};
+
+// Match one side of Where(And(IsInf(x), x >/< 0), bound, x), with exact
+// finite extrema of the source type as bounds.
+bool matchInfinitySaturationSide(ONNXWhereOp op, bool positive, Value &input,
+    DenseElementsAttr &bound, SmallVectorImpl<Location> &locations) {
+  input = op.getOperand(2);
+  auto type = dyn_cast<RankedTensorType>(input.getType());
+  if (!type || !isSupportedClassificationFloat(type.getElementType()) ||
+      op.getResult().getType() != type || isInQuantizedDomain(op, input))
+    return false;
+  bound = getScalarClipBound(op.getOperand(1), input, true);
+  if (!bound)
+    return false;
+  auto sourceType = cast<FloatType>(type.getElementType());
+  APFloat expected =
+      APFloat::getLargest(sourceType.getFloatSemantics(), !positive);
+  if (bound.getSplatValue<APFloat>().bitcastToAPInt() !=
+      expected.bitcastToAPInt())
+    return false;
+  auto andOp = op.getOperand(0).getDefiningOp<ONNXAndOp>();
+  auto boolType = RankedTensorType::get(
+      type.getShape(), IntegerType::get(op.getContext(), 1));
+  if (!andOp || andOp.getResult().getType() != boolType)
+    return false;
+  auto matchPredicates = [&](Value infinityCheck, Value signCheck) {
+    auto inf = infinityCheck.getDefiningOp<ONNXIsInfOp>();
+    Operation *sign = signCheck.getDefiningOp();
+    if (!inf || !sign ||
+        (positive ? !isa<ONNXGreaterOp>(sign) : !isa<ONNXLessOp>(sign)) ||
+        inf.getDetectPositive() != 1 || inf.getDetectNegative() != 1 ||
+        inf.getOperand() != input || sign->getOperand(0) != input ||
+        inf.getResult().getType() != boolType ||
+        sign->getResult(0).getType() != boolType)
+      return false;
+    auto zero = getScalarClipBound(sign->getOperand(1), input, true);
+    if (!zero || !zero.getSplatValue<APFloat>().isZero())
+      return false;
+    locations.append(
+        {inf.getLoc(), sign->getLoc(), andOp.getLoc(), op.getLoc()});
+    return true;
+  };
+  Value lhs = andOp.getOperand(0);
+  Value rhs = andOp.getOperand(1);
+  return matchPredicates(lhs, rhs) || matchPredicates(rhs, lhs);
+}
+
+// Recompose Where(isNegativeInf(y), lowest, y), where
+// y = Where(isPositiveInf(x), largest, x), into Clip(x, lowest, largest).
+// Clip's Min/Max semantics may change NaN behavior, so require unsafe FP math.
+struct InfinitySaturationToClipPattern : public OpRewritePattern<ONNXWhereOp> {
+  using OpRewritePattern<ONNXWhereOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXWhereOp op, PatternRewriter &rewriter) const override {
+    if (!enableUnsafeFPMath)
+      return failure();
+    Value intermediate;
+    Value input;
+    DenseElementsAttr lower;
+    DenseElementsAttr upper;
+    SmallVector<Location> locations;
+    if (!matchInfinitySaturationSide(op, false, intermediate, lower, locations))
+      return failure();
+    auto first = intermediate.getDefiningOp<ONNXWhereOp>();
+    if (!first ||
+        !matchInfinitySaturationSide(first, true, input, upper, locations))
+      return failure();
+    Location loc = rewriter.getFusedLoc(locations);
+    auto lo = ONNXConstantOp::create(rewriter, loc, Attribute{}, lower);
+    auto hi = ONNXConstantOp::create(rewriter, loc, Attribute{}, upper);
+    auto clip = ONNXClipOp::create(rewriter, loc, op.getResult().getType(),
+        input, lo.getResult(), hi.getResult());
+    rewriter.replaceOp(op, clip.getResult());
+    return success();
+  }
+};
+
 // Rewrite Where(x >= c, x, c) to Max(x, c), and
 // Where(x <= c, x, c) to Min(x, c), for a constant bound c.
 struct WhereToMinMaxPattern : public OpRewritePattern<ONNXWhereOp> {
@@ -6226,6 +6349,16 @@ void ONNXIdentityOp::getCanonicalizationPatterns(
   results.insert<IdentityEliminationPattern>(context);
 }
 
+void ONNXIsInfOp::getCanonicalizationPatterns(
+    RewritePatternSet &results, MLIRContext *context) {
+  results.insert<FloatClassificationThroughCastPattern<ONNXIsInfOp>>(context);
+}
+
+void ONNXIsNaNOp::getCanonicalizationPatterns(
+    RewritePatternSet &results, MLIRContext *context) {
+  results.insert<FloatClassificationThroughCastPattern<ONNXIsNaNOp>>(context);
+}
+
 /// on the ONNXLayoutTransformOp.
 void ONNXLayoutTransformOp::getCanonicalizationPatterns(
     RewritePatternSet &result, MLIRContext *context) {
@@ -6662,6 +6795,7 @@ void ONNXXorOp::getCanonicalizationPatterns(
 // on the ONNXWhereOp.
 void ONNXWhereOp::getCanonicalizationPatterns(
     RewritePatternSet &result, MLIRContext *context) {
+  result.insert<InfinitySaturationToClipPattern>(context);
   result.insert<WhereToMinMaxPattern>(context);
   result.insert<RemoveWhereConstantConditionPattern>(context);
   result.insert<RemoveWhereEqualPattern>(context);
