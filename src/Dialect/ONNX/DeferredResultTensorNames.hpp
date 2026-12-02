@@ -137,7 +137,7 @@ public:
         changed |= entry.changed;
         row.push_back(entry.changed && (!entry.names.records.empty() ||
                                            entry.names.unknown)
-                          ? entry.names.asEntry(context).toAttr(context)
+                          ? entry.names.asEntry(context).toAttrForResult(value)
                           : entry.original);
       }
       if (!changed)

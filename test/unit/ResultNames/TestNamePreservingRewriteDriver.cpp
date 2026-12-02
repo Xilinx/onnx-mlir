@@ -490,6 +490,48 @@ int testSingletonAxisViewNormalization(MLIRContext &context) {
   return failed(normalized) || *normalized != original;
 }
 
+int testStoredTransposeComposition(MLIRContext &context) {
+  auto module = parseSourceString<ModuleOp>(R"mlir(
+    func.func @names(%x: tensor<2x3x5xf32>) -> tensor<2x3x5xf32> {
+      %cancel = "onnx.Identity"(%x)
+        : (tensor<2x3x5xf32>) -> tensor<2x3x5xf32>
+      %compose = "onnx.Transpose"(%x) {perm = [2, 1, 0]}
+        : (tensor<2x3x5xf32>) -> tensor<5x3x2xf32>
+      return %cancel : tensor<2x3x5xf32>
+    }
+  )mlir",
+      &context);
+  if (!module || failed(verify(*module)))
+    return 1;
+  auto fn = *module->getOps<func::FuncOp>().begin();
+  auto cancel = fn.front().front().getResult(0);
+  auto compose = fn.front().front().getNextNode()->getResult(0);
+  auto name = StringAttr::get(&context, "A");
+  TransposeTransform first({2, 3, 5}, {1, 0, 2}, {3, 2, 5});
+  TransposeTransform inverse({3, 2, 5}, {1, 0, 2}, {2, 3, 5});
+  TransposeTransform second({3, 2, 5}, {2, 0, 1}, {5, 3, 2});
+  TransposeTransform expected({2, 3, 5}, {2, 1, 0}, {5, 3, 2});
+  const auto history = [&](const TransposeTransform &last) {
+    return ArrayAttr::get(
+        &context, {name, first.toAttr(&context), last.toAttr(&context)});
+  };
+  // Both writers receive histories with two transposes already present.
+  if (failed(
+          setTensorNames(cancel, TensorNameEntry::parse(history(inverse)))) ||
+      failed(TensorName(history(second)).setTo(compose)))
+    return 1;
+  auto row = [&](Value result) {
+    return result.getDefiningOp()->getAttrOfType<ArrayAttr>("ResultNames")[0];
+  };
+  auto composed = ArrayAttr::get(&context, {name, expected.toAttr(&context)});
+  if (row(cancel) != name || row(compose) != composed)
+    return 1;
+  // A stale endpoint must remain detectable after publication.
+  auto stale = history(second);
+  return failed(setTensorNames(cancel, TensorNameEntry::parse(stale))) ||
+         row(cancel) != stale;
+}
+
 int testIdentityExtentHistoryNormalization(MLIRContext &context) {
   auto name = StringAttr::get(&context, "logical");
   TileTransform tile({2, 3}, {1, 1}, {2, 3});
@@ -765,6 +807,8 @@ int main() {
           testIntegerCastProducerAlternatives(context)) +
       record("integer_xfe_cast_producer_alternatives",
           testIntegerCastProducerAlternatives(context, true)) +
+      record("stored_transpose_composition",
+          testStoredTransposeComposition(context)) +
       record("identity_extent_history_normalization",
           testIdentityExtentHistoryNormalization(context)) +
       record("nonidentity_tile_history_remains",

@@ -1584,6 +1584,51 @@ bool hasConsistentHistories(ArrayRef<ArrayAttr> records, Type endpointType) {
 
 } // namespace
 
+Attribute TensorNameEntry::toAttrForResult(Value result) const {
+  auto *context = result.getContext();
+  std::optional<TensorNameEntry> canonical;
+  const auto isTranspose = [](Attribute attr) {
+    return cast<StringAttr>(cast<ArrayAttr>(attr)[0]).getValue() == "Transpose";
+  };
+  const auto adjacentTransposes = [&](Attribute left, Attribute right) {
+    return isTranspose(left) && isTranspose(right);
+  };
+  for (auto [index, record] : llvm::enumerate(alternatives)) {
+    auto transforms = record.getValue().drop_front();
+    if (transforms.size() < 2)
+      continue;
+    if (std::adjacent_find(transforms.begin(), transforms.end(),
+            adjacentTransposes) == transforms.end())
+      continue;
+    if (validateTensorNameHistory(record, result.getType()) !=
+        TensorNameHistoryValidation::Valid)
+      continue;
+
+    SmallVector<Attribute> composed{record[0]};
+    for (Attribute transform : transforms) {
+      if (composed.size() > 1 &&
+          adjacentTransposes(composed.back(), transform)) {
+        TransposeTransform next(cast<ArrayAttr>(transform));
+        auto mapping =
+            composeAdjacentViews(cast<ArrayAttr>(composed.back()), next);
+        assert(mapping && "expected adjacent, validated transposes");
+        composed.pop_back();
+        if (!isIdentityView(*mapping))
+          composed.push_back(mapping->toAttr(context));
+        continue;
+      }
+      composed.push_back(transform);
+    }
+    if (!canonical)
+      canonical.emplace(*this);
+    canonical->alternatives[index] = ArrayAttr::get(context, composed);
+  }
+  if (!canonical)
+    return toAttr(context);
+  canonicalizeAlternatives(canonical->alternatives);
+  return canonical->toAttr(context);
+}
+
 TensorNameEntry validateRecordedTensorNameEntry(
     const TensorNameEntry &entry, Type endpointType) {
   if (!hasConsistentHistories(entry.getAlternatives(), endpointType))
@@ -1839,11 +1884,17 @@ LogicalResult setTensorNames(Value value, const TensorNameEntry &entry) {
   if (entry.getState() != TensorNameEntry::State::Known &&
       entry.getState() != TensorNameEntry::State::Unknown)
     return failure();
-  return setTensorNameAttribute(value, entry.toAttr(value.getContext()));
+  return setTensorNameAttribute(value, entry.toAttrForResult(value));
 }
 
 LogicalResult TensorName::setTo(Value value) const {
-  return setTensorNameAttribute(value, toAttr(value.getContext()));
+  auto attr = toAttr(value.getContext());
+  if (isa<ArrayAttr>(attr)) {
+    auto entry = TensorNameEntry::parseForInspection(attr);
+    if (entry.getState() == TensorNameEntry::State::Known)
+      attr = entry.toAttrForResult(value);
+  }
+  return setTensorNameAttribute(value, attr);
 }
 
 void markTensorNamesWithMultiUseConflict(Value value) {

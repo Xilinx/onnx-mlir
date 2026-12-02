@@ -359,6 +359,10 @@ public:
   /// entry emits unknown; absent and unit remain distinct.
   mlir::Attribute toAttr(mlir::MLIRContext *context) const;
 
+  /// Serialize a result entry, composing adjacent transposes in valid
+  /// histories.
+  mlir::Attribute toAttrForResult(mlir::Value result) const;
+
   /// Suffix plain known records; preserve transformed records and uncertainty.
   /// This renames metadata only; it does not establish value correspondence.
   TensorNameEntry withPlainNameSuffix(
