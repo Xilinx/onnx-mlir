@@ -38,6 +38,9 @@ public:
 
   LogicalResult matchAndRewrite(ONNXQuantizeLinearOp op, OpAdaptor adaptor,
       ConversionPatternRewriter &rewriter) const override {
+    if (failed(tosa::checkStaticTensorShapes(op, rewriter)))
+      return failure();
+
     Location loc = op->getLoc();
     MultiDialectBuilder<TosaBuilder, OnnxBuilder> create(rewriter, loc);
     auto resultType = dyn_cast_if_present<ShapedType>(
@@ -86,7 +89,6 @@ public:
       axis += resultType.getRank();
 
     Value x = adaptor.getX();
-    Type xType = x.getType();
 
     // Quantization formula is saturate((x / y_scale) + y_zero_point)
     // tosa.mul doesn't allow different ranks
@@ -96,10 +98,7 @@ public:
     Value recOp = tosa::CreateOpAndInfer<mlir::tosa::ReciprocalOp>(rewriter,
         loc, expandedScaleFactorConst.getType(), expandedScaleFactorConst)
                       .getResult();
-    Value shiftConst = tosa::createMulShiftConst(rewriter, loc, 0);
-    Value scaledResult = tosa::CreateOpAndInfer<mlir::tosa::MulOp>(
-        rewriter, loc, xType, x, recOp, shiftConst)
-                             .getResult();
+    Value scaledResult = create.onnx.mul(x, recOp);
 
     // Quantization to i4/i8/16/ is particular since the intermediate result of
     // (x / y_scale) must round to the nearest even. This is particularly
@@ -114,9 +113,9 @@ public:
       // underflows/overflows
       Type arithType = rewriter.getI32Type();
       if (castIsExcluded) {
-        // onnx.Cast truncates towards zero, so the round-to-nearest-even
-        // required above has to be expressed on its own before narrowing.
-        Value rounded = create.tosa.roundEven(scaledResult);
+        // Round before casting: ONNX Cast truncates towards zero.
+        Value rounded = create.onnx.createOpAndInferShapes<ONNXRoundOp>(
+            scaledResult.getType(), scaledResult);
         scaledResult =
             create.onnx.castToNewTensorElementType(rounded, arithType);
       } else {
@@ -153,9 +152,7 @@ public:
           expandedZpConst, castedZpType.getElementType());
     }
 
-    Value addOp = tosa::CreateOpAndInfer<mlir::tosa::AddOp>(
-        rewriter, loc, scaledResult.getType(), scaledResult, castedZp)
-                      .getResult();
+    Value addOp = create.onnx.add(scaledResult, castedZp);
 
     Value clampedRes = addOp;
     if (quantizingToInt) {

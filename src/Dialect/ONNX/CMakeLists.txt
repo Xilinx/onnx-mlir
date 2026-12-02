@@ -125,6 +125,8 @@ add_onnx_mlir_library(
   ONNXOps/Tensor/Unsqueeze.cpp
   ONNXOps/Tensor/Upsample.cpp
   DEPENDS
+  OMDeferredConstantOpInterfaceIncGen
+  OMDequantizationOpInterfaceIncGen
   OMHasOnnxSubgraphOpInterfaceIncGen
   OMONNXIncGen
   OMONNXCanonicalizeIncGen
@@ -137,6 +139,8 @@ add_onnx_mlir_library(
   OMDiagnostic
   LINK_LIBS
   PUBLIC
+  OMDeferredConstantOpInterface
+  OMDequantizationOpInterface
   OMMlirDialects
   OMMlirUtilities
   OMShapeHelperOpInterface

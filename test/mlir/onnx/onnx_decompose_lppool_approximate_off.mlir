@@ -1,8 +1,8 @@
 // Copyright 2026 Advanced Micro Devices, Inc. or its affiliates
-// RUN: onnx-mlir-opt --unsafe-math-optimizations=false --decompose-onnx %s -split-input-file | FileCheck %s
+// RUN: onnx-mlir-opt --enable-approximate-lppool-decomposition=false --unsafe-fp-math-optimizations=true --unsafe-quantization-optimizations=true --decompose-onnx %s -split-input-file | FileCheck %s
 
 // AveragePool * kernel_volume is not the Lp sum in reduced precision, so
-// without --unsafe-math-optimizations every LpPool is left alone.
+// without --enable-approximate-lppool-decomposition every LpPool is left alone.
 
 // bf16, p = 1, a 257-tap window: the sum 256 is exact, but 256/257 rounds to
 // 0.99609375 and the scale then gives 255.

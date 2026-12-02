@@ -102,10 +102,8 @@ bool satisfiesMaxTileFoldSize(Value result) {
   return getSizeInBytes(resultType) <= maxSize;
 }
 
-// Precondition: result has ranked tensor type with static shape and int or
-// float element type.
-bool satisfiesExpansionBound(Value result) {
-  auto resultType = dyn_cast<RankedTensorType>(result.getType());
+bool satisfiesExpansionBound(Type type, TypeRange operandTypes) {
+  auto resultType = dyn_cast<RankedTensorType>(type);
   if (!resultType || !resultType.hasStaticShape())
     return true;
   // SmallVector<WideNum> uses uint32_t for capacity when sizeof(WideNum) >= 4
@@ -118,13 +116,20 @@ bool satisfiesExpansionBound(Value result) {
     return true; // -1 == no bound
   }
   int64_t sum = 0;
-  for (auto operand : result.getDefiningOp()->getOperands()) {
-    if (auto type = dyn_cast<RankedTensorType>(operand.getType()))
+  for (Type operandType : operandTypes) {
+    if (auto type = dyn_cast<RankedTensorType>(operandType))
       if (type.hasStaticShape())
         sum += getSizeInBytes(type);
   }
   return sum * ConstPropONNXToONNXPassConfiguration::expansionBound >=
          getSizeInBytes(resultType);
+}
+
+// Precondition: result has ranked tensor type with static shape and int or
+// float element type.
+bool satisfiesExpansionBound(Value result) {
+  return satisfiesExpansionBound(
+      result.getType(), result.getDefiningOp()->getOperandTypes());
 }
 
 /// True if the transpose result's element type matches the constant input's
@@ -505,6 +510,69 @@ Value ConstPropVariadicElementwiseBinary(
   return createReplacingConstantOp(rewriter, replacingValue, lhs);
 }
 
+/// Folds the dense-constant operands of a variadic elementwise op (Max, Min)
+/// into one constant and keeps the other operands. A single-operand op is
+/// replaced by its operand.
+template <typename ElementwiseVariadicOp>
+class VariadicElementwiseConstProp
+    : public OpRewritePattern<ElementwiseVariadicOp> {
+public:
+  VariadicElementwiseConstProp(MLIRContext *context, StringRef patternName)
+      : OpRewritePattern<ElementwiseVariadicOp>(context),
+        patternName(patternName) {}
+
+  LogicalResult matchAndRewrite(
+      ElementwiseVariadicOp op, PatternRewriter &rewriter) const override {
+    if (!isNotDisabled(patternName))
+      return failure();
+
+    ValueRange inputs = op.getData_0();
+    if (inputs.size() == 1) {
+      if (inputs.front().getType() != op.getType())
+        return failure();
+      rewriter.replaceOp(op, inputs.front());
+      return success();
+    }
+
+    SmallVector<Value> nonConstants;
+    SmallVector<Value> constants;
+    for (Value v : inputs)
+      (getDenseOrDisposableConstLikeElements(v) ? constants : nonConstants)
+          .push_back(v);
+    if (constants.size() < 2)
+      return failure();
+
+    ElementsAttr folded = getConstValueElements(constants.front());
+    Type elemType = folded.getElementType();
+    if (!isa<IntegerType, FloatType>(elemType))
+      return failure();
+
+    // Fold in operand order: std::max and std::min are not commutative for
+    // NaN.
+    OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
+    for (Value rhsValue : llvm::drop_begin(constants)) {
+      auto foldedType =
+          dyn_cast_or_null<RankedTensorType>(OpTrait::util::getBroadcastedType(
+              folded.getType(), rhsValue.getType()));
+      if (!foldedType || !satisfiesExpansionBound(foldedType,
+                             {folded.getType(), rhsValue.getType()}))
+        return failure();
+      folded = elementsBuilder.combine(folded, getConstValueElements(rhsValue),
+          foldedType,
+          elementwiseBinaryOpCombiner<ElementwiseVariadicOp>(elemType));
+    }
+
+    SmallVector<Value> newOperands = std::move(nonConstants);
+    newOperands.push_back(OnnxBuilder(rewriter, op.getLoc()).constant(folded));
+    rewriter.replaceOpWithNewOp<ElementwiseVariadicOp>(
+        op, op.getType(), newOperands);
+    return success();
+  }
+
+private:
+  StringRef patternName;
+};
+
 //===----------------------------------------------------------------------===//
 //// Code to perform constant propagation for unary operation.
 //===----------------------------------------------------------------------===//
@@ -633,6 +701,16 @@ Value ConstPropElementwiseUnary(
           elementwiseUnaryOpFunction<ElementwiseUnaryOp>(replacingElemType));
   return createReplacingConstantOp(
       rewriter, replacingValue, transposedElements);
+}
+
+Value createNegOfConstantExpression(
+    PatternRewriter &rewriter, Value replacingValue, Value input) {
+  if (getDenseOrDisposableConstLikeElements(input))
+    return ConstPropElementwiseUnary<ONNXNegOp>(
+        rewriter, replacingValue, input);
+
+  return ONNXNegOp::create(
+      rewriter, input.getLoc(), replacingValue.getType(), input);
 }
 
 //===----------------------------------------------------------------------===//
@@ -883,9 +961,42 @@ bool isMatMulIntegerRhsZero(Value matrixValue, Value zeroPointValue) {
       matrixValue, zeroPointValue, reshapeMatMulIntegerRhsZero);
 }
 
+// True if slice only slices the last axis with positive constant steps. Such a
+// slice keeps the per-N layout of its input, so a per-N bias on its result is
+// still a bias of the producing linear op.
+static bool isLastAxisSlice(ONNXSliceOp slice) {
+  auto dataType = dyn_cast<ShapedType>(slice.getData().getType());
+  if (!dataType || !dataType.hasRank())
+    return false;
+  int64_t rank = dataType.getRank();
+  SmallVector<int64_t> starts, axes, steps;
+  if (!getI64ValuesFromONNXConstantOp(slice.getStarts(), starts))
+    return false;
+  if (isNoneValue(slice.getAxes())) {
+    for (int64_t i = 0, e = starts.size(); i < e; ++i)
+      axes.push_back(i);
+  } else if (!getI64ValuesFromONNXConstantOp(slice.getAxes(), axes)) {
+    return false;
+  }
+  if (axes.empty() || !llvm::all_of(axes, [&](int64_t axis) {
+        return (axis < 0 ? axis + rank : axis) == rank - 1;
+      }))
+    return false;
+  if (isNoneValue(slice.getSteps()))
+    return true;
+  return getI64ValuesFromONNXConstantOp(slice.getSteps(), steps) &&
+         llvm::all_of(steps, [](int64_t step) { return step > 0; });
+}
+
 bool canOpLikelyBeFusedWithBias(Value opValue) {
-  return llvm::isa_and_nonnull<ONNXConvOp, ONNXMatMulOp, ONNXGemmOp>(
-      opValue.getDefiningOp());
+  Operation *op = opValue.getDefiningOp();
+  if (auto slice = dyn_cast_or_null<ONNXSliceOp>(op)) {
+    if (!isLastAxisSlice(slice))
+      return false;
+    op = slice.getData().getDefiningOp();
+    return llvm::isa_and_nonnull<ONNXMatMulOp, ONNXGemmOp>(op);
+  }
+  return llvm::isa_and_nonnull<ONNXConvOp, ONNXMatMulOp, ONNXGemmOp>(op);
 }
 
 ElementsAttr getMatMulIntegerMatrixElements(
@@ -1729,6 +1840,30 @@ Value ConstPropResize(
 // Pattern definition.
 //===----------------------------------------------------------------------===//
 
+bool isCommutationConstant(Value value) {
+  if (isDeferredConstant(value))
+    return isConstantFoldableExceptDequant(value);
+  return bool(getDenseOrDisposableConstLikeElements(value));
+}
+
+// Normalize a constant to the right without replacing the operation. Its
+// attributes, properties, result identity and location remain unchanged.
+template <typename BinaryOp>
+class CommuteConstantToRhs : public OpRewritePattern<BinaryOp> {
+public:
+  using OpRewritePattern<BinaryOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      BinaryOp op, PatternRewriter &rewriter) const override {
+    Value lhs = op->getOperand(0);
+    Value rhs = op->getOperand(1);
+    if (!isCommutationConstant(lhs) || isCommutationConstant(rhs))
+      return failure();
+    rewriter.modifyOpInPlace(op, [&]() { op->setOperands({rhs, lhs}); });
+    return success();
+  }
+};
+
 #include "src/Dialect/ONNX/Transforms/ONNXConstProp.inc"
 
 //===----------------------------------------------------------------------===//
@@ -2140,33 +2275,28 @@ public:
     if (!dqOp)
       return rewriter.notifyMatchFailure(op, "operand 0 is not a DQ");
 
-    auto constOp = dqOp.getX().template getDefiningOp<ONNXConstantOp>();
-    if (!constOp)
-      return rewriter.notifyMatchFailure(op, "DQ input is not a constant");
+    // Deferred body arguments and results are available once captures are
+    // materialized. This rewrite only uses the integer input's type.
+    bool insideDeferred = isa<ONNXDeferredFoldableOp>(op->getParentOp());
+    Value data = dqOp.getX();
+    if (!insideDeferred && !isConstantOrDeferredValue(data))
+      return rewriter.notifyMatchFailure(op, "DQ input is not constant");
 
-    // Only handle per-tensor quantization: scale (and zp, if present) must be
-    // scalar tensors. Per-channel needs op-specific scale/zp reordering.
-    if (!isScalarTensor(dqOp.getXScale()))
-      return rewriter.notifyMatchFailure(op, "DQ scale is not per-tensor");
-    Value zp = dqOp.getXZeroPoint();
-    if (zp && !mlir::isa<NoneType>(zp.getType()) && !isScalarTensor(zp))
-      return rewriter.notifyMatchFailure(op, "DQ zero point is not per-tensor");
+    // Per-axis quantization needs op-specific scale and zero point reordering.
+    if (!isPerTensorDequant(dqOp))
+      return rewriter.notifyMatchFailure(op, "DQ is not per-tensor");
 
     auto opResultType =
         mlir::dyn_cast<RankedTensorType>(op->getResult(0).getType());
-    auto constType = mlir::dyn_cast<RankedTensorType>(constOp.getType());
-    if (!opResultType || !constType)
-      return rewriter.notifyMatchFailure(op, "result or const is not ranked");
+    auto dataType = mlir::dyn_cast<RankedTensorType>(data.getType());
+    if (!opResultType || !dataType)
+      return rewriter.notifyMatchFailure(
+          op, "result or DQ input is not ranked");
 
-    // Build a new ShapeOp that operates on the integer Const directly. Its
-    // result type matches the original ShapeOp's output shape but with the
-    // constant's (integer) element type.
     auto newShapeOpType = RankedTensorType::get(
-        opResultType.getShape(), constType.getElementType());
-
-    SmallVector<Value> newShapeOperands(
-        op->getOperands().begin(), op->getOperands().end());
-    newShapeOperands[0] = constOp.getResult();
+        opResultType.getShape(), dataType.getElementType());
+    SmallVector<Value> newShapeOperands(op->getOperands());
+    newShapeOperands[0] = data;
 
     SmallVector<NamedAttribute> shapeAttrs(op->getAttrs());
     llvm::erase_if(shapeAttrs, [](NamedAttribute attr) {
@@ -2174,12 +2304,12 @@ public:
       return (strRef == "onnx_node_name" || strRef == "ResultNames");
     });
 
-    auto newShapeOp = rewriter.create<ONNXOp>(
-        op.getLoc(), newShapeOpType, newShapeOperands, shapeAttrs);
+    auto newShapeOp = ONNXOp::create(
+        rewriter, op.getLoc(), newShapeOpType, newShapeOperands, shapeAttrs);
 
     // Rebuild the DequantizeLinear on the new (still-integer) ShapeOp result.
     auto newDqOp =
-        rewriter.create<ONNXDequantizeLinearOp>(dqOp.getLoc(), opResultType,
+        ONNXDequantizeLinearOp::create(rewriter, dqOp.getLoc(), opResultType,
             newShapeOp.getResult(), dqOp.getXScale(), dqOp.getXZeroPoint());
     for (auto namedAttr : dqOp->getAttrs()) {
       auto name = namedAttr.getName().strref();
@@ -2189,6 +2319,8 @@ public:
     }
 
     rewriter.replaceOp(op, newDqOp.getResult());
+    if (insideDeferred && dqOp->use_empty())
+      rewriter.eraseOp(dqOp);
     return success();
   }
 };
@@ -2656,7 +2788,7 @@ public:
     // Const directly. The user's result type (f32 tensor, same shape) is
     // unchanged.
     for (ONNXDequantizeLinearOp userDQ : userDQs) {
-      auto newUserDQ = rewriter.create<ONNXDequantizeLinearOp>(userDQ.getLoc(),
+      auto newUserDQ = ONNXDequantizeLinearOp::create(rewriter, userDQ.getLoc(),
           userDQ.getY().getType(), constOp.getResult(), dqInner.getXScale(),
           dqInner.getXZeroPoint());
       for (NamedAttribute attr : dqInner->getAttrs()) {
@@ -2684,28 +2816,81 @@ struct ConstPropONNXToONNXPass
   void runOnOperation() final;
 };
 
+void populateShapeOpThroughDequantPatterns(RewritePatternSet &patterns) {
+  patterns.add<BypassShapeOpThroughDQ<ONNXSliceOp>,
+      BypassShapeOpThroughDQ<ONNXTransposeOp>,
+      BypassShapeOpThroughDQ<ONNXReshapeOp>,
+      BypassShapeOpThroughDQ<ONNXSqueezeOp>,
+      BypassShapeOpThroughDQ<ONNXUnsqueezeOp>>(patterns.getContext());
+}
+
 void ConstPropONNXToONNXPass::runOnOperation() {
   auto function = getOperation();
   MLIRContext *context = &getContext();
 
   RewritePatternSet patterns(context);
   getConstPropONNXToONNXPatterns(patterns, enableQDQ, enableQuantConstFold,
-      maxLoopUnrollCount, enableDequantConstFold,
-      enableDequantConstFoldWeights);
+      maxLoopUnrollCount, enableDequantConstFold, enableDequantConstFoldWeights,
+      formDeferredFoldableExpressions);
   onnx_mlir::ResultNamesUpdater rnUpdater;
-  if (failed(applyPatternsGreedily(function, std::move(patterns),
-          GreedyRewriteConfig().setListener(&rnUpdater))))
+  bool containsDeferredExpression = false;
+  function.walk([&](ONNXDeferredFoldableOp) {
+    containsDeferredExpression = true;
+    return WalkResult::interrupt();
+  });
+  if (!formDeferredFoldableExpressions && !containsDeferredExpression) {
+    if (failed(applyPatternsGreedily(function, std::move(patterns),
+            GreedyRewriteConfig().setListener(&rnUpdater))))
+      signalPassFailure();
+    return;
+  }
+  // An existing body may have been formed before QDQ rewrites were enabled.
+  // Normalize it before the first outer pattern can inspect its yielded value.
+  if (enableQDQ && containsDeferredExpression &&
+      failed(normalizeDequantizationInDeferredBodies(function, &rnUpdater))) {
+    signalPassFailure();
+    return;
+  }
+  if (failed(applyPatternsOutsideDeferredFoldable(function, std::move(patterns),
+          &rnUpdater,
+          /*enableFolding=*/true)))
     signalPassFailure();
 }
 
 } // end anonymous namespace.
 
+LogicalResult onnx_mlir::normalizeDequantizationInDeferredBodies(
+    func::FuncOp function, RewriterBase::Listener *listener) {
+  if (isConstantPropagationDisabled())
+    return success();
+  RewritePatternSet movementPatterns(function.getContext());
+  populateShapeOpThroughDequantPatterns(movementPatterns);
+  FrozenRewritePatternSet patterns(std::move(movementPatterns));
+  GreedyRewriteConfig config;
+  config.enableFolding(false).enableConstantCSE(false).setListener(listener);
+  WalkResult result = function.walk([&](ONNXDeferredFoldableOp deferred) {
+    if (failed(applyPatternsGreedily(deferred.getBody(), patterns, config)))
+      return WalkResult::interrupt();
+    return WalkResult::advance();
+  });
+  return failure(result.wasInterrupted());
+}
+
 void onnx_mlir::getConstPropONNXToONNXPatterns(RewritePatternSet &patterns,
     bool enableQDQ, bool enableQuantConstFold, int64_t maxLoopUnrollCount,
-    bool enableDequantConstFold, bool enableDequantConstFoldWeights) {
+    bool enableDequantConstFold, bool enableDequantConstFoldWeights,
+    bool formDeferredFoldableExpressions) {
   if (isConstantPropagationDisabled())
     return;
   populateWithGenerated(patterns);
+  patterns.insert<VariadicElementwiseConstProp<ONNXMaxOp>>(
+      patterns.getContext(), "MaxConstProp");
+  patterns.insert<VariadicElementwiseConstProp<ONNXMinOp>>(
+      patterns.getContext(), "MinConstProp");
+  if (isNotDisabled("AddConstCommutative1"))
+    patterns.insert<CommuteConstantToRhs<ONNXAddOp>>(patterns.getContext());
+  if (isNotDisabled("MulConstCommutative1"))
+    patterns.insert<CommuteConstantToRhs<ONNXMulOp>>(patterns.getContext());
   if (isNotDisabled("SplitOfConst"))
     patterns.insert<SplitOfConst>(patterns.getContext());
   patterns.insert<IfOfConst>(patterns.getContext());
@@ -2716,11 +2901,7 @@ void onnx_mlir::getConstPropONNXToONNXPatterns(RewritePatternSet &patterns,
         RemoveQDQForConst<ONNXTransposeOp>, RemoveQDQForConst<ONNXReshapeOp>,
         RemoveQDQForConst<ONNXSqueezeOp>, RemoveQDQForConst<ONNXUnsqueezeOp>,
         RemoveQDQForConst<ONNXGatherOp>>(patterns.getContext());
-    patterns.add<BypassShapeOpThroughDQ<ONNXSliceOp>,
-        BypassShapeOpThroughDQ<ONNXTransposeOp>,
-        BypassShapeOpThroughDQ<ONNXReshapeOp>,
-        BypassShapeOpThroughDQ<ONNXSqueezeOp>,
-        BypassShapeOpThroughDQ<ONNXUnsqueezeOp>>(patterns.getContext());
+    populateShapeOpThroughDequantPatterns(patterns);
     patterns.add<DropIdempotentQDQOnConst, DropWideningRequantizeOnConst>(
         patterns.getContext());
   }
@@ -2729,6 +2910,20 @@ void onnx_mlir::getConstPropONNXToONNXPatterns(RewritePatternSet &patterns,
   if (enableDequantConstFold || enableDequantConstFoldWeights)
     patterns.add<ConstFoldDequantizeLinearOnConst>(
         patterns.getContext(), enableDequantConstFoldWeights);
+
+  if (formDeferredFoldableExpressions) {
+    // Retain any initializer-dependent expression not consumed by a more
+    // specific constant-propagation pattern. Pattern benefit zero makes this
+    // a dialect-wide fallback rather than a competing optimization.
+    std::optional<FrozenRewritePatternSet> bodyPatterns;
+    if (enableQDQ) {
+      RewritePatternSet movementPatterns(patterns.getContext());
+      populateShapeOpThroughDequantPatterns(movementPatterns);
+      bodyPatterns.emplace(std::move(movementPatterns));
+    }
+    populateFormDeferredFoldableExpressionPatterns(patterns, PatternBenefit(0),
+        /*requireDeferredSource=*/true, std::move(bodyPatterns));
+  }
 }
 
 void onnx_mlir::configureConstPropONNXToONNXPass(bool roundFPToInt,

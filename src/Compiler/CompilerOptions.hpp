@@ -82,7 +82,9 @@ extern std::vector<std::string> functionsToDecompose;         // common for both
 extern std::string opsForCall;                                // common for both
 extern bool disableKrnlOpFusion;                              // common for both
 extern bool disableQuantZeroPoint;                            // common for both
-extern bool enableUnsafeMathOptimizations;                    // common for both
+extern bool enableUnsafeFPMathOptimizations;                  // common for both
+extern bool enableUnsafeQuantizationOptimizations;            // common for both
+extern bool enableApproximateLpPoolDecomposition;             // common for both
 extern bool enableQDQDataMovementCanonicalization;            // common for both
 extern bool enableKrnlBufferReuse;                            // common for both
 extern bool enableSafeCodeGen;                                // common for both
@@ -94,10 +96,11 @@ extern bool enableReshapeCanonicalization;                    // common for both
 extern bool enablePositiveAxisCanonicalization;               // common for both
 extern bool enableExpandCanonicalization;                     // common for both
 extern bool enableCastDataMovementPatterns;                   // common for both
-extern bool enableKeepdimsCanonicalization;                   // common for both
-extern bool enableGatherElementsTileCanonicalization;         // common for both
-extern bool enableXFEONNXOpsetVerifier;                       // common for both
-extern uint64_t compilationNumThreads;                        // common for both
+extern bool enableElementwiseOperandRankCanonicalization;
+extern bool enableKeepdimsCanonicalization;           // common for both
+extern bool enableGatherElementsTileCanonicalization; // common for both
+extern bool enableXFEONNXOpsetVerifier;               // common for both
+extern uint64_t compilationNumThreads;                // common for both
 // AMD: Decompose unconditionally
 // extern std::vector<std::string> decomposeOpsInONNX; // common for both
 extern EmissionTargetType emissionTarget;         // onnx-mlir only

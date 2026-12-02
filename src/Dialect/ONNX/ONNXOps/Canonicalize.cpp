@@ -22,7 +22,6 @@
 #include <math.h>
 #include <numeric>
 
-#include "mlir/Dialect/Quant/IR/QuantTypes.h"
 #include "mlir/Dialect/Tosa/IR/TosaOps.h"
 #include "mlir/Dialect/Traits.h"
 #include "mlir/Dialect/UB/IR/UBOps.h"
@@ -35,6 +34,7 @@
 #include "mlir/IR/Matchers.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/IR/TypeUtilities.h"
+#include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -58,8 +58,10 @@
 // Populated by configureBatchNormCanonicalization().
 static bool disableBatchNormDecompose = false;
 
-// Populated by configureUnsafeMathCanonicalization().
-static bool enableUnsafeMath = true;
+// Populated by configureUnsafeOptimizations().
+static bool enableUnsafeFPMath = true;
+static bool enableUnsafeQuantization = true;
+static bool enableApproximateLpPool = false;
 
 // Populated by configureReshapeCanonicalization().
 static bool enableReshapeCanonicalization = true;
@@ -94,8 +96,8 @@ namespace onnx_mlir {
 // If 'A' is NoneType, return -B. Otherwise return A-B.
 Value subtractOrNeg(PatternRewriter &rewriter, Location loc, Value A, Value B) {
   if (mlir::isa<NoneType>(A.getType()))
-    return rewriter.create<ONNXNegOp>(loc, B);
-  return rewriter.create<ONNXSubOp>(loc, A, B);
+    return ONNXNegOp::create(rewriter, loc, B);
+  return ONNXSubOp::create(rewriter, loc, A, B);
 }
 
 // Create an ArrayAttr of IntegerAttr(s) of values in [N, M].
@@ -162,7 +164,7 @@ Value createReshapedConstantForWeightFusion(
     auto splatValue = denseAttr.getSplatValue<Attribute>();
     auto scalarAttr = DenseElementsAttr::get(scalarType, splatValue);
 
-    return rewriter.create<ONNXConstantOp>(constOpLoc, nullptr, scalarAttr);
+    return ONNXConstantOp::create(rewriter, constOpLoc, nullptr, scalarAttr);
   }
 
   // Case 3: Per-ouput-channel (C_out elements) - reshape to [C_out, 1, 1, ...]
@@ -175,16 +177,16 @@ Value createReshapedConstantForWeightFusion(
     targetShape.push_back(1);
 
   // Create shape constant
-  Value shapeConst = rewriter.create<ONNXConstantOp>(
-      constOpLoc, nullptr, rewriter.getI64TensorAttr(targetShape));
+  Value shapeConst = ONNXConstantOp::create(
+      rewriter, constOpLoc, nullptr, rewriter.getI64TensorAttr(targetShape));
 
   // Create result type for reshape
   auto elementType = constantType.getElementType();
   auto resultType = RankedTensorType::get(targetShape, elementType);
 
   // Create and return the reshape op
-  return rewriter.create<ONNXReshapeOp>(
-      constOpLoc, resultType, constant, shapeConst);
+  return ONNXReshapeOp::create(
+      rewriter, constOpLoc, resultType, constant, shapeConst);
 }
 
 // Whether `bias` is either NoneType or "effectively zero" for the purpose of
@@ -244,15 +246,15 @@ Value buildBroadcastBiasViaReshapeExpand(
   int64_t cOut = weightType.getShape()[0];
   auto shapeConstTy = RankedTensorType::get({1}, rewriter.getI64Type());
 
-  Value reshaped = rewriter.create<ONNXReshapeOp>(loc,
+  Value reshaped = ONNXReshapeOp::create(rewriter, loc,
       RankedTensorType::get({1}, fpType), addendDQ,
-      rewriter.create<ONNXConstantOp>(loc, nullptr,
+      ONNXConstantOp::create(rewriter, loc, nullptr,
           DenseElementsAttr::get(shapeConstTy, llvm::ArrayRef<int64_t>{1})),
       IntegerAttr());
 
-  return rewriter.create<ONNXExpandOp>(loc,
+  return ONNXExpandOp::create(rewriter, loc,
       RankedTensorType::get({cOut}, fpType), reshaped,
-      rewriter.create<ONNXConstantOp>(loc, nullptr,
+      ONNXConstantOp::create(rewriter, loc, nullptr,
           DenseElementsAttr::get(shapeConstTy, llvm::ArrayRef<int64_t>{cOut})));
 }
 
@@ -355,8 +357,8 @@ SmallVector<Value, 4> castVariadicInput(PatternRewriter &rewriter, Location loc,
   SmallVector<Value, 4> castInputs;
   for (Value inp : inputs) {
     ShapedType inpType = mlir::cast<ShapedType>(inp.getType());
-    ONNXCastOp castOp = rewriter.create<ONNXCastOp>(
-        loc, inpType.clone(to.getValue()), inp, saturate, to);
+    ONNXCastOp castOp = ONNXCastOp::create(
+        rewriter, loc, inpType.clone(to.getValue()), inp, saturate, to);
     castInputs.emplace_back(castOp.getResult());
   }
   return castInputs;
@@ -370,11 +372,11 @@ Value composeClipBound(PatternRewriter &rewriter, Location loc, Value inner,
     return lower ? outerMin : outerMax;
   Value bound = inner;
   if (!isNoneValue(outerMin))
-    bound = rewriter.create<ONNXMaxOp>(
-        loc, inner.getType(), ValueRange{bound, outerMin});
+    bound = ONNXMaxOp::create(
+        rewriter, loc, inner.getType(), ValueRange{bound, outerMin});
   if (!isNoneValue(outerMax))
-    bound = rewriter.create<ONNXMinOp>(
-        loc, inner.getType(), ValueRange{bound, outerMax});
+    bound = ONNXMinOp::create(
+        rewriter, loc, inner.getType(), ValueRange{bound, outerMax});
   return bound;
 }
 
@@ -458,11 +460,10 @@ bool isNegativeSplatConstant(Value val) {
   if (!valAttr.isSplat())
     return false;
 
-  Type elemTy = mlir::cast<ShapedType>(val.getType()).getElementType();
-  if (mlir::isa<FloatType>(elemTy)) {
+  if (hasFloatElementType(val)) {
     double v = valAttr.getSplatValue<double>();
     return (v < 0.0);
-  } else if (mlir::isa<IntegerType>(elemTy)) {
+  } else if (hasIntegerElementType(val)) {
     int64_t v = valAttr.getSplatValue<int64_t>();
     return (v < 0);
   }
@@ -480,8 +481,7 @@ bool isAllNegativeSmallIntegerConstant(Value val) {
   if (valAttr.size() > 10)
     return false;
 
-  Type elemTy = mlir::cast<ShapedType>(val.getType()).getElementType();
-  if (mlir::isa<IntegerType>(elemTy)) {
+  if (hasIntegerElementType(val)) {
     for (auto v : valAttr.getValues<APInt>()) {
       if (v.getSExtValue() > 0)
         return false;
@@ -503,8 +503,7 @@ bool areAllDimSizes(ValueRange vals) {
       return true;
     // Defined by ConstantOp.
     if (isDenseONNXConstant(val) && isScalarTensor(val)) {
-      Type elemTy = mlir::cast<ShapedType>(val.getType()).getElementType();
-      if (!mlir::isa<IntegerType>(elemTy))
+      if (!hasIntegerElementType(val))
         return false;
       ElementsAttr valAttr = getElementAttributeFromONNXValue(val);
       if (!valAttr)
@@ -520,7 +519,7 @@ bool areAllDimSizes(ValueRange vals) {
 // shape_transform is a sequence of operations like Reshape, Transpose,
 // Squeeze, Unsqueeze, etc. that do not change the numerical values by data
 // shape.
-// A and B are constants.
+// A and B are constant-foldable expressions.
 bool matchShapeAddMatMul(Value v, Value &matA, Value &biasB,
     Operation *&matmulOrGemmOp, Operation *&addOp, bool &isGemm) {
   if (mlir::isa<BlockArgument>(v))
@@ -544,10 +543,10 @@ bool matchShapeAddMatMul(Value v, Value &matA, Value &biasB,
   // Match Gemm
   auto onnxGemmOp = origV.getDefiningOp<ONNXGemmOp>();
   if (onnxGemmOp) {
-    if (!isDenseONNXConstant(onnxGemmOp.getB()))
+    if (!isConstantFoldableExceptDequant(onnxGemmOp.getB()))
       return false;
     if (!isNoneValue(onnxGemmOp.getC()) &&
-        !isDenseONNXConstant(onnxGemmOp.getC()))
+        !isConstantFoldableExceptDequant(onnxGemmOp.getC()))
       return false;
     matmulOrGemmOp = onnxGemmOp.getOperation();
     matA = onnxGemmOp.getB();
@@ -570,11 +569,11 @@ bool matchShapeAddMatMul(Value v, Value &matA, Value &biasB,
   if (!onnxMatMulOp)
     return false;
   Value rhsMatMul = onnxMatMulOp.getB();
-  if (!isDenseONNXConstant(rhsMatMul))
+  if (!isConstantFoldableExceptDequant(rhsMatMul))
     return false;
 
-  // RHS of Add is a constant.
-  if (!isDenseONNXConstant(rhsAdd))
+  // RHS of Add is constant-foldable.
+  if (!isConstantFoldableExceptDequant(rhsAdd))
     return false;
 
   // Passed all tests.
@@ -653,6 +652,25 @@ static bool haveSamePadFillValue(ONNXPadOp lhs, ONNXPadOp rhs) {
 // =============================================================================
 // Rewrite pattern for elementwise binary ops (not handled in Rewrite.td).
 // =============================================================================
+
+// A Max/Min with a single operand is an identity.
+template <typename ONNXOp>
+class SingleOperandMinMaxPattern : public OpRewritePattern<ONNXOp> {
+public:
+  using OpRewritePattern<ONNXOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXOp op, PatternRewriter &rewriter) const override {
+    if (op.getNumOperands() != 1)
+      return failure();
+    Type inputType = op.getOperand(0).getType();
+    if (inputType != op.getResult().getType() ||
+        hasQuantizedElementType(inputType))
+      return failure();
+    rewriter.replaceOp(op, op.getOperand(0));
+    return success();
+  }
+};
 
 // Rewrites v1-v6 binary op with legacy axis and broadcast attributes set
 // by unsqueezing the rhs shape as needed and removing the axis and broadcast
@@ -824,7 +842,7 @@ public:
           expandShape = expandOp.getShape();
         }
       }
-      if (isDenseONNXConstant(res) && isScalarTensor(res))
+      if (isConstantFoldableExceptDequant(res) && isScalarTensor(res))
         return res;
       return nullptr;
     };
@@ -856,43 +874,99 @@ class PropagateReshapeThroughBinaryOpPattern
 public:
   using OpRewritePattern<OP_TYPE>::OpRewritePattern;
 
+  // Remove a single-element operand reshape without changing the result type.
+  // Example: x has type tensor<1x1xf32>, and Reshape(x) has type tensor<1xf32>.
+  //   Mul(x, Reshape(x)) -> Mul(x, x)
+  static LogicalResult removeSingleElementReshape(
+      OP_TYPE op, PatternRewriter &rewriter, unsigned operandIndex) {
+    auto reshape =
+        op->getOperand(operandIndex).template getDefiningOp<ONNXReshapeOp>();
+    if (!reshape)
+      return failure();
+    Value input = reshape.getData();
+    auto inputType = dyn_cast<RankedTensorType>(input.getType());
+    if (!inputType || !inputType.hasStaticShape() ||
+        inputType.getNumElements() != 1)
+      return rewriter.notifyMatchFailure(
+          op, "reshape input must be a static single-element tensor");
+
+    Value otherOperand = op->getOperand(1 - operandIndex);
+    if (inputType != otherOperand.getType() ||
+        inputType != op.getResult().getType())
+      return rewriter.notifyMatchFailure(op,
+          "reshape input, other operand, and binary result must have the same "
+          "type");
+
+    rewriter.modifyOpInPlace(op, [&] {
+      op->setOperand(operandIndex, input);
+      op->setLoc(rewriter.getFusedLoc({op.getLoc(), reshape.getLoc()}));
+    });
+    return success();
+  }
+
   LogicalResult matchAndRewrite(
       OP_TYPE binaryOp, PatternRewriter &rewriter) const override {
-    // Variables for capturing values and attributes used while creating ops
+    // Move a shared reshape after the binary op. A scalar operand is
+    // unchanged by reshaping; two reshaped operands must have matching static
+    // input and output types so their element correspondence is identical.
     Operation *op = binaryOp.getOperation();
-
-    assert(op->getNumOperands() == 2 && "op must be binary");
+    if (op->getNumOperands() != 2)
+      return failure();
+    if (succeeded(removeSingleElementReshape(binaryOp, rewriter, 0)) ||
+        succeeded(removeSingleElementReshape(binaryOp, rewriter, 1)))
+      return success();
     Value lhs = op->getOperand(0);
     Value rhs = op->getOperand(1);
-    Type outputType = binaryOp.getResult().getType();
-
-    Value reshapeInput;
-    Value reshapeShape;
-    IntegerAttr reshapeAZ;
-
-    // Match
-    // LHS is produced by a Reshape.
-    Operation *reshapeGenericOp = lhs.getDefiningOp();
-    if (!reshapeGenericOp)
+    auto lhsReshape = lhs.getDefiningOp<ONNXReshapeOp>();
+    auto rhsReshape = rhs.getDefiningOp<ONNXReshapeOp>();
+    ONNXReshapeOp reshape;
+    SmallVector<Location> locations{op->getLoc()};
+    // Keep shared reshapes in place rather than duplicating their work.
+    auto isOnlyUser = [op](Operation *reshape) {
+      return llvm::all_of(
+          reshape->getUsers(), [op](Operation *user) { return user == op; });
+    };
+    if (lhsReshape && isScalarTensor(rhs)) {
+      reshape = lhsReshape;
+      lhs = lhsReshape.getData();
+    } else if (rhsReshape && isScalarTensor(lhs)) {
+      reshape = rhsReshape;
+      rhs = rhsReshape.getData();
+    } else if (lhsReshape && rhsReshape) {
+      if (!isOnlyUser(rhsReshape))
+        return rewriter.notifyMatchFailure(
+            binaryOp, "matched reshapes have other users");
+      auto inputType =
+          dyn_cast<RankedTensorType>(lhsReshape.getData().getType());
+      auto outputType = dyn_cast<RankedTensorType>(lhs.getType());
+      if (!inputType || !outputType || !inputType.hasStaticShape() ||
+          !outputType.hasStaticShape() ||
+          inputType != rhsReshape.getData().getType() ||
+          outputType != rhs.getType())
+        return failure();
+      reshape = lhsReshape;
+      lhs = lhsReshape.getData();
+      rhs = rhsReshape.getData();
+      locations.push_back(rhsReshape.getLoc());
+    } else {
       return failure();
-    auto reshapeOp = mlir::dyn_cast<ONNXReshapeOp>(reshapeGenericOp);
-    if (!reshapeOp)
-      return failure();
-    // RHS is a scalar.
-    if (!isScalarTensor(rhs))
-      return failure();
-
-    // Rewrite
-    auto loc = rewriter.getFusedLoc({op->getLoc(), reshapeGenericOp->getLoc()});
+    }
+    if (!isOnlyUser(reshape))
+      return rewriter.notifyMatchFailure(
+          binaryOp, "matched reshape has other users");
+    locations.push_back(reshape.getLoc());
+    Location loc = rewriter.getFusedLoc(locations);
     MultiDialectBuilder<OnnxBuilder> create(rewriter, loc);
-
-    reshapeInput = reshapeOp.getData();
-    reshapeShape = reshapeOp.getShape();
-    reshapeAZ = reshapeOp.getAllowzeroAttr();
-    Value x = rewriter.create<OP_TYPE>(loc, reshapeInput, rhs);
-    Value res = create.onnx.reshape(outputType, x, reshapeShape, reshapeAZ);
-
-    rewriter.replaceOp(op, res);
+    Value value;
+    if constexpr (std::is_same_v<OP_TYPE, ONNXMaxOp> ||
+                  std::is_same_v<OP_TYPE, ONNXMinOp>)
+      value = OP_TYPE::create(
+          rewriter, loc, reshape.getData().getType(), ValueRange{lhs, rhs});
+    else
+      value = OP_TYPE::create(rewriter, loc, lhs, rhs);
+    Value result = create.onnx.reshape(binaryOp.getResult().getType(), value,
+        reshape.getShape(), reshape.getAllowzeroAttr());
+    rewriter.replaceOp(op, result);
     return success();
   };
 };
@@ -921,7 +995,7 @@ public:
 
   LogicalResult matchAndRewrite(
       ONNXAddOp addOp, PatternRewriter &r) const override {
-    if (!isConstLikeValue(addOp.getB()))
+    if (!isConstantFoldableExceptDequant(addOp.getB()))
       return r.notifyMatchFailure(addOp, "not a constant rhs operand");
 
     auto transposeOp =
@@ -968,19 +1042,20 @@ public:
 // ```
 // shape_transform(X1 * A1 + B1) * shape_transform(X2 * A2/k + B2/k)
 // ```
-// if A2, B2 and k are constants,
+// if A2 and B2 are constant-foldable and k is a scalar constant,
 //
 // or into
 // ```
 // shape_transform(X1 * A1/k + B1/k) * shape_transform(X2 * A2 + B2)
 // ```
-// if A1, B1 and k are constants,
+// if A1 and B1 are constant-foldable and k is a scalar constant,
 //
 // where
 // - * is matrix multiplication; + and / are element-wise addition and division
-// - A1, A2, B1, B2, and k are constants so that A1/k, B1/k, A2/k and B2/k can
-// be folded. k is a scalar constant so that it's broadcastable to all A1, A2,
-// B1, B2.
+// - A1, A2, B1, and B2 are constant-foldable so that A1/k, B1/k, A2/k, and
+// B2/k can be folded. Folding remains deferred when an expression depends on
+// an initializer source. k is a scalar constant so that it is broadcastable to
+// all A1, A2, B1, and B2.
 // - shape_transform includes a sequence of operations that change the data
 // shape of the input but not numerical values, for example: Reshape,
 // Transpose, etc.
@@ -1035,10 +1110,10 @@ struct PropagateConstantScalingInAttentionLayerPattern
       // Update in place B and C of Gemm.
       rewriter.modifyOpInPlace(onnxGemmOp, [&] {
         rewriter.setInsertionPoint(onnxGemmOp);
-        onnxGemmOp.getBMutable().assign(rewriter.create<ONNXOp>(
-            onnxGemmOp.getLoc(), onnxGemmOp.getB().getType(), A, K));
+        onnxGemmOp.getBMutable().assign(ONNXOp::create(
+            rewriter, onnxGemmOp.getLoc(), onnxGemmOp.getB().getType(), A, K));
         if (!isNoneValue(onnxGemmOp.getC()))
-          onnxGemmOp.getCMutable().assign(rewriter.create<ONNXOp>(
+          onnxGemmOp.getCMutable().assign(ONNXOp::create(rewriter,
               onnxGemmOp.getLoc(), onnxGemmOp.getC().getType(), B, K));
       });
     } else {
@@ -1047,14 +1122,14 @@ struct PropagateConstantScalingInAttentionLayerPattern
       // Update in place MatMul and Add.
       rewriter.modifyOpInPlace(onnxSubMatOp, [&] {
         rewriter.setInsertionPoint(onnxSubMatOp);
-        onnxSubMatOp.getBMutable().assign(rewriter.create<ONNXOp>(
+        onnxSubMatOp.getBMutable().assign(ONNXOp::create(rewriter,
             onnxSubMatOp.getLoc(), onnxSubMatOp.getB().getType(), A, K));
       });
       rewriter.modifyOpInPlace(onnxAddOp, [&] {
         OnnxBuilder createONNX(rewriter, onnxAddOp.getLoc());
         rewriter.setInsertionPoint(onnxAddOp);
-        onnxAddOp.getBMutable().assign(rewriter.create<ONNXOp>(
-            onnxAddOp.getLoc(), onnxAddOp.getB().getType(), B, K));
+        onnxAddOp.getBMutable().assign(ONNXOp::create(
+            rewriter, onnxAddOp.getLoc(), onnxAddOp.getB().getType(), B, K));
       });
     }
 
@@ -1184,7 +1259,7 @@ public:
         mlir::dyn_cast<RankedTensorType>(reduceSumOp.getData().getType());
     if (!inputType)
       return rewriter.notifyMatchFailure(reduceSumOp, "input must be ranked");
-    if (!isa<FloatType>(inputType.getElementType()))
+    if (!hasFloatElementType(inputType))
       return rewriter.notifyMatchFailure(
           reduceSumOp, "input must have a floating-point element type");
 
@@ -1198,7 +1273,7 @@ public:
       return rewriter.notifyMatchFailure(
           reduceSumOp, "reduced axes must have a valid static shape");
 
-    if (!isa<FloatType>(getElementTypeOrSelf(scaleOperand.getType())))
+    if (!hasFloatElementType(scaleOperand))
       return rewriter.notifyMatchFailure(
           reduceSumOp, "scale must be floating point");
 
@@ -1717,9 +1792,7 @@ private:
   bool isDefinedByIntegerConstantOp(Value v) const {
     if (mlir::isa<BlockArgument>(v))
       return false;
-    if (mlir::isa<IntegerType>(
-            mlir::cast<ShapedType>(v.getType()).getElementType()) &&
-        isDenseONNXConstant(v))
+    if (hasIntegerElementType(v) && isDenseONNXConstant(v))
       return true;
     return false;
   }
@@ -1819,8 +1892,7 @@ private:
     Value newCounterValue = breakCondOp->getOperands()[0];
     Value ubValue = breakCondOp->getOperands()[1];
     // Input type of Less must be integer.
-    if (!mlir::isa<IntegerType>(
-            mlir::cast<ShapedType>(newCounterValue.getType()).getElementType()))
+    if (!hasIntegerElementType(newCounterValue))
       return std::make_pair(false, maxTripCountValue);
 
     // Compute a trip count from the break condition, given that the upper bound
@@ -2116,7 +2188,7 @@ public:
     Type elementType = getElementType(resultType);
     if (exponent == 0) {
       Attribute one =
-          isa<FloatType>(elementType)
+          hasFloatElementType(elementType)
               ? static_cast<Attribute>(rewriter.getFloatAttr(elementType, 1.0))
               : static_cast<Attribute>(rewriter.getIntegerAttr(elementType, 1));
       result = create.onnx.constant(DenseElementsAttr::get(resultType, one));
@@ -2259,7 +2331,7 @@ public:
 
     MultiDialectBuilder<OnnxBuilder> create(rewriter, expandOp.getLoc());
     Value repeatsValue = create.onnx.constantInt64(repeats);
-    Value tile = rewriter.create<ONNXTileOp>(expandOp.getLoc(),
+    Value tile = ONNXTileOp::create(rewriter, expandOp.getLoc(),
         expandOp.getOutput().getType(), expandOp.getInput(), repeatsValue);
     rewriter.replaceOp(expandOp, tile);
     return success();
@@ -2303,6 +2375,7 @@ public:
 // Rewrite GatherElements(data, Tile(indices, repeats)) to
 // Gather(data, Reshape(indices)) when Tile broadcasts a one-dimensional index
 // vector across all non-axis dimensions of data.
+// Each consumer can be rewritten independently; other users retain the Tile.
 class FuseGatherElementsTilePattern
     : public OpRewritePattern<ONNXGatherElementsOp> {
 public:
@@ -2311,7 +2384,7 @@ public:
   LogicalResult matchAndRewrite(ONNXGatherElementsOp gatherElementsOp,
       PatternRewriter &rewriter) const override {
     auto tileOp = gatherElementsOp.getIndices().getDefiningOp<ONNXTileOp>();
-    if (!tileOp || !tileOp->hasOneUse())
+    if (!tileOp)
       return failure();
 
     auto dataType =
@@ -2356,6 +2429,53 @@ public:
     rewriter.replaceOpWithNewOp<ONNXGatherOp>(gatherElementsOp, gatherType,
         gatherElementsOp.getData(), flattenedIndices,
         gatherElementsOp.getAxisAttr());
+    return success();
+  }
+};
+
+/// Replaces the 0 and -1 entries of a constant Reshape shape with the static
+/// dimensions they stand for. A 0 is replaced only when allowzero is unset and
+/// the copied input dimension is static. A -1 is replaced only when the static
+/// input and the other shape entries prove its value.
+struct ResolveReshapeShapePattern : public OpRewritePattern<ONNXReshapeOp> {
+  using OpRewritePattern<ONNXReshapeOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXReshapeOp op, PatternRewriter &rewriter) const override {
+    ElementsAttr shapeAttr;
+    if (!matchPattern(op.getShape(), m_Constant(&shapeAttr)))
+      return rewriter.notifyMatchFailure(op, "shape must be a constant");
+    SmallVector<int64_t> dims(shapeAttr.getValues<int64_t>());
+    if (llvm::none_of(dims, [](int64_t dim) { return dim == 0 || dim == -1; }))
+      return rewriter.notifyMatchFailure(op, "shape has no 0 or -1 entry");
+
+    // computeShape would refine the dims with the result type, which does not
+    // prove that a 0 or -1 entry has that value.
+    ONNXReshapeOpShapeHelper shapeHelper(op.getOperation(), {});
+    DimsExpr outputDims;
+    if (failed(shapeHelper.computeOutputDims(outputDims)))
+      return rewriter.notifyMatchFailure(op, "could not compute the shape");
+
+    // A resolved value of 0 is skipped: with allowzero unset it would copy an
+    // input dimension instead of being a literal zero-sized dimension.
+    bool changed = false;
+    for (auto [dim, outputDim] : llvm::zip_equal(dims, outputDims)) {
+      if ((dim == 0 && op.getAllowzero()) || (dim != 0 && dim != -1))
+        continue;
+      if (!outputDim.isLiteral() || outputDim.getLiteral() <= 0)
+        continue;
+      dim = outputDim.getLiteral();
+      changed = true;
+    }
+
+    if (!changed)
+      return rewriter.notifyMatchFailure(
+          op, "shape has no 0 or -1 entry that can be resolved");
+
+    OnnxBuilder builder(rewriter, op.getLoc());
+    Value newShape = builder.constantInt64(dims);
+    rewriter.modifyOpInPlace(
+        op, [&] { op.getShapeMutable().assign(newShape); });
     return success();
   }
 };
@@ -2539,7 +2659,7 @@ public:
             fusedDims, [](Value v) { return isScalarConstantTensor(v); })) {
       SmallVector<int64_t> dims;
       for (int64_t i = 0; i < s2; ++i)
-        getI64ValuesFromONNXConstantOp(fusedDims[i], dims);
+        getI64ValuesFromConstLike(fusedDims[i], dims);
       fusedShape = createONNX.constantInt64(ArrayRef<int64_t>(dims));
     } else {
       fusedShape =
@@ -2582,21 +2702,21 @@ public:
 private:
   bool isZero(Value v) const {
     SmallVector<int64_t> dims;
-    if (getI64ValuesFromONNXConstantOp(v, dims))
+    if (getI64ValuesFromConstLike(v, dims))
       return (dims[0] == 0);
     return false;
   }
 
   bool isMinusOne(Value v) const {
     SmallVector<int64_t> dims;
-    if (getI64ValuesFromONNXConstantOp(v, dims))
+    if (getI64ValuesFromConstLike(v, dims))
       return (dims[0] == -1);
     return false;
   }
 
   bool isLiteral(Value v) const {
     SmallVector<int64_t> dims;
-    if (getI64ValuesFromONNXConstantOp(v, dims))
+    if (getI64ValuesFromConstLike(v, dims))
       return (dims[0] > 0);
     if (definedBy<ONNXDimOp>(v)) {
       // Runtime dimension of a value is always literal.
@@ -2617,7 +2737,7 @@ private:
 
     // Shape is defined by a Constant.
     SmallVector<int64_t> dims;
-    if (getI64ValuesFromONNXConstantOp(shape, dims)) {
+    if (getI64ValuesFromConstLike(shape, dims)) {
       for (int64_t d : dims) {
         Value dim = createONNX.constantInt64({d});
         values.emplace_back(dim);
@@ -2643,11 +2763,12 @@ struct RecomposeConcatPattern : public OpRewritePattern<ONNXConcatOp> {
       return false;
     if (concatOp.getAxis() != axis || !concatOp.getResult().hasOneUse())
       return false;
-    // Do not flatten an inner concat whose operands are all dense constants:
+    // Do not flatten an inner concat whose operands are all constant-foldable:
     // those groupings are intentionally created by
     // GroupConsecutiveConstantConcatOperandsPattern and will later be
-    // constant-folded to a single constant operand.
-    if (llvm::all_of(concatOp.getOperands(), isDenseONNXConstant))
+    // constant-folded to a single constant operand after any deferred sources
+    // are materialized.
+    if (llvm::all_of(concatOp.getOperands(), isConstantFoldableExceptDequant))
       return false;
     return true;
   }
@@ -2686,7 +2807,7 @@ struct RecomposeConcatPattern : public OpRewritePattern<ONNXConcatOp> {
     if (merged) {
       // Create a new ONNXConcat op with the flattened inputs.
       auto newConcat =
-          rewriter.create<ONNXConcatOp>(rewriter.getFusedLoc(concatLocations),
+          ONNXConcatOp::create(rewriter, rewriter.getFusedLoc(concatLocations),
               concatOp.getResult().getType(), newInputs, axis);
       rewriter.replaceOp(concatOp, newConcat.getResult());
       return success();
@@ -2766,7 +2887,7 @@ struct SinkMatMulThroughConcatPattern : public OpRewritePattern<ONNXConcatOp> {
   static RankedTensorType getStaticBatchType(Value value) {
     auto type = mlir::dyn_cast<RankedTensorType>(value.getType());
     if (!type || type.getRank() != 3 || !type.hasStaticShape() ||
-        type.getEncoding() || isa<quant::QuantizedType>(type.getElementType()))
+        type.getEncoding() || hasQuantizedElementType(type))
       return {};
     return type;
   }
@@ -2781,7 +2902,8 @@ struct SinkMatMulThroughConcatPattern : public OpRewritePattern<ONNXConcatOp> {
     if (!resultType)
       return failure();
 
-    SmallVector<Value> lhsInputs, rhsInputs;
+    SmallVector<Value> lhsInputs;
+    SmallVector<Value> rhsInputs;
     for (Value input : concatOp.getOperands()) {
       auto matmul = input.getDefiningOp<ONNXMatMulOp>();
       if (!matmul || !input.hasOneUse())
@@ -2814,11 +2936,6 @@ struct SinkMatMulThroughConcatPattern : public OpRewritePattern<ONNXConcatOp> {
   }
 };
 
-[[nodiscard]] bool isPlainFloatType(Type t) {
-  Type elem = getElementTypeOrSelf(t);
-  return mlir::isa<FloatType>(elem);
-}
-
 // Walk upward through zero-or-more `onnx.Transpose`s, each consumed by a
 // single user, appending them to `chain` in walk order (closest-to-`v`
 // first). The returned `Value` is the source-side input to the chain (i.e.
@@ -2834,8 +2951,8 @@ Value walkBackThroughTransposes(
   while (auto t = v.getDefiningOp<ONNXTransposeOp>()) {
     if (!t->hasOneUse())
       return nullptr;
-    if (!isPlainFloatType(t.getData().getType()) ||
-        !isPlainFloatType(t.getTransposed().getType()))
+    if (!hasFloatElementType(t.getData()) ||
+        !hasFloatElementType(t.getTransposed()))
       return nullptr;
     if (!t.getPermAttr())
       return nullptr;
@@ -2850,7 +2967,7 @@ Value walkBackThroughTransposes(
 Value buildSplatConstant(OpBuilder &b, Location loc, ArrayRef<int64_t> shape,
     FloatType elemType, APFloat value) {
   auto tensorTy = RankedTensorType::get(shape, elemType);
-  return b.create<ONNXConstantOp>(loc, /*sparse_value=*/Attribute(),
+  return ONNXConstantOp::create(b, loc, /*sparse_value=*/Attribute(),
       /*value=*/DenseElementsAttr::get(tensorTy, value));
 }
 
@@ -2901,7 +3018,7 @@ struct EliminateCarveOutAroundRotaryEmbeddingPattern
     if (!concatTy || !concatTy.hasStaticShape())
       return rewriter.notifyMatchFailure(
           concatOp, "concat result must be a ranked, static tensor");
-    if (!isPlainFloatType(concatTy))
+    if (!hasFloatElementType(concatTy))
       return rewriter.notifyMatchFailure(
           concatOp, "concat result element type is not a plain float");
 
@@ -2922,8 +3039,8 @@ struct EliminateCarveOutAroundRotaryEmbeddingPattern
     if (!prefixSlice->hasOneUse())
       return rewriter.notifyMatchFailure(
           concatOp, "prefix slice must have a single use");
-    if (!isPlainFloatType(prefixSlice.getResult().getType()) ||
-        !isPlainFloatType(prefixSlice.getData().getType()))
+    if (!hasFloatElementType(prefixSlice.getResult()) ||
+        !hasFloatElementType(prefixSlice.getData()))
       return rewriter.notifyMatchFailure(
           concatOp, "prefix slice / source has non-float element type");
     int64_t prefixAxis, prefixStart, prefixEnd, prefixStep;
@@ -2941,7 +3058,7 @@ struct EliminateCarveOutAroundRotaryEmbeddingPattern
     if (!xTy || !xTy.hasStaticShape())
       return rewriter.notifyMatchFailure(
           concatOp, "shared source X must have a static ranked shape");
-    if (!isPlainFloatType(xTy))
+    if (!hasFloatElementType(xTy))
       return rewriter.notifyMatchFailure(
           concatOp, "shared source X has non-float element type");
     const int64_t fullLen = xTy.getShape()[axisA];
@@ -2971,7 +3088,7 @@ struct EliminateCarveOutAroundRotaryEmbeddingPattern
         !ropeInTy.hasStaticShape() || !ropeOutTy.hasStaticShape())
       return rewriter.notifyMatchFailure(
           rope, "rope X must be rank-4 with static shape");
-    if (!isPlainFloatType(ropeInTy) || !isPlainFloatType(ropeOutTy))
+    if (!hasFloatElementType(ropeInTy) || !hasFloatElementType(ropeOutTy))
       return rewriter.notifyMatchFailure(
           rope, "rope X / result has non-float element type");
     if (!isa<NoneType>(rope.getPositionIds().getType()))
@@ -2995,8 +3112,8 @@ struct EliminateCarveOutAroundRotaryEmbeddingPattern
     if (!patSlice || !patSlice->hasOneUse())
       return rewriter.notifyMatchFailure(
           concatOp, "RoPE input does not trace back to a single-use Slice");
-    if (!isPlainFloatType(patSlice.getResult().getType()) ||
-        !isPlainFloatType(patSlice.getData().getType()))
+    if (!hasFloatElementType(patSlice.getResult()) ||
+        !hasFloatElementType(patSlice.getData()))
       return rewriter.notifyMatchFailure(
           concatOp, "patches slice / source has non-float element type");
     if (patSlice.getData() != X)
@@ -3057,7 +3174,7 @@ struct EliminateCarveOutAroundRotaryEmbeddingPattern
           rope, "cos/sin must have static ranked shapes");
     if (cosTy.getRank() != 3 || sinTy.getRank() != 3)
       return rewriter.notifyMatchFailure(rope, "cos/sin must be rank-3");
-    if (!isPlainFloatType(cosTy) || !isPlainFloatType(sinTy))
+    if (!hasFloatElementType(cosTy) || !hasFloatElementType(sinTy))
       return rewriter.notifyMatchFailure(
           rope, "cos/sin have non-float element type");
     if (getElementTypeOrSelf(cosTy) != getElementTypeOrSelf(sinTy))
@@ -3156,9 +3273,9 @@ struct EliminateCarveOutAroundRotaryEmbeddingPattern
   }
 };
 
-// Pull each run of two or more consecutive dense constants into its own Concat
-// so later const-prop can fold that run. Skips all-constant Concat ops (those
-// are already foldable as a whole).
+// Pull each run of two or more consecutive constant-foldable operands into its
+// own Concat so later const-prop can fold that run after any deferred sources
+// are materialized. Skips Concat ops that are already wholly foldable.
 struct GroupConsecutiveConstantConcatOperandsPattern
     : public OpRewritePattern<ONNXConcatOp> {
   using OpRewritePattern<ONNXConcatOp>::OpRewritePattern;
@@ -3166,27 +3283,27 @@ struct GroupConsecutiveConstantConcatOperandsPattern
   LogicalResult matchAndRewrite(
       ONNXConcatOp concatOp, PatternRewriter &rewriter) const final {
     ValueRange inputs = concatOp.getOperands();
-    if (llvm::all_of(inputs, isDenseONNXConstant))
+    if (llvm::all_of(inputs, isConstantFoldableExceptDequant))
       return failure();
 
     SmallVector<Value> newInputs;
     bool grouped = false;
     for (size_t i = 0, e = inputs.size(); i < e;) {
-      if (!isDenseONNXConstant(inputs[i])) {
+      if (!isConstantFoldableExceptDequant(inputs[i])) {
         newInputs.push_back(inputs[i]);
         ++i;
         continue;
       }
       size_t j = i + 1;
-      while (j < e && isDenseONNXConstant(inputs[j]))
+      while (j < e && isConstantFoldableExceptDequant(inputs[j]))
         ++j;
       if (j - i >= 2) {
         ValueRange run = inputs.slice(i, j - i);
         auto elementType =
             mlir::cast<ShapedType>(run.front().getType()).getElementType();
         auto runTy = UnrankedTensorType::get(elementType);
-        auto inner = rewriter.create<ONNXConcatOp>(
-            concatOp.getLoc(), runTy, run, concatOp.getAxis());
+        auto inner = ONNXConcatOp::create(
+            rewriter, concatOp.getLoc(), runTy, run, concatOp.getAxis());
         inferShapes(inner);
         newInputs.push_back(inner.getResult());
         grouped = true;
@@ -3261,10 +3378,10 @@ struct FuseScaleIntoRotaryEmbeddingPattern
     if (!scaleTy || !scaleTy.hasStaticShape() || scaleTy.getNumElements() != 1)
       return rewriter.notifyMatchFailure(
           mulOp, "scale must be a single-element static tensor");
-    if (!isPlainFloatType(scaleTy))
+    if (!hasFloatElementType(scaleTy))
       return rewriter.notifyMatchFailure(
           mulOp, "scale element type is not a plain float");
-    if (!isPlainFloatType(mulOp.getResult().getType()))
+    if (!hasFloatElementType(mulOp.getResult()))
       return rewriter.notifyMatchFailure(
           mulOp, "Mul result element type is not a plain float");
 
@@ -3290,7 +3407,7 @@ struct FuseScaleIntoRotaryEmbeddingPattern
         !ropeInTy.hasStaticShape() || !ropeOutTy.hasStaticShape())
       return rewriter.notifyMatchFailure(
           rope, "rope X / result must be rank-4 with static shape");
-    if (!isPlainFloatType(ropeInTy) || !isPlainFloatType(ropeOutTy))
+    if (!hasFloatElementType(ropeInTy) || !hasFloatElementType(ropeOutTy))
       return rewriter.notifyMatchFailure(
           rope, "rope X / result has non-float element type");
     if (!isa<NoneType>(rope.getPositionIds().getType()))
@@ -3644,8 +3761,8 @@ public:
 
     auto valueAttr =
         DenseElementsAttr::get(resultType, rewriter.getBoolAttr(false));
-    auto constantOp = rewriter.create<ONNXConstantOp>(
-        equalOp.getLoc(), Attribute(), valueAttr);
+    auto constantOp = ONNXConstantOp::create(
+        rewriter, equalOp.getLoc(), Attribute(), valueAttr);
     rewriter.replaceOp(equalOp, constantOp.getResult());
     return success();
   }
@@ -3654,6 +3771,42 @@ public:
 // =============================================================================
 // Rewrite pattern for Where
 // =============================================================================
+
+// Simplify Where(p, x, x) -> x
+class RemoveWhereIdenticalBranchesPattern
+    : public OpRewritePattern<ONNXWhereOp> {
+public:
+  using OpRewritePattern<ONNXWhereOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXWhereOp whereOp, PatternRewriter &rewriter) const override {
+    Value x = whereOp.getX();
+    if (x != whereOp.getY())
+      return failure();
+
+    // The condition may broadcast x to a larger shape.
+    auto xType = dyn_cast<RankedTensorType>(x.getType());
+    auto resultType = dyn_cast<RankedTensorType>(whereOp.getType());
+    if (!xType || !resultType || !xType.hasStaticShape() ||
+        !resultType.hasStaticShape() ||
+        xType.getElementType() != resultType.getElementType() ||
+        xType.getRank() > resultType.getRank())
+      return rewriter.notifyMatchFailure(
+          whereOp, "branch and result must have compatible static types");
+
+    if (xType != resultType) {
+      if (isInQuantizedDomain(whereOp, whereOp.getResult()))
+        return rewriter.notifyMatchFailure(
+            whereOp, "broadcasting quantized types is not supported");
+      onnx_mlir::OnnxBuilder create(rewriter, whereOp.getLoc());
+      x = create.expand(
+          resultType, x, create.constantInt64(resultType.getShape()));
+    }
+
+    rewriter.replaceOp(whereOp, x);
+    return success();
+  }
+};
 
 class RemoveWhereConstantConditionPattern
     : public OpRewritePattern<ONNXWhereOp> {
@@ -3840,8 +3993,8 @@ struct ReshapeFamilyToReshapePattern : public OpRewritePattern<OpT> {
           op, "output must be a static ranked tensor");
     SmallVector<int64_t> shape(
         resultType.getShape().begin(), resultType.getShape().end());
-    Value shapeConst = rewriter.create<ONNXConstantOp>(
-        op.getLoc(), nullptr, rewriter.getI64TensorAttr(shape));
+    Value shapeConst = ONNXConstantOp::create(
+        rewriter, op.getLoc(), nullptr, rewriter.getI64TensorAttr(shape));
     rewriter.replaceOpWithNewOp<ONNXReshapeOp>(
         op, resultType, op->getOperand(0), shapeConst);
     return success();
@@ -3867,7 +4020,7 @@ struct RemoveBatchNormV9Pattern
       return rewriter.notifyMatchFailure(batchNormOpV9.getLoc(),
           "saved_mean and saved_variance must have no use.");
     }
-    auto batchNormOp = rewriter.create<ONNXBatchNormalizationOp>(
+    auto batchNormOp = ONNXBatchNormalizationOp::create(rewriter,
         batchNormOpV9.getLoc(),
         TypeRange{
             batchNormOpV9.getY().getType(),
@@ -3880,8 +4033,8 @@ struct RemoveBatchNormV9Pattern
     rewriter.replaceOp(batchNormOpV9,
         {batchNormOp.getY(), batchNormOp.getRunningMean(),
             batchNormOp.getRunningVar(),
-            rewriter.create<ONNXNoneOp>(batchNormOpV9.getLoc()),
-            rewriter.create<ONNXNoneOp>(batchNormOpV9.getLoc())});
+            ONNXNoneOp::create(rewriter, batchNormOpV9.getLoc()),
+            ONNXNoneOp::create(rewriter, batchNormOpV9.getLoc())});
     return success();
   }
 };
@@ -3901,13 +4054,13 @@ struct RemoveBatchNormPattern
     }
 
     rewriter.replaceOp(batchNormOp,
-        {rewriter.create<ONNXBatchNormalizationInferenceModeOp>(
+        {ONNXBatchNormalizationInferenceModeOp::create(rewriter,
              batchNormOp.getLoc(), batchNormOp.getY().getType(),
              batchNormOp.getX(), batchNormOp.getScale(), batchNormOp.getB(),
              batchNormOp.getInputMean(), batchNormOp.getInputVar(),
              batchNormOp.getEpsilon(), batchNormOp.getMomentum()),
-            rewriter.create<ONNXNoneOp>(batchNormOp.getLoc()),
-            rewriter.create<ONNXNoneOp>(batchNormOp.getLoc())});
+            ONNXNoneOp::create(rewriter, batchNormOp.getLoc()),
+            ONNXNoneOp::create(rewriter, batchNormOp.getLoc())});
     return success();
   }
 };
@@ -4033,8 +4186,8 @@ struct SoftmaxSizeOneAxisPattern : public OpRewritePattern<ONNXSoftmaxOp> {
         RankedTensorType::get(inputType.getShape(), elementType);
     const auto valueAttr = DenseElementsAttr::get(
         resultType, rewriter.getFloatAttr(elementType, 1.0));
-    const Value constantOp = rewriter.create<ONNXConstantOp>(
-        softmaxOp.getLoc(), Attribute(), valueAttr);
+    const Value constantOp = ONNXConstantOp::create(
+        rewriter, softmaxOp.getLoc(), Attribute(), valueAttr);
     rewriter.replaceOp(softmaxOp, constantOp);
     return success();
   }
@@ -4679,7 +4832,7 @@ Value createIntegerConstantLike(PatternRewriter &rewriter, Location loc,
   for (const int64_t value : values)
     apValues.emplace_back(intType.getWidth(), value, /*isSigned=*/true);
   const auto newAttr = DenseElementsAttr::get(tensorType, apValues);
-  return rewriter.create<ONNXConstantOp>(loc, /*sparse_value=*/Attribute(),
+  return ONNXConstantOp::create(rewriter, loc, /*sparse_value=*/Attribute(),
       /*value=*/newAttr);
 }
 
@@ -4780,16 +4933,6 @@ void getDataInputs(Operation *op, SmallVectorImpl<Value> &dataInputs) {
       });
 }
 
-bool doesDataMovementOpUseQuantizedElementType(Operation *op) {
-  for (Value operand : op->getOperands())
-    if (onnx_mlir::hasQuantizedElementType(operand))
-      return true;
-  for (Value result : op->getResults())
-    if (onnx_mlir::hasQuantizedElementType(result))
-      return true;
-  return false;
-}
-
 LogicalResult hasSupportedQDQMovementSemantics(
     Operation *op, PatternRewriter &rewriter) {
   if (auto padOp = dyn_cast<ONNXPadOp>(op)) {
@@ -4818,7 +4961,7 @@ public:
 
     if (failed(hasSupportedQDQMovementSemantics(op.getOperation(), rewriter)))
       return failure();
-    if (doesDataMovementOpUseQuantizedElementType(op.getOperation()))
+    if (hasQuantizedOperandsOrResults(op.getOperation()))
       return rewriter.notifyMatchFailure(
           op, "data movement op uses quantized element types");
 
@@ -4852,14 +4995,15 @@ public:
       return rewriter.notifyMatchFailure(op, "op result is not shaped");
 
     const Location newLoc = rewriter.getFusedLoc(fusedLoc);
-    auto newOp = rewriter.create<T>(newLoc,
+    auto newOp = T::create(rewriter, newLoc,
         TypeRange{
             opShapedType.clone(getElementType(commonDQOp.getX().getType()))},
         ValueRange{newInputs}, op->getAttrs());
 
-    auto newDQOp = rewriter.create<ONNXDequantizeLinearOp>(newLoc, op.getType(),
-        newOp.getResult(), commonDQOp.getXScale(), commonDQOp.getXZeroPoint(),
-        commonDQOp.getAxisAttr(), commonDQOp.getBlockSizeAttr());
+    auto newDQOp = ONNXDequantizeLinearOp::create(rewriter, newLoc,
+        op.getType(), newOp.getResult(), commonDQOp.getXScale(),
+        commonDQOp.getXZeroPoint(), commonDQOp.getAxisAttr(),
+        commonDQOp.getBlockSizeAttr());
 
     rewriter.replaceOp(op, newDQOp.getResult());
     return success();
@@ -4889,8 +5033,7 @@ public:
     if (failed(hasSupportedQDQMovementSemantics(
             dataMovementOp.getOperation(), rewriter)))
       return failure();
-    if (doesDataMovementOpUseQuantizedElementType(
-            dataMovementOp.getOperation()))
+    if (hasQuantizedOperandsOrResults(dataMovementOp.getOperation()))
       return rewriter.notifyMatchFailure(
           quantOp, "data movement op uses quantized element types");
 
@@ -4907,7 +5050,7 @@ public:
         return rewriter.notifyMatchFailure(
             quantOp, "data movement input is not shaped");
 
-      auto newQOp = rewriter.create<ONNXQuantizeLinearOp>(newLoc,
+      auto newQOp = ONNXQuantizeLinearOp::create(rewriter, newLoc,
           dataInputShapedType.clone(quantizedElementType), dataInput,
           quantOp.getYScale(), quantOp.getYZeroPoint(), quantOp.getAxisAttr(),
           quantOp.getBlockSizeAttr(), quantOp.getOutputDtypeAttr(),
@@ -4919,7 +5062,7 @@ public:
     for (Value operand : dataMovementOp->getOperands())
       newInputs.push_back(mapping.lookupOrDefault(operand));
 
-    auto newOp = rewriter.create<T>(newLoc, TypeRange{quantOp.getType()},
+    auto newOp = T::create(rewriter, newLoc, TypeRange{quantOp.getType()},
         ValueRange{newInputs}, dataMovementOp->getAttrs());
 
     rewriter.replaceOp(quantOp, newOp.getResult());
@@ -5013,7 +5156,7 @@ struct FuseCastBetweenReshapesPattern : public OpRewritePattern<ONNXReshapeOp> {
           outerReshape, "outer result shape != inner input shape");
     Location fusedLoc = rewriter.getFusedLoc(
         {innerReshape.getLoc(), castOp.getLoc(), outerReshape.getLoc()});
-    Value newCast = rewriter.create<ONNXCastOp>(fusedLoc, outerTy,
+    Value newCast = ONNXCastOp::create(rewriter, fusedLoc, outerTy,
         innerReshape.getData(), castOp.getSaturateAttr(), castOp.getToAttr());
     rewriter.replaceOp(outerReshape, newCast);
     return success();
@@ -5245,13 +5388,13 @@ struct FuseConv1x1IntoConvPattern : public OpRewritePattern<ONNXConvOp> {
       return rewriter.notifyMatchFailure(
           conv2, "quantized Conv fusion is not supported");
 
-    // ---- Require constant weights for fold-ability ------------------
-    if (!isDenseONNXConstant(W1))
+    // ---- Require constant-foldable weights --------------------------
+    if (!isConstantFoldableExceptDequant(W1))
       return rewriter.notifyMatchFailure(
-          conv2, "conv1 weight is not a dense ONNX constant");
-    if (!isDenseONNXConstant(W2))
+          conv2, "conv1 weight is not constant-foldable");
+    if (!isConstantFoldableExceptDequant(W2))
       return rewriter.notifyMatchFailure(
-          conv2, "conv2 weight is not a dense ONNX constant");
+          conv2, "conv2 weight is not constant-foldable");
 
     // ---- Bias constraints -------------------------------------------
     // The b1 contribution is spatially uniform only when conv2 pads are all
@@ -5262,12 +5405,12 @@ struct FuseConv1x1IntoConvPattern : public OpRewritePattern<ONNXConvOp> {
           "conv2 has nonzero pads and conv1 has nonzero bias: "
           "bias fold would require a spatially-varying correction");
 
-    if (!isNoneOrZero(b1) && !isDenseONNXConstant(b1))
+    if (!isNoneValue(b1) && !isConstantFoldableExceptDequant(b1))
       return rewriter.notifyMatchFailure(
-          conv1, "conv1 bias is not a dense ONNX constant");
-    if (!isNoneOrZero(b2) && !isDenseONNXConstant(b2))
+          conv1, "conv1 bias is not constant-foldable");
+    if (!isNoneValue(b2) && !isConstantFoldableExceptDequant(b2))
       return rewriter.notifyMatchFailure(
-          conv2, "conv2 bias is not a dense ONNX constant");
+          conv2, "conv2 bias is not constant-foldable");
 
     // ---- Build fused weight -----------------------------------------
     // Wf[Cout,Cin,K...] = einsum("mc,nm...->nc...", W1_flat, W2)
@@ -5326,8 +5469,8 @@ struct FuseConv1x1IntoConvPattern : public OpRewritePattern<ONNXConvOp> {
       // b1 contributes nothing; carry b2 through unchanged (may be None).
       bf = b2;
     } else {
-      // conv2PadsAllZero and dense constant biases are guaranteed by previous
-      // guards.
+      // conv2PadsAllZero and constant-foldable biases are guaranteed by the
+      // previous guards.
       // S[Cout, Cmid] = ReduceSum(W2, axes=[2,3,...]) over all spatial
       // dims.
       SmallVector<int64_t> spatialAxes;
@@ -5395,36 +5538,6 @@ struct FoldConsecutiveCastPattern : public OpRewritePattern<ONNXCastOp> {
   }
 };
 
-// Element-type policies for unary canonicalization patterns.
-struct IntegerElementType {
-  static bool accepts(Type type) { return isa<IntegerType>(type); }
-};
-
-struct BoolElementType {
-  static bool accepts(Type type) { return type.isSignlessInteger(1); }
-};
-
-struct FloatElementType {
-  static bool accepts(Type type) { return isa<FloatType>(type); }
-};
-
-struct FloatOrSignedIntegerElementType {
-  static bool accepts(Type type) {
-    if (isa<FloatType>(type))
-      return true;
-    auto integerType = dyn_cast<IntegerType>(type);
-    // ONNX signed integers are commonly represented by signless MLIR types.
-    return integerType && !integerType.isUnsigned() &&
-           integerType.getWidth() > 1;
-  }
-};
-
-// Explicit numeric types exclude quantized types: their storage arithmetic
-// can introduce rounding/saturation, so real-number identities do not suffice.
-struct FloatOrIntegerElementType {
-  static bool accepts(Type type) { return isa<FloatType, IntegerType>(type); }
-};
-
 enum class UnaryChainKeep { Inner, Outer, None };
 
 // Folds Outer(Inner(x)) using the identity registered for the op pair:
@@ -5434,7 +5547,7 @@ enum class UnaryChainKeep { Inner, Outer, None };
 // The replacement must have exactly the outer result type, so shape
 // refinements are never dropped.
 template <typename OuterOp, typename InnerOp, UnaryChainKeep Keep,
-    typename ElementTypeGuard>
+    bool (*AcceptsType)(Type)>
 struct SimplifyUnaryChainPattern : public OpRewritePattern<OuterOp> {
   using OpRewritePattern<OuterOp>::OpRewritePattern;
 
@@ -5447,7 +5560,7 @@ struct SimplifyUnaryChainPattern : public OpRewritePattern<OuterOp> {
     Value x = inner->getOperand(0);
     Value innerResult = inner->getResult(0);
     Type resultType = op->getResult(0).getType();
-    if (!ElementTypeGuard::accepts(getElementTypeOrSelf(innerResult)))
+    if (!AcceptsType(innerResult.getType()))
       return failure();
 
     if constexpr (Keep == UnaryChainKeep::Inner) {
@@ -5484,14 +5597,14 @@ struct MoveNegToMulConstantPattern : public OpRewritePattern<ONNXMulOp> {
       return failure();
 
     Type elementType = getElementTypeOrSelf(x);
-    if (!isa<FloatType>(elementType) ||
+    if (!hasFloatElementType(elementType) ||
         getElementTypeOrSelf(c) != elementType ||
         getElementTypeOrSelf(op.getC()) != elementType)
       return failure();
 
     // Preserve each operand's full type and the original Mul result type:
     // this retains broadcasting, including when c expands x's shape.
-    Value negC = rewriter.create<ONNXNegOp>(op.getLoc(), c.getType(), c);
+    Value negC = ONNXNegOp::create(rewriter, op.getLoc(), c.getType(), c);
     rewriter.modifyOpInPlace(op, [&]() {
       op.getAMutable().assign(x);
       op.getBMutable().assign(negC);
@@ -5514,7 +5627,7 @@ struct DivZeroPattern : public OpRewritePattern<ONNXDivOp> {
     Type elementType = resultType.getElementType();
     if (isInQuantizedDomain(op, op.getResult()))
       return failure();
-    if (!isa<IntegerType>(elementType))
+    if (!hasIntegerElementType(elementType))
       return failure();
     if (!isConstOf(op->getOperand(0), 0.0))
       return failure();
@@ -5536,10 +5649,9 @@ struct EqualSelfPattern : public OpRewritePattern<ONNXEqualOp> {
     auto resultType = dyn_cast<RankedTensorType>(op.getResult().getType());
     if (!resultType || !resultType.hasStaticShape())
       return failure();
-    Type elementType = getElementType(op->getOperand(0).getType());
     if (isInQuantizedDomain(op, op.getResult()))
       return failure();
-    if (!isa<IntegerType>(elementType))
+    if (!hasIntegerElementType(op->getOperand(0)))
       return failure();
     auto value = DenseElementsAttr::get(resultType, rewriter.getBoolAttr(true));
     rewriter.replaceOpWithNewOp<ONNXConstantOp>(op, Attribute{}, value);
@@ -5559,7 +5671,7 @@ struct MulZeroPattern : public OpRewritePattern<ONNXMulOp> {
     Type elementType = resultType.getElementType();
     if (isInQuantizedDomain(op, op.getResult()))
       return failure();
-    if (!isa<IntegerType>(elementType))
+    if (!hasIntegerElementType(elementType))
       return failure();
     if (!isConstOf(op->getOperand(0), 0.0) &&
         !isConstOf(op->getOperand(1), 0.0))
@@ -5573,10 +5685,11 @@ struct MulZeroPattern : public OpRewritePattern<ONNXMulOp> {
 
 // Clip bounds are scalars. A splat tensor can supply a bound only when its
 // broadcasting preserves the input shape; retain its exact element value.
-static DenseElementsAttr getScalarClipBound(Value bound, Value input) {
+static DenseElementsAttr getScalarClipBound(
+    Value bound, Value input, bool allowFloat = false) {
   Type elementType = getElementType(input.getType());
-  if (isa<quant::QuantizedType>(elementType) ||
-      !isa<IntegerType>(elementType) || elementType.isInteger(1) ||
+  if (!(hasNonBoolIntegerElementType(elementType) ||
+          (allowFloat && hasFloatElementType(elementType))) ||
       getElementType(bound.getType()) != elementType ||
       !isShapePreservingBroadcast(bound, input))
     return {};
@@ -5635,25 +5748,28 @@ struct MinMaxToClipPattern : public OpRewritePattern<ONNXMinOp> {
     if (!lower || !upper)
       return failure();
     auto lowerOp =
-        rewriter.create<ONNXConstantOp>(op.getLoc(), Attribute{}, lower);
+        ONNXConstantOp::create(rewriter, op.getLoc(), Attribute{}, lower);
     auto upperOp =
-        rewriter.create<ONNXConstantOp>(op.getLoc(), Attribute{}, upper);
+        ONNXConstantOp::create(rewriter, op.getLoc(), Attribute{}, upper);
     rewriter.replaceOpWithNewOp<ONNXClipOp>(op, op.getResult().getType(), input,
         lowerOp.getResult(), upperOp.getResult());
     return success();
   }
 };
 
-// Rewrite integer Where(x >= c, x, c) to Max(x, c), and
+// Rewrite Where(x >= c, x, c) to Max(x, c), and
 // Where(x <= c, x, c) to Min(x, c), for a constant bound c.
+// Strict integer comparisons are also valid: either branch agrees at equality.
+// Floating-point comparisons can change NaN propagation or signed zero, so
+// both strict and inclusive float comparisons require unsafe math.
 struct WhereToMinMaxPattern : public OpRewritePattern<ONNXWhereOp> {
   using OpRewritePattern<ONNXWhereOp>::OpRewritePattern;
 
   LogicalResult matchAndRewrite(
       ONNXWhereOp op, PatternRewriter &rewriter) const override {
     Operation *comparison = op->getOperand(0).getDefiningOp();
-    if (!comparison ||
-        !isa<ONNXGreaterOrEqualOp, ONNXLessOrEqualOp>(comparison))
+    if (!comparison || !isa<ONNXGreaterOrEqualOp, ONNXLessOrEqualOp,
+                           ONNXGreaterOp, ONNXLessOp>(comparison))
       return failure();
     Value lhs = comparison->getOperand(0);
     Value rhs = comparison->getOperand(1);
@@ -5663,7 +5779,8 @@ struct WhereToMinMaxPattern : public OpRewritePattern<ONNXWhereOp> {
       if (input.getType() != op.getResult().getType() ||
           (input != trueValue && input != falseValue))
         return DenseElementsAttr{};
-      return getScalarClipBound(bound, input);
+      // Float rewrites are not unconditionally safe due to NaN propagation.
+      return getScalarClipBound(bound, input, enableUnsafeFPMath);
     };
 
     auto bound = getBoundForSelectedInput(lhs, rhs);
@@ -5676,15 +5793,16 @@ struct WhereToMinMaxPattern : public OpRewritePattern<ONNXWhereOp> {
 
     const bool inputOnTrueBranch = trueValue == input;
     Value selectedValue = inputOnTrueBranch ? falseValue : trueValue;
-    auto selectedBound = getScalarClipBound(selectedValue, input);
+    auto selectedBound =
+        getScalarClipBound(selectedValue, input, enableUnsafeFPMath);
     if (!selectedBound || selectedBound != bound)
       return failure();
 
     const bool inputAtLeastBound =
-        isa<ONNXGreaterOrEqualOp>(comparison) == inputOnLeft;
+        isa<ONNXGreaterOrEqualOp, ONNXGreaterOp>(comparison) == inputOnLeft;
     const bool lower = inputAtLeastBound == inputOnTrueBranch;
     auto boundOp =
-        rewriter.create<ONNXConstantOp>(op.getLoc(), Attribute{}, bound);
+        ONNXConstantOp::create(rewriter, op.getLoc(), Attribute{}, bound);
     SmallVector<Value, 2> operands{input, boundOp.getResult()};
     if (lower)
       rewriter.replaceOpWithNewOp<ONNXMaxOp>(
@@ -5692,6 +5810,198 @@ struct WhereToMinMaxPattern : public OpRewritePattern<ONNXWhereOp> {
     else
       rewriter.replaceOpWithNewOp<ONNXMinOp>(
           op, op.getResult().getType(), operands);
+    return success();
+  }
+};
+
+// Canonicalization may reduce a deferred expression to yielding one of its
+// captures. Remove that no-op wrapper so an unchanged value is not left behind
+// an artificial deferred-foldable boundary.
+struct ElideEmptyDeferredFoldable
+    : public OpRewritePattern<ONNXDeferredFoldableOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXDeferredFoldableOp op, PatternRewriter &rewriter) const override {
+    Block &body = op.getBody().front();
+    if (body.getOperations().size() != 1)
+      return failure();
+    auto yield = cast<ONNXYieldOp>(body.getTerminator());
+    SmallVector<Value> replacements;
+    for (Value value : yield.getOperands()) {
+      auto argument = dyn_cast<BlockArgument>(value);
+      if (!argument || argument.getOwner() != &body)
+        return failure();
+      replacements.push_back(op.getCaptures()[argument.getArgNumber()]);
+    }
+    rewriter.replaceOp(op, replacements);
+    return success();
+  }
+};
+
+// In real arithmetic, max(E[X^2] - E[X]^2, 0) equals E[(X - E[X])^2].
+// This changes rounding and exceptional-value behavior, so it requires unsafe
+// math. Reuse an existing centered subtraction to avoid adding computation.
+// Example (both means reduce axis 1 with keepdims=1):
+//   mean = ReduceMean(X)
+//   max(ReduceMean(X * X) - mean * mean, 0)
+//     -> ReduceMean((X - mean) * (X - mean))
+struct CenteredVariancePattern : public OpRewritePattern<ONNXMaxOp> {
+  using OpRewritePattern<ONNXMaxOp>::OpRewritePattern;
+
+  struct MeanInfo {
+    Value input;
+    SmallVector<int64_t> axes;
+  };
+
+  // Reject quantized and non-floating-point values in the matched graph.
+  static LogicalResult checkFloatValues(
+      ONNXMaxOp op, PatternRewriter &rewriter, ValueRange values) {
+    for (Value value : values) {
+      if (hasQuantizedElementType(value))
+        return rewriter.notifyMatchFailure(
+            op, "quantized types are not supported");
+      if (!hasFloatElementType(value))
+        return rewriter.notifyMatchFailure(
+            op, "variance requires floating-point values");
+    }
+    return success();
+  }
+
+  // Match a nonempty mean reduction with explicit, nonnegative axes.
+  static LogicalResult matchMean(
+      Value value, ONNXMaxOp op, PatternRewriter &rewriter, MeanInfo &info) {
+    auto mean = value.getDefiningOp<ONNXReduceMeanOp>();
+    if (!mean)
+      return rewriter.notifyMatchFailure(op, "expected a ReduceMean statistic");
+    if (mean.getKeepdims() != 1)
+      return rewriter.notifyMatchFailure(
+          op, "mean reduction requires canonical keepdims=1");
+    info.input = mean.getData();
+    if (!getI64ValuesFromONNXConstantOp(mean.getAxes(), info.axes) ||
+        info.axes.empty())
+      return rewriter.notifyMatchFailure(
+          op, "mean reduction requires explicit, nonempty constant axes");
+    if (llvm::any_of(info.axes, [](int64_t axis) { return axis < 0; }))
+      return rewriter.notifyMatchFailure(op,
+          "mean reduction axes must be canonicalized to nonnegative values");
+    auto type = dyn_cast<RankedTensorType>(info.input.getType());
+    if (!type || !type.hasStaticShape())
+      return rewriter.notifyMatchFailure(
+          op, "mean reduction input must have static shape");
+    if (type.getNumElements() == 0)
+      return rewriter.notifyMatchFailure(
+          op, "empty reductions do not define a variance");
+    return success();
+  }
+
+  // Find an existing centered subtraction in the variance's block.
+  static ONNXSubOp findCenteredSub(
+      Value input, Value mean, ONNXSubOp variance) {
+    for (Operation *user : mean.getUsers()) {
+      auto sub = dyn_cast<ONNXSubOp>(user);
+      if (sub && sub->getBlock() == variance->getBlock() &&
+          sub.getOperand(0) == input && sub.getOperand(1) == mean &&
+          sub.getResult().getType() == input.getType())
+        return sub;
+    }
+    return {};
+  }
+
+  // Rewrite clamped variance using centered squares and an in-place reduction.
+  LogicalResult matchAndRewrite(
+      ONNXMaxOp op, PatternRewriter &rewriter) const override {
+    if (op.getNumOperands() != 2)
+      return rewriter.notifyMatchFailure(op, "expected a binary zero clamp");
+    if (failed(checkFloatValues(op, rewriter, op.getOperands())) ||
+        failed(checkFloatValues(op, rewriter, op->getResults())))
+      return failure();
+    FailureOr<double> bound = readScalarConstant(op.getOperand(1));
+    if (failed(bound) || *bound != 0.0)
+      return rewriter.notifyMatchFailure(
+          op, "canonical clamp RHS must be a scalar constant zero");
+    Value variance = op.getOperand(0);
+    if (variance.getType() != op.getResult().getType())
+      return rewriter.notifyMatchFailure(
+          op, "zero clamp broadcasting must preserve the variance type");
+    auto sub = variance.getDefiningOp<ONNXSubOp>();
+    if (!sub)
+      return rewriter.notifyMatchFailure(
+          op, "expected second moment minus squared mean");
+    if (!sub->hasOneUse())
+      return rewriter.notifyMatchFailure(
+          op, "variance subtraction has other users");
+    auto meanSquare = sub.getOperand(1).getDefiningOp<ONNXMulOp>();
+    if (!meanSquare || meanSquare.getOperand(0) != meanSquare.getOperand(1))
+      return rewriter.notifyMatchFailure(
+          op, "subtraction RHS must be mean multiplied by itself");
+    Value secondMoment = sub.getOperand(0);
+    Value mean = meanSquare.getOperand(0);
+    MeanInfo secondInfo, meanInfo;
+    if (failed(matchMean(secondMoment, op, rewriter, secondInfo)) ||
+        failed(matchMean(mean, op, rewriter, meanInfo)))
+      return failure();
+    if (secondInfo.axes != meanInfo.axes)
+      return rewriter.notifyMatchFailure(
+          op, "mean and second moment must have identical canonical axes");
+    auto square = secondInfo.input.getDefiningOp<ONNXMulOp>();
+    if (!square || square.getOperand(0) != meanInfo.input ||
+        square.getOperand(1) != meanInfo.input)
+      return rewriter.notifyMatchFailure(
+          op, "second moment must reduce the square of the mean's input");
+    if (failed(checkFloatValues(op, rewriter,
+            {meanInfo.input, mean, secondMoment, secondInfo.input,
+                meanSquare.getResult()})))
+      return failure();
+    Operation *centeredMean = secondMoment.getDefiningOp();
+    if (!secondMoment.hasOneUse())
+      return rewriter.notifyMatchFailure(
+          op, "second moment has other users and cannot be modified in place");
+    if (centeredMean->getBlock() != sub->getBlock())
+      return rewriter.notifyMatchFailure(
+          op, "second moment and subtraction must be in the same block");
+
+    auto existing = findCenteredSub(meanInfo.input, mean, sub);
+    if (!existing)
+      return rewriter.notifyMatchFailure(
+          op, "no existing centered subtraction to reuse");
+
+    Location loc =
+        rewriter.getFusedLoc({op.getLoc(), sub.getLoc(), meanSquare.getLoc(),
+            square.getLoc(), secondMoment.getLoc(), mean.getLoc()});
+    // The mean may follow the original second moment. Insert the centered
+    // computation before the subtraction, where both statistics are available.
+    rewriter.setInsertionPoint(sub);
+    MultiDialectBuilder<OnnxBuilder> create(rewriter, loc);
+    // Both operands dominate the variance, so a later subtraction can move.
+    if (sub->isBeforeInBlock(existing))
+      rewriter.moveOpBefore(existing, sub);
+    rewriter.modifyOpInPlace(existing, [&] {
+      existing->setLoc(rewriter.getFusedLoc({existing.getLoc(), loc}));
+    });
+    Value centered = existing.getResult();
+    Value centeredSquare = create.onnx.mul(centered, centered);
+    rewriter.moveOpBefore(centeredMean, sub);
+    rewriter.modifyOpInPlace(centeredMean, [&] {
+      centeredMean->setOperand(0, centeredSquare);
+      centeredMean->setLoc(loc);
+    });
+    rewriter.replaceOp(op, secondMoment);
+    // Remove the obsolete variance branch before recomposition inspects mean
+    // users.
+    if (isOpTriviallyDead(sub))
+      rewriter.eraseOp(sub);
+    // Remove dead output reshapes before deleting the squared mean.
+    for (Operation *user : llvm::make_early_inc_range(meanSquare->getUsers()))
+      if (isa<ONNXReshapeOp>(user) && isOpTriviallyDead(user))
+        rewriter.eraseOp(user);
+    if (isOpTriviallyDead(meanSquare))
+      rewriter.eraseOp(meanSquare);
+    // Operand canonicalization may leave a dead reshape directly using the
+    // mean.
+    for (Operation *user : llvm::make_early_inc_range(mean.getUsers()))
+      if (isa<ONNXReshapeOp>(user) && isOpTriviallyDead(user))
+        rewriter.eraseOp(user);
     return success();
   }
 };
@@ -5708,9 +6018,10 @@ struct WhereToMinMaxPattern : public OpRewritePattern<ONNXWhereOp> {
 void ONNXAbsOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   results.insert<SimplifyUnaryChainPattern<ONNXAbsOp, ONNXAbsOp,
-      UnaryChainKeep::Inner, FloatOrIntegerElementType>>(context);
+      UnaryChainKeep::Inner, hasFloatOrIntegerElementType>>(context);
   results.insert<SimplifyUnaryChainPattern<ONNXAbsOp, ONNXNegOp,
-      UnaryChainKeep::Outer, FloatOrSignedIntegerElementType>>(context);
+      UnaryChainKeep::Outer, hasFloatOrSignedOrSignlessIntegerElementType>>(
+      context);
 }
 
 /// on the ONNXArgMaxOp.
@@ -5745,7 +6056,7 @@ void ONNXAddOp::getCanonicalizationPatterns(
   results.insert<FuseGemmFollowedByAddition>(context);
   results.insert<FuseAddConvPattern>(context);
   results.insert<FuseAddConvNullBiasPattern>(context);
-  if (enableUnsafeMath) {
+  if (enableUnsafeQuantization) {
     results.insert<FuseAddConvQDQBiasPattern>(context);
   }
   results.insert<BinaryOpBroadcastAxisPattern<ONNXAddOp>>(context);
@@ -5796,7 +6107,7 @@ void ONNXBatchNormalizationV9Op::getCanonicalizationPatterns(
 void ONNXBitwiseNotOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   results.insert<SimplifyUnaryChainPattern<ONNXBitwiseNotOp, ONNXBitwiseNotOp,
-      UnaryChainKeep::None, IntegerElementType>>(context);
+      UnaryChainKeep::None, hasIntegerElementType>>(context);
 }
 
 /// on the ONNXCastOp.
@@ -5814,11 +6125,11 @@ void ONNXCastOp::getCanonicalizationPatterns(
 void ONNXCeilOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   results.insert<SimplifyUnaryChainPattern<ONNXCeilOp, ONNXCeilOp,
-      UnaryChainKeep::Inner, FloatElementType>>(context);
+      UnaryChainKeep::Inner, hasFloatElementType>>(context);
   results.insert<SimplifyUnaryChainPattern<ONNXCeilOp, ONNXFloorOp,
-      UnaryChainKeep::Inner, FloatElementType>>(context);
+      UnaryChainKeep::Inner, hasFloatElementType>>(context);
   results.insert<SimplifyUnaryChainPattern<ONNXCeilOp, ONNXRoundOp,
-      UnaryChainKeep::Inner, FloatElementType>>(context);
+      UnaryChainKeep::Inner, hasFloatElementType>>(context);
 }
 
 /// on the ONNXConcatOp.
@@ -5849,6 +6160,12 @@ void ONNXClipOp::getCanonicalizationPatterns(
 /// on the ONNXConstantOp.
 void ONNXConstantOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {}
+
+/// on the ONNXDeferredFoldableOp.
+void ONNXDeferredFoldableOp::getCanonicalizationPatterns(
+    RewritePatternSet &results, MLIRContext *context) {
+  results.insert<ElideEmptyDeferredFoldable>(context);
+}
 
 /// on the ONNXDepthToSpaceOp.
 void ONNXDepthToSpaceOp::getCanonicalizationPatterns(
@@ -5892,9 +6209,9 @@ void ONNXEqualOp::getCanonicalizationPatterns(
 void ONNXExpOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   // Exp/Log cancellation assumes real arithmetic, including its domain.
-  if (enableUnsafeMath)
+  if (enableUnsafeFPMath)
     results.insert<SimplifyUnaryChainPattern<ONNXExpOp, ONNXLogOp,
-        UnaryChainKeep::None, FloatElementType>>(context);
+        UnaryChainKeep::None, hasFloatElementType>>(context);
 }
 
 /// on the ONNXExpandOp.
@@ -5910,11 +6227,11 @@ void ONNXExpandOp::getCanonicalizationPatterns(
 void ONNXFloorOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   results.insert<SimplifyUnaryChainPattern<ONNXFloorOp, ONNXFloorOp,
-      UnaryChainKeep::Inner, FloatElementType>>(context);
+      UnaryChainKeep::Inner, hasFloatElementType>>(context);
   results.insert<SimplifyUnaryChainPattern<ONNXFloorOp, ONNXCeilOp,
-      UnaryChainKeep::Inner, FloatElementType>>(context);
+      UnaryChainKeep::Inner, hasFloatElementType>>(context);
   results.insert<SimplifyUnaryChainPattern<ONNXFloorOp, ONNXRoundOp,
-      UnaryChainKeep::Inner, FloatElementType>>(context);
+      UnaryChainKeep::Inner, hasFloatElementType>>(context);
 }
 
 /// on the ONNXGatherElementsOp.
@@ -5985,9 +6302,9 @@ void ONNXLessOp::getCanonicalizationPatterns(
 /// on the ONNXLogOp.
 void ONNXLogOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
-  if (enableUnsafeMath)
+  if (enableUnsafeFPMath)
     results.insert<SimplifyUnaryChainPattern<ONNXLogOp, ONNXExpOp,
-        UnaryChainKeep::None, FloatElementType>>(context);
+        UnaryChainKeep::None, hasFloatElementType>>(context);
 }
 
 /// on the ONNXLoopOp.
@@ -6006,7 +6323,11 @@ void ONNXLSTMOp::getCanonicalizationPatterns(
 /// on the ONNXMaxOp.
 void ONNXMaxOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
+  results.insert<SingleOperandMinMaxPattern<ONNXMaxOp>>(context);
   results.insert<NormalizeMinMaxPattern<ONNXMaxOp>>(context);
+  results.insert<PropagateReshapeThroughBinaryOpPattern<ONNXMaxOp>>(context);
+  if (enableUnsafeFPMath)
+    results.insert<CenteredVariancePattern>(context);
 }
 
 /// on the ONNXMaxPoolSingleOutOp.
@@ -6019,7 +6340,9 @@ void ONNXMaxPoolSingleOutOp::getCanonicalizationPatterns(
 /// on the ONNXMinOp.
 void ONNXMinOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
+  results.insert<SingleOperandMinMaxPattern<ONNXMinOp>>(context);
   results.insert<NormalizeMinMaxPattern<ONNXMinOp>>(context);
+  results.insert<PropagateReshapeThroughBinaryOpPattern<ONNXMinOp>>(context);
   results.insert<MinMaxToClipPattern>(context);
 }
 
@@ -6043,14 +6366,15 @@ void ONNXMulOp::getCanonicalizationPatterns(
 void ONNXNegOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   results.insert<SimplifyUnaryChainPattern<ONNXNegOp, ONNXNegOp,
-      UnaryChainKeep::None, FloatOrSignedIntegerElementType>>(context);
+      UnaryChainKeep::None, hasFloatOrSignedOrSignlessIntegerElementType>>(
+      context);
 }
 
 /// on the ONNXNotOp.
 void ONNXNotOp::getCanonicalizationPatterns(
     RewritePatternSet &result, MLIRContext *context) {
   result.insert<SimplifyUnaryChainPattern<ONNXNotOp, ONNXNotOp,
-      UnaryChainKeep::None, BoolElementType>>(context);
+      UnaryChainKeep::None, hasBoolElementType>>(context);
 }
 
 /// on the ONNXOrOp.
@@ -6196,12 +6520,14 @@ void ONNXReduceSumV11Op::getCanonicalizationPatterns(
 void ONNXReluOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   results.insert<SimplifyUnaryChainPattern<ONNXReluOp, ONNXReluOp,
-      UnaryChainKeep::Inner, FloatOrSignedIntegerElementType>>(context);
+      UnaryChainKeep::Inner, hasFloatOrSignedOrSignlessIntegerElementType>>(
+      context);
 }
 
 /// on the ONNXReshapeOp.
 void ONNXReshapeOp::getCanonicalizationPatterns(
     RewritePatternSet &result, MLIRContext *context) {
+  result.insert<ResolveReshapeShapePattern>(context);
   result.insert<FuseTwoReshapesPattern>(context);
   result.insert<FuseTwoReshapesAllowZeroPattern>(context);
   result.insert<RemoveIdentityReshapePattern1>(context);
@@ -6229,11 +6555,11 @@ void ONNXRNNOp::getCanonicalizationPatterns(
 void ONNXRoundOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   results.insert<SimplifyUnaryChainPattern<ONNXRoundOp, ONNXRoundOp,
-      UnaryChainKeep::Inner, FloatElementType>>(context);
+      UnaryChainKeep::Inner, hasFloatElementType>>(context);
   results.insert<SimplifyUnaryChainPattern<ONNXRoundOp, ONNXFloorOp,
-      UnaryChainKeep::Inner, FloatElementType>>(context);
+      UnaryChainKeep::Inner, hasFloatElementType>>(context);
   results.insert<SimplifyUnaryChainPattern<ONNXRoundOp, ONNXCeilOp,
-      UnaryChainKeep::Inner, FloatElementType>>(context);
+      UnaryChainKeep::Inner, hasFloatElementType>>(context);
 }
 
 /// on the ONNXShapeOp.
@@ -6391,6 +6717,7 @@ void ONNXXorOp::getCanonicalizationPatterns(
 void ONNXWhereOp::getCanonicalizationPatterns(
     RewritePatternSet &result, MLIRContext *context) {
   result.insert<WhereToMinMaxPattern>(context);
+  result.insert<RemoveWhereIdenticalBranchesPattern>(context);
   result.insert<RemoveWhereConstantConditionPattern>(context);
   result.insert<RemoveWhereEqualPattern>(context);
   result.insert<NotWhereOptPattern>(context);
@@ -6432,12 +6759,16 @@ void onnx_mlir::configureBatchNormCanonicalization(
   disableBatchNormDecompose = disableBatchNormDecomposeOption;
 }
 
-void onnx_mlir::configureUnsafeMathCanonicalization(
-    bool enableUnsafeMathOptimizations) {
-  enableUnsafeMath = enableUnsafeMathOptimizations;
+void onnx_mlir::configureUnsafeOptimizations(
+    bool enableFP, bool enableQuantization, bool enableLpPool) {
+  enableUnsafeFPMath = enableFP;
+  enableUnsafeQuantization = enableQuantization;
+  enableApproximateLpPool = enableLpPool;
 }
 
-bool onnx_mlir::isUnsafeMathEnabled() { return enableUnsafeMath; }
+bool onnx_mlir::isApproximateLpPoolDecompositionEnabled() {
+  return enableApproximateLpPool;
+}
 
 void onnx_mlir::configureReshapeCanonicalization(bool enable) {
   enableReshapeCanonicalization = enable;

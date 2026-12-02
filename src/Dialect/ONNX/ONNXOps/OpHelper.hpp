@@ -37,6 +37,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallBitVector.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/Support/FormatVariadic.h"
@@ -207,15 +208,57 @@ mlir::ElementsAttr getDenseOrDisposableConstLikeElements(mlir::Value value);
 
 [[nodiscard]] bool isConstLikeOperation(mlir::Operation *op);
 
+// Return true when `value`'s direct producer has the ConstantLike trait or its
+// DeferredConstantOpInterface reports this result as a deferred constant.
+[[nodiscard]] bool isConstantOrDeferredValue(mlir::Value value);
+
+// Also recognizes explicit dequantization when each operand is available.
+[[nodiscard]] bool isConstantFoldable(mlir::Value value);
+
+// Same as isConstantFoldable, except that it returns false when dequantization
+// produces `value` directly or produces the value yielded for that result of
+// a DeferredFoldable op.
+//
+// FIXME: Algebraic rewrites should treat DQ(constant) as foldable. This
+// exception preserves their existing behavior for backward compatibility.
+[[nodiscard]] bool isConstantFoldableExceptDequant(mlir::Value value);
+
+// Inspect or peel the terminal operation for one selected deferred result.
+// Peeling retains other results and exposes computed body-local operands as
+// results of the remaining deferred expression. ConstantLike operands are
+// cloned outside; captures are used directly.
+// Place the peeled operation before its earliest user in the parent block.
+[[nodiscard]] bool canPeelDeferredFoldableExpression(mlir::Value selected);
+mlir::FailureOr<mlir::Operation *> peelDeferredFoldableExpression(
+    mlir::Value selected, mlir::RewriterBase &rewriter);
+
+// Overloads for a DeferredFoldable operation with exactly one result.
+[[nodiscard]] bool canPeelDeferredFoldableExpression(
+    mlir::ONNXDeferredFoldableOp deferred);
+mlir::FailureOr<mlir::Operation *> peelDeferredFoldableExpression(
+    mlir::ONNXDeferredFoldableOp deferred, mlir::RewriterBase &rewriter);
+
+// Move a complete deferred expression back into its parent block, mapping its
+// body arguments to its captures. Return the inlined operations in program
+// order, or an empty list when the body only forwards captures.
+mlir::FailureOr<llvm::SmallVector<mlir::Operation *>>
+inlineDeferredFoldableExpression(
+    mlir::ONNXDeferredFoldableOp deferred, mlir::RewriterBase &rewriter);
+
 bool compareValueFromElementAttribute(
     mlir::ElementsAttr &attr1, mlir::ElementsAttr &attr2);
 
 mlir::ONNXConstantOp getONNXConstantOp(mlir::Value value);
 
-// Obtain an array of int64_t values stored in a ConstantLike integer tensor and
-// append it to the given SmallVector iRes. Accepts any integer element type.
-// Return true if successfully obtaining the array. Otherwise, false.
+// Obtain an array of int64_t values stored in an ONNX Constant integer tensor
+// and append it to the given SmallVector iRes. Accepts any integer element
+// type. Return true if successfully obtaining the array. Otherwise, false.
 bool getI64ValuesFromONNXConstantOp(
+    mlir::Value val, mlir::SmallVectorImpl<int64_t> &iRes);
+
+// Append integer values from any dense or disposable ConstantLike producer.
+// Return false if the value is not a supported constant integer tensor.
+bool getI64ValuesFromConstLike(
     mlir::Value val, mlir::SmallVectorImpl<int64_t> &iRes);
 
 // Reads the integer values of any ConstantLike producer as int64_t, returning
@@ -268,6 +311,12 @@ std::optional<ONNXAxisValueSpec> getONNXAxisValueSpec(mlir::Operation *op);
 [[nodiscard]] mlir::FailureOr<bool> normalizeONNXAxisValues(
     llvm::ArrayRef<int64_t> axes, int64_t rank, bool includeRank,
     mlir::SmallVectorImpl<int64_t> &normalized);
+
+// Returns the ranked broadcast operands of a multi-input elementwise op.
+// An empty result indicates that the op has fewer than two such operands or
+// that their ranks are unknown.
+llvm::SmallVector<mlir::OpOperand *> getRankedElementwiseBroadcastOperands(
+    mlir::Operation *op);
 
 // Returns true if the op carries any known negative axis value.
 [[nodiscard]] bool hasNegativeONNXAxisValue(mlir::Operation *op);
@@ -642,12 +691,48 @@ bool isIdentityReshape(mlir::Value input, mlir::Value output,
 bool isDequantQuantSame(mlir::ONNXDequantizeLinearOp dqOp,
     mlir::ONNXQuantizeLinearOp qOp, int64_t maxRoundTripDiff = 0);
 
-/// Return true if the (element) type carries a `quant::QuantizedType`.
-/// Convenient for guarding rewrite patterns that are not valid on quantized
-/// values. Accepts either a raw `Type` (in which case `getElementTypeOrSelf`
-/// is applied) or a `Value` (whose type is inspected the same way).
+/// Element-type predicates accept scalar or shaped types and values. Shaped
+/// types are unwrapped with getElementTypeOrSelf. Null inputs and unsupported
+/// types return false. Integer and float predicates exclude quantized types.
+
+/// Return true for signless i1.
+bool hasBoolElementType(mlir::Type type);
+bool hasBoolElementType(mlir::Value value);
+
+/// Return true for any IntegerType, including i1 and unsigned integers.
+bool hasIntegerElementType(mlir::Type type);
+bool hasIntegerElementType(mlir::Value value);
+
+/// Return true for an IntegerType wider than one bit.
+bool hasNonBoolIntegerElementType(mlir::Type type);
+bool hasNonBoolIntegerElementType(mlir::Value value);
+
+/// Return true for a signed or signless IntegerType wider than one bit.
+/// ONNX signed integers are commonly represented by signless MLIR types.
+bool hasSignedOrSignlessIntegerElementType(mlir::Type type);
+bool hasSignedOrSignlessIntegerElementType(mlir::Value value);
+
+/// Return true for any FloatType.
+bool hasFloatElementType(mlir::Type type);
+bool hasFloatElementType(mlir::Value value);
+
+/// Return true for any FloatType or IntegerType, including i1.
+bool hasFloatOrIntegerElementType(mlir::Type type);
+bool hasFloatOrIntegerElementType(mlir::Value value);
+
+/// Return true for a FloatType or a signed or signless integer wider than one
+/// bit.
+bool hasFloatOrSignedOrSignlessIntegerElementType(mlir::Type type);
+bool hasFloatOrSignedOrSignlessIntegerElementType(mlir::Value value);
+
+/// Return true if the element type carries a quant::QuantizedType.
 bool hasQuantizedElementType(mlir::Type type);
 bool hasQuantizedElementType(mlir::Value value);
+
+/// Return true if any operand or result has a quantized element type.
+/// Checks only explicit types on this operation; a null operation returns
+/// false.
+bool hasQuantizedOperandsOrResults(mlir::Operation *op);
 
 /// Whether an intermediate element-type cast is unobservable in
 /// `src -> mid -> dst` and may therefore be removed.

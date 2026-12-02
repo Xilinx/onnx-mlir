@@ -59,7 +59,9 @@ void addONNXToMLIRPasses(mlir::PassManager &pm, bool targetCPU,
       opts.enableReluHardSigmoidRecomposition;
 
   configureBatchNormCanonicalization(opts.disableBatchNormDecompose);
-  configureUnsafeMathCanonicalization(opts.enableUnsafeMathOptimizations);
+  configureUnsafeOptimizations(opts.enableUnsafeFPMathOptimizations,
+      opts.enableUnsafeQuantizationOptimizations,
+      opts.enableApproximateLpPoolDecomposition);
   configureReshapeCanonicalization(opts.enableReshapeCanonicalization);
   configurePositiveAxisCanonicalization(
       opts.enablePositiveAxisCanonicalization);
@@ -197,12 +199,24 @@ void addONNXToMLIRPasses(mlir::PassManager &pm, bool targetCPU,
         /*closeAfter=*/!opts.keepDisposablePoolOpen,
         opts.preservePackedInt4MinElements, opts.preserveDisposableConstant));
 
+  // Make initializer-dependent constant expressions explicit before passes
+  // that intentionally use bounded, direct-producer classification.
+  pm.addNestedPass<func::FuncOp>(createFormDeferredFoldableExpressionsPass(
+      {.enableQDQ = opts.hybrid.qdqConstProp}));
+
+  const bool canonicalizeElementwiseRanks =
+      opts.enableElementwiseOperandRankCanonicalization;
+  if (canonicalizeElementwiseRanks)
+    pm.addNestedPass<func::FuncOp>(
+        createCanonicalizeElementwiseOperandRanksPass());
+
   // Set onnx_node_name if it is missing. Keep this pass at the end of this
   // function and just before instrumentation.
   pm.addPass(createSetONNXNodeNamePass());
 
   if (opts.enableXFEONNXOpsetVerifier)
-    pm.addNestedPass<func::FuncOp>(onnx_mlir::createXFEONNXOpsetVerifierPass());
+    pm.addNestedPass<func::FuncOp>(createXFEONNXOpsetVerifierPass(
+        {.verifyEqualElementwiseOperandRanks = canonicalizeElementwiseRanks}));
 
 #ifdef ONNX_MLIR_ENABLE_KRNL
   // Add instrumentation for Onnx Ops (requires Krnl dialect for

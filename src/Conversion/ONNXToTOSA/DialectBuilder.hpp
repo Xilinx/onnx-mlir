@@ -58,10 +58,6 @@ struct TosaBuilder : DialectBuilder {
   mlir::Value unaryOp(mlir::Value &input);
   mlir::Value sqrt(mlir::Value &input);
 
-  /// Round \p input to the nearest integer, resolving ties to the even
-  /// neighbour, keeping the floating-point element type.
-  mlir::Value roundEven(mlir::Value input);
-
   template <typename T>
   mlir::Value compareOp(mlir::PatternRewriter &rewriter, mlir::Location loc,
       mlir::Value &lhs, mlir::Value &rhs);
@@ -129,7 +125,6 @@ protected:
   mlir::Value createConst(
       llvm::ArrayRef<T> vec, llvm::ArrayRef<int64_t> shape, mlir::Type &type);
 
-  mlir::Value expandRank(mlir::Value input, int64_t rank);
   bool needsRankBroadcast(mlir::ValueRange valueRange);
 
   // Private getters of builder (concise version).

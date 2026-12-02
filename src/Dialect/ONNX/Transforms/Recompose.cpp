@@ -129,6 +129,8 @@ namespace {
 // %10 = "onnx.Transpose"(%Y)
 //      {perm = [0, 3, 1, 2]} : (<1x128x128x4xf32>) -> <1x4x128x128xf32>
 
+static bool matchQuantAwareScalarConstant(Value v, double &out);
+
 template <typename DivOperator, bool RecomposeLayernormByTranspose = false>
 struct RecomposeLayerNormFromDivPattern : public OpRewritePattern<DivOperator> {
   using OpRewritePattern<DivOperator>::OpRewritePattern;
@@ -516,13 +518,21 @@ struct RecomposeLayerNormFromDivPattern : public OpRewritePattern<DivOperator> {
     // Now check values epsilon.
     if (!isScalarTensor(epsilon))
       return reportFailure("RMS epsilon is expected to be scalar");
-    ONNXConstantOp epsilonOp =
-        mlir::dyn_cast<ONNXConstantOp>(epsilon.getDefiningOp());
-    if (!epsilonOp)
+    // For small integer constants and f32 scales the helper's double product
+    // is exact; the f32 attribute supplies the source DQ's final rounding.
+    if (auto dq = epsilon.getDefiningOp<ONNXDequantizeLinearOp>()) {
+      auto integerType = dyn_cast<IntegerType>(
+          cast<ShapedType>(dq.getX().getType()).getElementType());
+      if (!cast<ShapedType>(epsilon.getType()).getElementType().isF32() ||
+          !integerType || integerType.getWidth() > 16)
+        return reportFailure(
+            "RMS quantized epsilon needs small integer to f32");
+    }
+    double epsilonValue;
+    if (!matchQuantAwareScalarConstant(epsilon, epsilonValue))
       return reportFailure("RMS epsilon needs to be a constant");
-    const auto epsilonValue = getScalarValue<double>(epsilonOp);
     epsilonAttr =
-        FloatAttr::get(Float32Type::get(epsilonOp->getContext()), epsilonValue);
+        FloatAttr::get(Float32Type::get(epsilon.getContext()), epsilonValue);
     // Check axes.
     if (!hasShapeAndRank(dd))
       return reportFailure("RMS need rank and shape for input dd");
@@ -576,9 +586,9 @@ struct RecomposeLayerNormFromDivPattern : public OpRewritePattern<DivOperator> {
         hasFullPattern = reportFailure(
             "LN input x to mean/ReduceMean and sub are different");
     }
-    // Check the number of uses, for now only the 1 uses.
+    // A live shared mean favors RMSNorm of the existing centered input.
     if (hasFullPattern && !mReduceOp->hasOneUse())
-      hasFullPattern = reportFailure("LN mean reduce has too many uses");
+      hasFullPattern = reportFailure("LN mean reduce has other users");
     if (hasFullPattern) {
       if (!hasShapeAndRank(x1))
         return reportFailure("LN need rank and shape for input x");
@@ -903,8 +913,8 @@ struct RecomposeHardSigmoidFromMulClipPattern
     auto alphaAttr = rewriter.getF32FloatAttr(alpha);
     auto betaAttr = rewriter.getF32FloatAttr(beta);
     auto loc = mlir::FusedLoc::get(rewriter.getContext(), fusedLocs);
-    Value hardSigmoidOp = rewriter.create<ONNXHardSigmoidOp>(
-        loc, clipOp.getType(), x, alphaAttr, betaAttr);
+    Value hardSigmoidOp = ONNXHardSigmoidOp::create(
+        rewriter, loc, clipOp.getType(), x, alphaAttr, betaAttr);
     rewriter.replaceOp(clipOp, hardSigmoidOp);
     return success();
   }
@@ -1080,7 +1090,7 @@ struct RecomposeHardSigmoidFromReluPattern
 
     Location loc = mlir::FusedLoc::get(
         rewriter.getContext(), {mulOp.getLoc(), reluOp.getLoc()});
-    auto hsigOp = rewriter.create<ONNXHardSigmoidOp>(loc,
+    auto hsigOp = ONNXHardSigmoidOp::create(rewriter, loc,
         mulOp.getResult().getType(), xVal, rewriter.getF32FloatAttr(alpha),
         rewriter.getF32FloatAttr(beta));
 
@@ -1308,7 +1318,7 @@ struct RecomposeHardSigmoidFromClipMulPattern
     double beta = betaPrime * alphaPrime;
     Location loc = mlir::FusedLoc::get(
         rewriter.getContext(), {mulOp.getLoc(), clipOp.getLoc()});
-    auto hsigOp = rewriter.create<ONNXHardSigmoidOp>(loc,
+    auto hsigOp = ONNXHardSigmoidOp::create(rewriter, loc,
         mulOp.getResult().getType(), xVal, rewriter.getF32FloatAttr(alpha),
         rewriter.getF32FloatAttr(beta));
 
@@ -1360,7 +1370,7 @@ struct RecomposeHardSwishFromMulPattern : public OpRewritePattern<ONNXMulOp> {
     auto loc = mlir::FusedLoc::get(
         rewriter.getContext(), {mulOp.getLoc(), hardSigmoidOp.getLoc()});
     Value hardSwishOp =
-        rewriter.create<ONNXHardSwishOp>(loc, mulOp.getType(), x);
+        ONNXHardSwishOp::create(rewriter, loc, mulOp.getType(), x);
     rewriter.replaceOp(mulOp, hardSwishOp);
     return success();
   }
@@ -1372,7 +1382,8 @@ struct RecomposeMishFromMulPattern : public OpRewritePattern<ONNXMulOp> {
 
   LogicalResult matchAndRewrite(
       ONNXMulOp mulOp, PatternRewriter &rewriter) const final {
-    if (!isa<FloatType>(getElementTypeOrSelf(mulOp.getType())))
+    using namespace onnx_mlir;
+    if (!hasFloatElementType(mulOp.getResult()))
       return rewriter.notifyMatchFailure(
           mulOp, "Mish recompose requires floating point data");
 
@@ -1395,9 +1406,9 @@ struct RecomposeMishFromMulPattern : public OpRewritePattern<ONNXMulOp> {
       return rewriter.notifyMatchFailure(
           mulOp, "Tanh and Softplus must have no other users");
 
-    if (!isa<FloatType>(getElementTypeOrSelf(x.getType())) ||
-        !isa<FloatType>(getElementTypeOrSelf(softplusOp.getType())) ||
-        !isa<FloatType>(getElementTypeOrSelf(tanhOp.getType())))
+    if (!hasFloatElementType(x) ||
+        !hasFloatElementType(softplusOp.getResult()) ||
+        !hasFloatElementType(tanhOp.getResult()))
       return rewriter.notifyMatchFailure(
           mulOp, "Mish recompose requires floating point data");
 
@@ -1934,7 +1945,7 @@ LogicalResult replaceWithReduceL2(
   locations.append(match->innerLocs);
   const auto loc = mlir::FusedLoc::get(rewriter.getContext(), locations);
   const Value reduceL2 =
-      rewriter.create<ONNXReduceL2Op>(loc, rootOp->getResult(0).getType(),
+      ONNXReduceL2Op::create(rewriter, loc, rootOp->getResult(0).getType(),
           match->input, match->axes, match->keepdims, match->noopWithEmptyAxes);
   rewriter.replaceOp(rootOp, reduceL2);
   return success();
@@ -2162,7 +2173,7 @@ struct CombineParallelConv2DPattern : public OpRewritePattern<ONNXConvOp> {
     auto newOutputType = RankedTensorType::get(newOutputShape, elementType);
 
     auto newConv =
-        rewriter.create<ONNXConvOp>(loc, newOutputType, input, newWeight,
+        ONNXConvOp::create(rewriter, loc, newOutputType, input, newWeight,
             newBias, convOp1.getAutoPadAttr(), convOp1.getDilationsAttr(),
             convOp1.getGroupAttr(), convOp1.getKernelShapeAttr(),
             convOp1.getPadsAttr(), convOp1.getStridesAttr());
@@ -2593,7 +2604,7 @@ struct RecomposeRotaryEmbeddingPattern
     Value sinVal = create.onnx.constant(sinHalf);
     Value none = create.onnx.none();
 
-    auto ropeOp = rewriter.create<ONNXRotaryEmbeddingOp>(loc,
+    auto ropeOp = ONNXRotaryEmbeddingOp::create(rewriter, loc,
         TypeRange{ropeResultType}, ValueRange{ropeInput, cosVal, sinVal, none});
     auto si64 = rewriter.getIntegerType(64, /*isSigned=*/true);
     ropeOp.setInterleavedAttr(IntegerAttr::get(si64, 0));

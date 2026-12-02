@@ -579,6 +579,16 @@ def load_custom_ops_from_yaml(yaml_paths: List[str]) -> List[CustomOpSchema]:
     return custom_schemas
 
 
+# Shared smaller integer widths for data and indices.
+narrow_integer_data_types = [
+    "tensor(int8)",
+    "tensor(uint8)",
+    "tensor(int16)",
+    "tensor(uint16)",
+    "tensor(int32)",
+    "tensor(uint32)",
+]
+
 # Extra tensor types patched into ops' ONNX type constraints after parsing.
 # A base ONNX schema name applies to every generated version. If an incompatible
 # opset needs different metadata, use its generated class stem, for example
@@ -598,6 +608,9 @@ special_type_constraints = {
     "QLinearMatMul": {
         "*": ["tensor(int16)", "tensor(uint16)"],
     },
+    "MatMul": {
+        "T": ["tensor(int8)"],
+    },
     "Concat": {
         "T": ["tensor(uint4)", "tensor(int4)"],
     },
@@ -605,20 +618,20 @@ special_type_constraints = {
         "T": ["tensor(uint4)", "tensor(int4)"],
     },
     "Gather": {
-        "Tind": ["tensor(int16)", "tensor(uint16)", "tensor(uint32)"],
+        "Tind": narrow_integer_data_types,
     },
     "GatherElements": {
-        "Tind": ["tensor(uint16)", "tensor(uint32)"],
+        "Tind": narrow_integer_data_types,
+    },
+    "Scatter": {
+        "Tind": narrow_integer_data_types,
     },
     "ScatterElements": {
-        "Tind": ["tensor(uint16)", "tensor(uint32)"],
+        "Tind": narrow_integer_data_types,
     },
     # Index consumers whose indices operand is a named type-constraint param.
     # Widen so they accept the smaller unsigned index widths (ui16/ui32) that
     # our index producers can emit.
-    "Scatter": {
-        "Tind": ["tensor(uint16)", "tensor(uint32)"],
-    },
     "OneHot": {
         # T1 is the `indices` operand's type param.
         "T1": ["tensor(uint16)", "tensor(uint32)"],
@@ -632,8 +645,47 @@ special_type_constraints = {
         # TopK indices to a smaller unsigned width (bounded by X.shape[axis]).
         "I": ["tensor(uint16)", "tensor(uint32)"],
     },
+    "ReduceMax": {
+        "T": ["tensor(int16)", "tensor(uint16)"],
+    },
+    "ReduceMin": {
+        "T": ["tensor(int16)", "tensor(uint16)"],
+    },
+    "CumSum": {
+        "T": narrow_integer_data_types,
+    },
+    "PRelu": {
+        "T": narrow_integer_data_types,
+    },
+    "Pow": {
+        "T": narrow_integer_data_types,
+    },
+    "Range": {
+        "T": narrow_integer_data_types,
+    },
+    "ReduceL1": {
+        "T": narrow_integer_data_types,
+    },
+    "ReduceL2": {
+        "T": narrow_integer_data_types,
+    },
+    "ReduceLogSum": {
+        "T": narrow_integer_data_types,
+    },
+    "ReduceLogSumExp": {
+        "T": narrow_integer_data_types,
+    },
+    "ReduceMean": {
+        "T": narrow_integer_data_types,
+    },
     "ReduceSum": {
-        "T": ["tensor(uint16)"],
+        "T": narrow_integer_data_types,
+    },
+    "ReduceSumSquare": {
+        "T": narrow_integer_data_types,
+    },
+    "Scaler": {
+        "T": narrow_integer_data_types,
     },
     "ReverseSequence": {
         "T": ["tensor(bfloat16)"],
@@ -644,11 +696,11 @@ special_type_constraints = {
 # *direct* type string (e.g. tensor(int64)) rather than a named type-constraint
 # param. This is the input-side analog of special_direct_output_types: it lets
 # index consumers whose indices operand is hard-coded to tensor(int64) also
-# accept the smaller unsigned index widths (ui16/ui32) our producers emit.
+# accept signed and unsigned 8-, 16- and 32-bit indices selected by the frontend.
 # Keyed by op name -> {input_name: [extra allowed type strings]}.
 special_direct_input_types = {
-    "GatherND": {"indices": ["tensor(uint16)", "tensor(uint32)"]},
-    "ScatterND": {"indices": ["tensor(uint16)", "tensor(uint32)"]},
+    "GatherND": {"indices": narrow_integer_data_types},
+    "ScatterND": {"indices": narrow_integer_data_types},
 }
 
 # Standard ONNX inputs whose values are inspected for compile-time semantics,
@@ -2063,6 +2115,9 @@ def gen_op_def(schema, with_version=False):
     # Generate ConstantLike traits.
     if mlir_op_name in OpsWithConstantLike:
         traits.append("ConstantLike")
+
+    if domain == "" and schema.name == "DequantizeLinear":
+        traits.append("DequantizationOpInterface")
 
     # OpsWithShapeInference:
     # Now the ShapeInference traits are added to all operation.

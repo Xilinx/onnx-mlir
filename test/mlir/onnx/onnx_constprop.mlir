@@ -361,6 +361,90 @@ func.func @test_mul_add_const_distributive_multiuse(%x: tensor<3xf32>) -> (tenso
 
 // -----
 
+// The Add is a bias that fusion folds into the MatMul: the Mul is not distributed over it.
+// CHECK-LABEL: @test_mul_add_const_distributive_matmul_bias
+func.func @test_mul_add_const_distributive_matmul_bias(%x: tensor<2x4xf32>) -> tensor<2x3xf32> {
+  %w = onnx.Constant dense<1.0> : tensor<4x3xf32>
+  %b = onnx.Constant dense<3.0> : tensor<3xf32>
+  %a = onnx.Constant dense<2.0> : tensor<3xf32>
+  %mm = "onnx.MatMul"(%x, %w) : (tensor<2x4xf32>, tensor<4x3xf32>) -> tensor<2x3xf32>
+  %add = "onnx.Add"(%mm, %b) : (tensor<2x3xf32>, tensor<3xf32>) -> tensor<2x3xf32>
+  %mul = "onnx.Mul"(%add, %a) : (tensor<2x3xf32>, tensor<3xf32>) -> tensor<2x3xf32>
+  onnx.Return %mul : tensor<2x3xf32>
+  // CHECK: [[MM:%.+]] = "onnx.MatMul"
+  // CHECK: [[ADD:%.+]] = "onnx.Add"([[MM]], %{{.*}})
+  // CHECK: [[MUL:%.+]] = "onnx.Mul"([[ADD]], %{{.*}})
+  // CHECK: onnx.Return [[MUL]]
+}
+
+// -----
+
+// Same for a Conv bias.
+// CHECK-LABEL: @test_mul_add_const_distributive_conv_bias
+func.func @test_mul_add_const_distributive_conv_bias(%x: tensor<1x2x4x4xf32>) -> tensor<1x3x4x4xf32> {
+  %w = onnx.Constant dense<1.0> : tensor<3x2x1x1xf32>
+  %b = onnx.Constant dense<3.0> : tensor<3x1x1xf32>
+  %a = onnx.Constant dense<2.0> : tensor<3x1x1xf32>
+  %none = "onnx.NoValue"() {value} : () -> none
+  %conv = "onnx.Conv"(%x, %w, %none) {kernel_shape = [1, 1]} : (tensor<1x2x4x4xf32>, tensor<3x2x1x1xf32>, none) -> tensor<1x3x4x4xf32>
+  %add = "onnx.Add"(%conv, %b) : (tensor<1x3x4x4xf32>, tensor<3x1x1xf32>) -> tensor<1x3x4x4xf32>
+  %mul = "onnx.Mul"(%add, %a) : (tensor<1x3x4x4xf32>, tensor<3x1x1xf32>) -> tensor<1x3x4x4xf32>
+  onnx.Return %mul : tensor<1x3x4x4xf32>
+  // CHECK: [[CONV:%.+]] = "onnx.Conv"
+  // CHECK: [[ADD:%.+]] = "onnx.Add"([[CONV]], %{{.*}})
+  // CHECK: [[MUL:%.+]] = "onnx.Mul"([[ADD]], %{{.*}})
+  // CHECK: onnx.Return [[MUL]]
+}
+
+// -----
+
+// Same for a last-axis Slice of a MatMul: the Add is still a per-N bias of the
+// MatMul.
+// CHECK-LABEL: @test_mul_add_const_distributive_matmul_slice_bias
+func.func @test_mul_add_const_distributive_matmul_slice_bias(%x: tensor<1x2x4xf32>) -> tensor<1x2x3xf32> {
+  %w = onnx.Constant dense<1.0> : tensor<4x9xf32>
+  %b = onnx.Constant dense<3.0> : tensor<3xf32>
+  %a = onnx.Constant dense<2.0> : tensor<f32>
+  %starts = onnx.Constant dense<0> : tensor<1xi64>
+  %ends = onnx.Constant dense<3> : tensor<1xi64>
+  %axes = onnx.Constant dense<-1> : tensor<1xi64>
+  %steps = onnx.Constant dense<1> : tensor<1xi64>
+  %mm = "onnx.MatMul"(%x, %w) : (tensor<1x2x4xf32>, tensor<4x9xf32>) -> tensor<1x2x9xf32>
+  %q = "onnx.Slice"(%mm, %starts, %ends, %axes, %steps) : (tensor<1x2x9xf32>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>) -> tensor<1x2x3xf32>
+  %add = "onnx.Add"(%b, %q) : (tensor<3xf32>, tensor<1x2x3xf32>) -> tensor<1x2x3xf32>
+  %mul = "onnx.Mul"(%add, %a) : (tensor<1x2x3xf32>, tensor<f32>) -> tensor<1x2x3xf32>
+  onnx.Return %mul : tensor<1x2x3xf32>
+  // CHECK: [[SLICE:%.+]] = "onnx.Slice"
+  // CHECK: [[ADD:%.+]] = "onnx.Add"([[SLICE]], %{{.*}})
+  // CHECK: [[MUL:%.+]] = "onnx.Mul"([[ADD]], %{{.*}})
+  // CHECK: onnx.Return [[MUL]]
+}
+
+// -----
+
+// A Slice on a non-N axis is not treated as bias-fusible: distribute.
+// CHECK-LABEL: @test_mul_add_const_distributive_matmul_slice_other_axis
+func.func @test_mul_add_const_distributive_matmul_slice_other_axis(%x: tensor<1x4x4xf32>) -> tensor<1x2x3xf32> {
+  %w = onnx.Constant dense<1.0> : tensor<4x3xf32>
+  %b = onnx.Constant dense<3.0> : tensor<3xf32>
+  %a = onnx.Constant dense<2.0> : tensor<f32>
+  %starts = onnx.Constant dense<0> : tensor<1xi64>
+  %ends = onnx.Constant dense<2> : tensor<1xi64>
+  %axes = onnx.Constant dense<1> : tensor<1xi64>
+  %steps = onnx.Constant dense<1> : tensor<1xi64>
+  %mm = "onnx.MatMul"(%x, %w) : (tensor<1x4x4xf32>, tensor<4x3xf32>) -> tensor<1x4x3xf32>
+  %s = "onnx.Slice"(%mm, %starts, %ends, %axes, %steps) : (tensor<1x4x3xf32>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>) -> tensor<1x2x3xf32>
+  %add = "onnx.Add"(%s, %b) : (tensor<1x2x3xf32>, tensor<3xf32>) -> tensor<1x2x3xf32>
+  %mul = "onnx.Mul"(%add, %a) : (tensor<1x2x3xf32>, tensor<f32>) -> tensor<1x2x3xf32>
+  onnx.Return %mul : tensor<1x2x3xf32>
+  // CHECK: [[SLICE:%.+]] = "onnx.Slice"
+  // CHECK: [[MUL:%.+]] = "onnx.Mul"([[SLICE]], %{{.*}})
+  // CHECK: [[ADD:%.+]] = "onnx.Add"([[MUL]], %{{.*}})
+  // CHECK: onnx.Return [[ADD]]
+}
+
+// -----
+
 // CHECK-LABEL: @test_mul_clip_const_distributive
 func.func @test_mul_clip_const_distributive(%x: tensor<3xf32>) -> tensor<3xf32> {
   %a = onnx.Constant dense<2.0> : tensor<3xf32>
@@ -2779,6 +2863,68 @@ func.func @test_max_3_inputs() -> tensor<2x2xi32> {
 
 // -----
 
+// Fold the two constant operands of a mixed Max into one, leave the
+// non-constant operand.
+func.func @test_max_mixed_two_constants(%arg0: tensor<2x2xi32>) -> tensor<2x2xi32> {
+  %0 = "onnx.Constant"() {value = dense<[[1, 2], [3, 4]]> : tensor<2x2xi32>} : () -> tensor<2x2xi32>
+  %1 = "onnx.Constant"() {value = dense<[[5, 0], [1, 6]]> : tensor<2x2xi32>} : () -> tensor<2x2xi32>
+  %2 = "onnx.Max"(%arg0, %0, %1) : (tensor<2x2xi32>, tensor<2x2xi32>, tensor<2x2xi32>) -> tensor<2x2xi32>
+  "onnx.Return"(%2) : (tensor<2x2xi32>) -> ()
+
+// CHECK-LABEL:  func.func @test_max_mixed_two_constants
+// CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x2xi32>) -> tensor<2x2xi32> {
+// CHECK-DAG:       [[VAR_0_:%.+]] = onnx.Constant dense<{{.}}[5, 2], [3, 6]{{.}}> : tensor<2x2xi32>
+// CHECK:           [[VAR_1_:%.+]] = "onnx.Max"([[PARAM_0_]], [[VAR_0_]]) : (tensor<2x2xi32>, tensor<2x2xi32>) -> tensor<2x2xi32>
+// CHECK:           onnx.Return [[VAR_1_]] : tensor<2x2xi32>
+// CHECK:         }
+}
+
+// -----
+
+// Fold the constants to their own broadcast shape, not to the result shape.
+func.func @test_max_mixed_broadcast_constants(%arg0: tensor<2x2xi32>) -> tensor<2x2xi32> {
+  %0 = "onnx.Constant"() {value = dense<[1, 7]> : tensor<2xi32>} : () -> tensor<2xi32>
+  %1 = "onnx.Constant"() {value = dense<3> : tensor<i32>} : () -> tensor<i32>
+  %2 = "onnx.Max"(%0, %arg0, %1) : (tensor<2xi32>, tensor<2x2xi32>, tensor<i32>) -> tensor<2x2xi32>
+  "onnx.Return"(%2) : (tensor<2x2xi32>) -> ()
+
+// CHECK-LABEL:  func.func @test_max_mixed_broadcast_constants
+// CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x2xi32>) -> tensor<2x2xi32> {
+// CHECK:           [[VAR_0_:%.+]] = onnx.Constant dense<[3, 7]> : tensor<2xi32>
+// CHECK:           [[VAR_1_:%.+]] = "onnx.Max"([[PARAM_0_]], [[VAR_0_]]) : (tensor<2x2xi32>, tensor<2xi32>) -> tensor<2x2xi32>
+// CHECK:           onnx.Return [[VAR_1_]] : tensor<2x2xi32>
+// CHECK:         }
+}
+
+// -----
+
+func.func @test_max_mixed_one_constant(%arg0: tensor<2x2xi32>) -> tensor<2x2xi32> {
+  %0 = "onnx.Constant"() {value = dense<[[1, 2], [3, 4]]> : tensor<2x2xi32>} : () -> tensor<2x2xi32>
+  %1 = "onnx.Max"(%arg0, %0) : (tensor<2x2xi32>, tensor<2x2xi32>) -> tensor<2x2xi32>
+  "onnx.Return"(%1) : (tensor<2x2xi32>) -> ()
+
+// CHECK-LABEL:  func.func @test_max_mixed_one_constant
+// CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x2xi32>) -> tensor<2x2xi32> {
+// CHECK:           [[VAR_0_:%.+]] = onnx.Constant dense<{{.}}[1, 2], [3, 4]{{.}}> : tensor<2x2xi32>
+// CHECK:           [[VAR_1_:%.+]] = "onnx.Max"([[PARAM_0_]], [[VAR_0_]]) : (tensor<2x2xi32>, tensor<2x2xi32>) -> tensor<2x2xi32>
+// CHECK:           onnx.Return [[VAR_1_]] : tensor<2x2xi32>
+// CHECK:         }
+}
+
+// -----
+
+func.func @test_max_1_non_constant_input(%arg0: tensor<2x2xi32>) -> tensor<2x2xi32> {
+  %0 = "onnx.Max"(%arg0) : (tensor<2x2xi32>) -> tensor<2x2xi32>
+  "onnx.Return"(%0) : (tensor<2x2xi32>) -> ()
+
+// CHECK-LABEL:  func.func @test_max_1_non_constant_input
+// CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x2xi32>) -> tensor<2x2xi32> {
+// CHECK:           onnx.Return [[PARAM_0_]] : tensor<2x2xi32>
+// CHECK:         }
+}
+
+// -----
+
 func.func @test_min_1_input() -> tensor<2x2xi32> {
   %0 = "onnx.Constant"() {value = dense<[[1, 2], [3, 4]]> : tensor<2x2xi32>} : () -> tensor<2x2xi32>
   %2 = "onnx.Min"(%0) : (tensor<2x2xi32>) -> tensor<2x2xi32>
@@ -2819,6 +2965,24 @@ func.func @test_min_3_inputs() -> tensor<2x2xi32> {
 // CHECK-SAME:   () -> tensor<2x2xi32> {
 // CHECK:           [[VAR_0_:%.+]] = onnx.Constant dense<1> : tensor<2x2xi32>
 // CHECK:           onnx.Return [[VAR_0_]] : tensor<2x2xi32>
+// CHECK:         }
+}
+
+// -----
+
+// Fold the two constant operands of a mixed Min into one, leave the
+// non-constant operand.
+func.func @test_min_mixed_two_constants(%arg0: tensor<2x2xi32>) -> tensor<2x2xi32> {
+  %0 = "onnx.Constant"() {value = dense<[[1, 2], [3, 4]]> : tensor<2x2xi32>} : () -> tensor<2x2xi32>
+  %1 = "onnx.Constant"() {value = dense<[[5, 0], [1, 6]]> : tensor<2x2xi32>} : () -> tensor<2x2xi32>
+  %2 = "onnx.Min"(%arg0, %0, %1) : (tensor<2x2xi32>, tensor<2x2xi32>, tensor<2x2xi32>) -> tensor<2x2xi32>
+  "onnx.Return"(%2) : (tensor<2x2xi32>) -> ()
+
+// CHECK-LABEL:  func.func @test_min_mixed_two_constants
+// CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x2xi32>) -> tensor<2x2xi32> {
+// CHECK-DAG:       [[VAR_0_:%.+]] = onnx.Constant dense<{{.}}[1, 0], [1, 4]{{.}}> : tensor<2x2xi32>
+// CHECK:           [[VAR_1_:%.+]] = "onnx.Min"([[PARAM_0_]], [[VAR_0_]]) : (tensor<2x2xi32>, tensor<2x2xi32>) -> tensor<2x2xi32>
+// CHECK:           onnx.Return [[VAR_1_]] : tensor<2x2xi32>
 // CHECK:         }
 }
 

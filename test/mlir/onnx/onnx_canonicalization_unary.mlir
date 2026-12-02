@@ -1,5 +1,5 @@
 // Copyright 2026 Advanced Micro Devices, Inc. or its affiliates
-// RUN: onnx-mlir-opt --unsafe-math-optimizations=true --canonicalize="test-convergence=true" %s --split-input-file | FileCheck %s
+// RUN: onnx-mlir-opt --unsafe-fp-math-optimizations=true --canonicalize="test-convergence=true" %s --split-input-file | FileCheck %s
 
 func.func @exp_log_f16(%x: tensor<2x3xf16>) -> tensor<2x3xf16> {
   %0 = "onnx.Log"(%x) : (tensor<2x3xf16>) -> tensor<2x3xf16>

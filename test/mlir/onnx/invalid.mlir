@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modifications (c) Copyright 2026 Advanced Micro Devices, Inc. or its affiliates
+
 // RUN: onnx-mlir-opt %s -split-input-file -verify-diagnostics
 
 // -----
@@ -1163,4 +1166,102 @@ func.func @test_tile_output_dim_mismatch(%arg0 : tensor<2x3xf32>) -> tensor<4x7x
   // expected-error @+1 {{'onnx.Tile' op output dimension 1 must be 3 * 2, got 7}}
   %0 = "onnx.Tile"(%arg0, %repeats) : (tensor<2x3xf32>, tensor<2xi64>) -> tensor<4x7xf32>
   "onnx.Return"(%0) : (tensor<4x7xf32>) -> ()
+}
+
+// -----
+
+// Floating-point and unsigned 64-bit indices remain outside the index contract.
+
+func.func @gather_invalid_f32(%data: tensor<4xf32>, %indices: tensor<2xf32>) -> tensor<2xf32> {
+  // expected-error @+1 {{'onnx.Gather' op operand #1 must be}}
+  %result = "onnx.Gather"(%data, %indices) {axis = 0 : si64} : (tensor<4xf32>, tensor<2xf32>) -> tensor<2xf32>
+  "onnx.Return"(%result) : (tensor<2xf32>) -> ()
+}
+
+// -----
+
+func.func @gather_nd_invalid_f32(%data: tensor<4xf32>, %indices: tensor<2x1xf32>) -> tensor<2xf32> {
+  // expected-error @+1 {{'onnx.GatherND' op operand #1 must be}}
+  %result = "onnx.GatherND"(%data, %indices) {batch_dims = 0 : si64} : (tensor<4xf32>, tensor<2x1xf32>) -> tensor<2xf32>
+  "onnx.Return"(%result) : (tensor<2xf32>) -> ()
+}
+
+// -----
+
+func.func @gather_elements_invalid_f32(%data: tensor<4xf32>, %indices: tensor<2xf32>) -> tensor<2xf32> {
+  // expected-error @+1 {{'onnx.GatherElements' op operand #1 must be}}
+  %result = "onnx.GatherElements"(%data, %indices) {axis = 0 : si64} : (tensor<4xf32>, tensor<2xf32>) -> tensor<2xf32>
+  "onnx.Return"(%result) : (tensor<2xf32>) -> ()
+}
+
+// -----
+
+func.func @scatter_invalid_f32(%data: tensor<4xf32>, %indices: tensor<2xf32>, %updates: tensor<2xf32>) -> tensor<4xf32> {
+  // expected-error @+1 {{'onnx.Scatter' op operand #1 must be}}
+  %result = "onnx.Scatter"(%data, %indices, %updates) {axis = 0 : si64} : (tensor<4xf32>, tensor<2xf32>, tensor<2xf32>) -> tensor<4xf32>
+  "onnx.Return"(%result) : (tensor<4xf32>) -> ()
+}
+
+// -----
+
+func.func @scatter_nd_invalid_f32(%data: tensor<4xf32>, %indices: tensor<2x1xf32>, %updates: tensor<2xf32>) -> tensor<4xf32> {
+  // expected-error @+1 {{'onnx.ScatterND' op operand #1 must be}}
+  %result = "onnx.ScatterND"(%data, %indices, %updates) {reduction = "none"} : (tensor<4xf32>, tensor<2x1xf32>, tensor<2xf32>) -> tensor<4xf32>
+  "onnx.Return"(%result) : (tensor<4xf32>) -> ()
+}
+
+// -----
+
+func.func @scatter_elements_invalid_f32(%data: tensor<4xf32>, %indices: tensor<2xf32>, %updates: tensor<2xf32>) -> tensor<4xf32> {
+  // expected-error @+1 {{'onnx.ScatterElements' op operand #1 must be}}
+  %result = "onnx.ScatterElements"(%data, %indices, %updates) {axis = 0 : si64, reduction = "none"} : (tensor<4xf32>, tensor<2xf32>, tensor<2xf32>) -> tensor<4xf32>
+  "onnx.Return"(%result) : (tensor<4xf32>) -> ()
+}
+
+// -----
+
+func.func @gather_invalid_ui64(%data: tensor<4xf32>, %indices: tensor<2xui64>) -> tensor<2xf32> {
+  // expected-error @+1 {{'onnx.Gather' op operand #1 must be}}
+  %result = "onnx.Gather"(%data, %indices) {axis = 0 : si64} : (tensor<4xf32>, tensor<2xui64>) -> tensor<2xf32>
+  "onnx.Return"(%result) : (tensor<2xf32>) -> ()
+}
+
+// -----
+
+func.func @gather_nd_invalid_ui64(%data: tensor<4xf32>, %indices: tensor<2x1xui64>) -> tensor<2xf32> {
+  // expected-error @+1 {{'onnx.GatherND' op operand #1 must be}}
+  %result = "onnx.GatherND"(%data, %indices) {batch_dims = 0 : si64} : (tensor<4xf32>, tensor<2x1xui64>) -> tensor<2xf32>
+  "onnx.Return"(%result) : (tensor<2xf32>) -> ()
+}
+
+// -----
+
+func.func @gather_elements_invalid_ui64(%data: tensor<4xf32>, %indices: tensor<2xui64>) -> tensor<2xf32> {
+  // expected-error @+1 {{'onnx.GatherElements' op operand #1 must be}}
+  %result = "onnx.GatherElements"(%data, %indices) {axis = 0 : si64} : (tensor<4xf32>, tensor<2xui64>) -> tensor<2xf32>
+  "onnx.Return"(%result) : (tensor<2xf32>) -> ()
+}
+
+// -----
+
+func.func @scatter_invalid_ui64(%data: tensor<4xf32>, %indices: tensor<2xui64>, %updates: tensor<2xf32>) -> tensor<4xf32> {
+  // expected-error @+1 {{'onnx.Scatter' op operand #1 must be}}
+  %result = "onnx.Scatter"(%data, %indices, %updates) {axis = 0 : si64} : (tensor<4xf32>, tensor<2xui64>, tensor<2xf32>) -> tensor<4xf32>
+  "onnx.Return"(%result) : (tensor<4xf32>) -> ()
+}
+
+// -----
+
+func.func @scatter_nd_invalid_ui64(%data: tensor<4xf32>, %indices: tensor<2x1xui64>, %updates: tensor<2xf32>) -> tensor<4xf32> {
+  // expected-error @+1 {{'onnx.ScatterND' op operand #1 must be}}
+  %result = "onnx.ScatterND"(%data, %indices, %updates) {reduction = "none"} : (tensor<4xf32>, tensor<2x1xui64>, tensor<2xf32>) -> tensor<4xf32>
+  "onnx.Return"(%result) : (tensor<4xf32>) -> ()
+}
+
+// -----
+
+func.func @scatter_elements_invalid_ui64(%data: tensor<4xf32>, %indices: tensor<2xui64>, %updates: tensor<2xf32>) -> tensor<4xf32> {
+  // expected-error @+1 {{'onnx.ScatterElements' op operand #1 must be}}
+  %result = "onnx.ScatterElements"(%data, %indices, %updates) {axis = 0 : si64, reduction = "none"} : (tensor<4xf32>, tensor<2xui64>, tensor<2xf32>) -> tensor<4xf32>
+  "onnx.Return"(%result) : (tensor<4xf32>) -> ()
 }

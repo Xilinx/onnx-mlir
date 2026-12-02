@@ -58,8 +58,11 @@ struct OnnxToMlirOptions {
   bool enableCastDataMovementPatterns = true;
   bool enableKeepdimsCanonicalization = false;
   bool enableGatherElementsTileCanonicalization = true;
+  bool enableElementwiseOperandRankCanonicalization = false;
   bool enableXFEONNXOpsetVerifier = true;
-  bool enableUnsafeMathOptimizations = true;
+  bool enableUnsafeFPMathOptimizations = true;
+  bool enableUnsafeQuantizationOptimizations = true;
+  bool enableApproximateLpPoolDecomposition = false;
   bool enableQDQDataMovementCanonicalization = false;
   bool enableONNXHybridPass = true;
   bool enableConvOptPass = true;

@@ -68,7 +68,9 @@ void configurePasses() {
       onnxConstPropExpansionBound, onnxConstPropDisablePatterns,
       disableConstantProp);
   configureConstPropMaxTileFoldSize(onnxConstPropMaxTileFoldSize);
-  configureUnsafeMathCanonicalization(enableUnsafeMathOptimizations);
+  configureUnsafeOptimizations(enableUnsafeFPMathOptimizations,
+      enableUnsafeQuantizationOptimizations,
+      enableApproximateLpPoolDecomposition);
   configurePositiveAxisCanonicalization(enablePositiveAxisCanonicalization);
   configureKeepdimsCanonicalization(enableKeepdimsCanonicalization);
   configureExpandCanonicalization(enableExpandCanonicalization);
@@ -263,7 +265,11 @@ void addPasses(mlir::OwningOpRef<ModuleOp> &module, mlir::PassManager &pm,
         enableQuarkQuantizedLegalization;
     opts.hybrid.recomposition &= !disableRecomposeOption;
     opts.disableBatchNormDecompose = disableBatchNormDecompose;
-    opts.enableUnsafeMathOptimizations = enableUnsafeMathOptimizations;
+    opts.enableUnsafeFPMathOptimizations = enableUnsafeFPMathOptimizations;
+    opts.enableUnsafeQuantizationOptimizations =
+        enableUnsafeQuantizationOptimizations;
+    opts.enableApproximateLpPoolDecomposition =
+        enableApproximateLpPoolDecomposition;
     opts.enableQDQDataMovementCanonicalization =
         enableQDQDataMovementCanonicalization;
     opts.enableONNXHybridPass = enableONNXHybridPass;
@@ -285,6 +291,8 @@ void addPasses(mlir::OwningOpRef<ModuleOp> &module, mlir::PassManager &pm,
     opts.enablePositiveAxisCanonicalization =
         enablePositiveAxisCanonicalization;
     opts.enableExpandCanonicalization = enableExpandCanonicalization;
+    opts.enableElementwiseOperandRankCanonicalization =
+        enableElementwiseOperandRankCanonicalization;
     opts.enableKeepdimsCanonicalization = enableKeepdimsCanonicalization;
     opts.enableCastDataMovementPatterns = enableCastDataMovementPatterns;
     opts.enableGatherElementsTileCanonicalization =
