@@ -3,6 +3,7 @@
 #pragma once
 
 #include <memory>
+#include <utility>
 
 #include <mlir/IR/BuiltinAttributes.h>
 #include <mlir/IR/OpDefinition.h>
@@ -48,6 +49,21 @@ public:
   /// vector is a scalar only when this returns true. Legacy transforms are
   /// ranked; typed transforms can retain an unranked tensor correspondence.
   [[nodiscard]] virtual bool hasRankedShape() const { return true; }
+
+  /// Return the recorded endpoint element types for a typed conversion.
+  /// Shape-only transforms leave both types unspecified.
+  [[nodiscard]] virtual std::pair<mlir::Type, mlir::Type>
+  getElementTypeTransition() const {
+    return {};
+  }
+
+  /// Check the coordinate mapping of two fully static shapes.
+  [[nodiscard]] virtual bool isValidStaticMapping() const {
+    return inShape == outShape;
+  }
+
+  /// Whether this validated mapping leaves the tensor unchanged.
+  [[nodiscard]] virtual bool isIdentity() const { return false; }
 
   [[nodiscard]] mlir::ArrayRef<int64_t> getInShape() const { return inShape; }
   [[nodiscard]] mlir::ArrayRef<int64_t> getOutShape() const { return outShape; }

@@ -2,9 +2,14 @@
 
 #pragma once
 
+#include <cstdint>
+#include <optional>
+
 #include <mlir/IR/BuiltinAttributes.h>
 
 namespace onnx_mlir::tensor_name {
+
+std::optional<int64_t> checkedShapeProduct(llvm::ArrayRef<int64_t> shape);
 
 bool isTransformRecord(mlir::Attribute attr);
 

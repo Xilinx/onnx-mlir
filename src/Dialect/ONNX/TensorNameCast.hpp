@@ -31,6 +31,10 @@ public:
   [[nodiscard]] bool hasRankedShape() const override;
   [[nodiscard]] mlir::TensorType getInputType() const { return inputType; }
   [[nodiscard]] mlir::TensorType getOutputType() const { return outputType; }
+  [[nodiscard]] std::pair<mlir::Type, mlir::Type>
+  getElementTypeTransition() const override {
+    return {getFromDType(), getToDType()};
+  }
   [[nodiscard]] mlir::Type getFromDType() const {
     return inputType.getElementType();
   }

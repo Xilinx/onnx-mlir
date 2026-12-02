@@ -34,9 +34,6 @@ std::unique_ptr<Transform> fromAttr(mlir::ArrayAttr arrayAttr);
 // Op -> Transform (utilizing the OpInterface)
 std::unique_ptr<Transform> fromOp(mlir::Operation *op);
 
-/// Copy a transform without requiring an inverse.
-std::unique_ptr<Transform> cloneTransform(const Transform &transform);
-
 /// Utility methods to be used by sub-classes or OpInterface implementations
 mlir::SmallVector<int64_t> arrayToVector(mlir::ArrayAttr arrayAttr);
 mlir::SmallVector<int64_t> denseToVector(mlir::DenseIntElementsAttr denseAttr);
@@ -57,6 +54,10 @@ public:
   [[nodiscard]] mlir::Attribute toAttr(
       mlir::MLIRContext *context) const override;
   [[nodiscard]] std::unique_ptr<Transform> invert() const override;
+  [[nodiscard]] std::pair<mlir::Type, mlir::Type>
+  getElementTypeTransition() const override {
+    return {getFromDType(), getToDType()};
+  }
   [[nodiscard]] mlir::Type getFromDType() const { return fromType; }
   [[nodiscard]] mlir::Type getToDType() const { return toType; }
   static bool classof(const Transform *transform) {
@@ -77,6 +78,9 @@ public:
   [[nodiscard]] mlir::Attribute toAttr(
       mlir::MLIRContext *context) const override;
 
+  [[nodiscard]] bool isValidStaticMapping() const override;
+  [[nodiscard]] bool isIdentity() const override;
+
   [[nodiscard]] std::unique_ptr<Transform> invert() const override;
 
   static bool classof(const Transform *transform) {
@@ -93,11 +97,17 @@ public:
   [[nodiscard]] mlir::Attribute toAttr(
       mlir::MLIRContext *context) const override;
 
+  [[nodiscard]] bool isValidStaticMapping() const override;
+  [[nodiscard]] bool isIdentity() const override;
+
   [[nodiscard]] std::unique_ptr<Transform> invert() const override;
 
   static bool classof(const Transform *transform) {
     return transform->getKind() == Kind::Transpose;
   }
+
+  /// Whether the permutation leaves the flat element order unchanged.
+  [[nodiscard]] bool preservesElementOrder() const;
 
   [[nodiscard]] mlir::ArrayRef<int64_t> getPerm() const { return perm; }
 
@@ -114,6 +124,9 @@ public:
   PadTransform(mlir::ArrayAttr attr);
   [[nodiscard]] mlir::Attribute toAttr(
       mlir::MLIRContext *context) const override;
+
+  [[nodiscard]] bool isValidStaticMapping() const override;
+  [[nodiscard]] bool isIdentity() const override;
 
   [[nodiscard]] std::unique_ptr<Transform> invert() const override;
 
@@ -142,6 +155,9 @@ public:
   [[nodiscard]] mlir::Attribute toAttr(
       mlir::MLIRContext *context) const override;
 
+  [[nodiscard]] bool isValidStaticMapping() const override;
+  [[nodiscard]] bool isIdentity() const override;
+
   [[nodiscard]] std::unique_ptr<Transform> invert() const override;
 
   static bool classof(const Transform *transform) {
@@ -166,6 +182,9 @@ public:
   TileTransform(mlir::ArrayAttr attr);
   [[nodiscard]] mlir::Attribute toAttr(
       mlir::MLIRContext *context) const override;
+
+  [[nodiscard]] bool isValidStaticMapping() const override;
+  [[nodiscard]] bool isIdentity() const override;
 
   [[nodiscard]] std::unique_ptr<Transform> invert() const override;
 
@@ -203,6 +222,10 @@ public:
   [[nodiscard]] mlir::Type getZpType() const { return zpType; }
   [[nodiscard]] mlir::Type getExpressedType() const { return expressedType; }
 
+  [[nodiscard]] std::pair<mlir::Type, mlir::Type>
+  getElementTypeTransition() const override {
+    return {getFromDType(), getToDType()};
+  }
   [[nodiscard]] mlir::Type getFromDType() const;
   [[nodiscard]] mlir::Type getToDType() const;
 
@@ -236,7 +259,6 @@ public:
 private:
   friend class TensorName;
   friend class TensorNameEntry;
-  friend std::unique_ptr<Transform> cloneTransform(const Transform &transform);
   mlir::SmallVector<std::unique_ptr<Transform>> transforms;
 };
 

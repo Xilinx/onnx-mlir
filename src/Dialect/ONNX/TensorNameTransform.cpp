@@ -1,8 +1,11 @@
 // Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 
 #include <algorithm>
+#include <limits>
+#include <llvm/ADT/StringSwitch.h>
 #include <memory>
 #include <mlir/IR/BuiltinTypes.h>
+#include <optional>
 #include <utility>
 
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
@@ -14,69 +17,54 @@ using namespace mlir;
 
 namespace onnx_mlir {
 
-std::unique_ptr<Transform> fromAttr(ArrayAttr arrayAttr) {
-  if (arrayAttr.size()) {
-    if (auto transType = dyn_cast<StringAttr>(arrayAttr[0])) {
-      if (transType == "Reshape")
-        return std::make_unique<ReshapeTransform>(arrayAttr);
-      else if (transType == "Transpose")
-        return std::make_unique<TransposeTransform>(arrayAttr);
-      else if (transType == "Pad")
-        return std::make_unique<PadTransform>(arrayAttr);
-      else if (transType == "Slice")
-        return std::make_unique<SliceTransform>(arrayAttr);
-      else if (transType == "Tile")
-        return std::make_unique<TileTransform>(arrayAttr);
-      else if (transType == "Dequantize")
-        return std::make_unique<DequantizeTransform>(arrayAttr);
-      else if (transType == "Quantize")
-        return std::make_unique<QuantizeTransform>(arrayAttr);
-      else if (transType == "Cast")
-        return CastTransform::fromRecord(arrayAttr);
-      else if (transType == "IntegerCast")
-        return std::make_unique<IntegerCastTransform>(arrayAttr);
-      else if (transType == "MultiUseConflict")
-        return std::make_unique<MultiUseConflict>();
-    }
-  }
-  return {};
+namespace {
+
+std::optional<int64_t> checkedShapeSum(int64_t left, int64_t right) {
+  if ((right > 0 && left > std::numeric_limits<int64_t>::max() - right) ||
+      (right < 0 && left < std::numeric_limits<int64_t>::min() - right))
+    return std::nullopt;
+  return left + right;
 }
 
-std::unique_ptr<Transform> cloneTransform(const Transform &transform) {
-  if (auto list = dyn_cast<ListTransform>(&transform)) {
-    SmallVector<std::unique_ptr<Transform>> copies;
-    for (const auto &child : list->transforms) {
-      if (!child)
-        return nullptr;
-      auto copy = cloneTransform(*child);
-      if (!copy)
-        return nullptr;
-      copies.push_back(std::move(copy));
-    }
-    return std::make_unique<ListTransform>(std::move(copies));
+int64_t clipSliceBound(int64_t bound, int64_t size) {
+  return std::clamp(bound < 0 ? bound + size : bound, int64_t{0}, size);
+}
+
+// Pad and unit-step Slice have the same axis and shape constraints.
+template <typename ComputeExtent>
+bool hasValidAxisMapping(ArrayRef<int64_t> input, ArrayRef<int64_t> output,
+    ArrayRef<int64_t> axes, ArrayRef<int64_t> starts, ArrayRef<int64_t> ends,
+    ComputeExtent computeExtent) {
+  if (input.size() != output.size() || axes.size() != starts.size() ||
+      axes.size() != ends.size())
+    return false;
+  SmallVector<int64_t> expected(input);
+  SmallVector<bool> seen(input.size(), false);
+  for (auto [axis, start, end] : llvm::zip_equal(axes, starts, ends)) {
+    if (axis < 0 || static_cast<size_t>(axis) >= input.size() || seen[axis])
+      return false;
+    seen[axis] = true;
+    auto size = computeExtent(input[axis], start, end);
+    if (!size || *size < 0)
+      return false;
+    expected[axis] = *size;
   }
-  if (auto cast = dyn_cast<CastTransform>(&transform))
-    return CastTransform::createForProvedCorrespondence(
-        cast->getInputType(), cast->getOutputType(), cast->getPolicy());
-  if (auto value = dyn_cast<ReshapeTransform>(&transform))
-    return std::make_unique<ReshapeTransform>(*value);
-  if (auto value = dyn_cast<TransposeTransform>(&transform))
-    return std::make_unique<TransposeTransform>(*value);
-  if (auto value = dyn_cast<PadTransform>(&transform))
-    return std::make_unique<PadTransform>(*value);
-  if (auto value = dyn_cast<SliceTransform>(&transform))
-    return std::make_unique<SliceTransform>(*value);
-  if (auto value = dyn_cast<TileTransform>(&transform))
-    return std::make_unique<TileTransform>(*value);
-  if (auto value = dyn_cast<QuantizeTransform>(&transform))
-    return std::make_unique<QuantizeTransform>(*value);
-  if (auto value = dyn_cast<DequantizeTransform>(&transform))
-    return std::make_unique<DequantizeTransform>(*value);
-  if (auto value = dyn_cast<IntegerCastTransform>(&transform))
-    return std::make_unique<IntegerCastTransform>(*value);
-  if (auto value = dyn_cast<MultiUseConflict>(&transform))
-    return std::make_unique<MultiUseConflict>(*value);
-  return nullptr;
+  return ArrayRef<int64_t>(expected) == output;
+}
+
+} // namespace
+
+std::optional<int64_t> tensor_name::checkedShapeProduct(
+    ArrayRef<int64_t> shape) {
+  int64_t product = 1;
+  for (int64_t dimension : shape) {
+    if (dimension < 0 ||
+        (dimension &&
+            product > std::numeric_limits<int64_t>::max() / dimension))
+      return std::nullopt;
+    product *= dimension;
+  }
+  return product;
 }
 
 SmallVector<int64_t> arrayToVector(ArrayAttr arrayAttr) {
@@ -147,6 +135,16 @@ std::unique_ptr<Transform> ReshapeTransform::invert() const {
   return std::make_unique<ReshapeTransform>(outShape, inShape);
 }
 
+bool ReshapeTransform::isValidStaticMapping() const {
+  auto input = tensor_name::checkedShapeProduct(getInShape());
+  auto output = tensor_name::checkedShapeProduct(getOutShape());
+  return input && output && input == output;
+}
+
+bool ReshapeTransform::isIdentity() const {
+  return getInShape() == getOutShape();
+}
+
 // == Transpose == //
 
 TransposeTransform::TransposeTransform(ArrayRef<int64_t> inShape,
@@ -173,6 +171,37 @@ std::unique_ptr<Transform> TransposeTransform::invert() const {
     invPerm[p] = i;
 
   return std::make_unique<TransposeTransform>(outShape, invPerm, inShape);
+}
+
+bool TransposeTransform::isValidStaticMapping() const {
+  auto input = getInShape();
+  auto output = getOutShape();
+  if (perm.size() != input.size() || input.size() != output.size())
+    return false;
+  SmallVector<bool> seen(input.size(), false);
+  for (auto [axis, source] : llvm::enumerate(perm)) {
+    if (source < 0 || static_cast<size_t>(source) >= input.size() ||
+        seen[source] || output[axis] != input[source])
+      return false;
+    seen[source] = true;
+  }
+  return true;
+}
+
+bool TransposeTransform::preservesElementOrder() const {
+  int64_t previousAxis = -1;
+  for (int64_t axis : perm) {
+    if (getInShape()[axis] == 1)
+      continue;
+    if (axis < previousAxis)
+      return false;
+    previousAxis = axis;
+  }
+  return true;
+}
+
+bool TransposeTransform::isIdentity() const {
+  return getInShape() == getOutShape() && preservesElementOrder();
 }
 
 // == Pad == //
@@ -212,6 +241,20 @@ std::unique_ptr<Transform> PadTransform::invert() const {
       outShape, starts, sliceEnds, axes, inShape);
 }
 
+bool PadTransform::isValidStaticMapping() const {
+  return hasValidAxisMapping(getInShape(), getOutShape(), axes, starts, ends,
+      [](int64_t size, int64_t start, int64_t end) -> std::optional<int64_t> {
+        auto extended = checkedShapeSum(size, start);
+        return extended ? checkedShapeSum(*extended, end) : std::nullopt;
+      });
+}
+
+bool PadTransform::isIdentity() const {
+  auto isZero = [](int64_t n) { return n == 0; };
+  return getInShape() == getOutShape() && llvm::all_of(starts, isZero) &&
+         llvm::all_of(ends, isZero);
+}
+
 // == Slice == //
 
 SliceTransform::SliceTransform(ArrayRef<int64_t> inShape,
@@ -247,6 +290,25 @@ std::unique_ptr<Transform> SliceTransform::invert() const {
       outShape, starts, padEnds, axes, Attribute(), inShape);
 }
 
+bool SliceTransform::isValidStaticMapping() const {
+  return hasValidAxisMapping(getInShape(), getOutShape(), axes, starts, ends,
+      [](int64_t size, int64_t start, int64_t end) -> std::optional<int64_t> {
+        return std::max(clipSliceBound(end, size) - clipSliceBound(start, size),
+            int64_t{0});
+      });
+}
+
+bool SliceTransform::isIdentity() const {
+  auto shape = getInShape();
+  if (shape != getOutShape())
+    return false;
+  for (auto [axis, start, end] : llvm::zip_equal(axes, starts, ends))
+    if (clipSliceBound(start, shape[axis]) != 0 ||
+        clipSliceBound(end, shape[axis]) != shape[axis])
+      return false;
+  return true;
+}
+
 // == Tile == //
 
 TileTransform::TileTransform(ArrayRef<int64_t> inShape,
@@ -275,6 +337,25 @@ std::unique_ptr<Transform> TileTransform::invert() const {
   std::iota(axes.begin(), axes.end(), 0);
   return std::make_unique<SliceTransform>(
       outShape, starts, SmallVector<int64_t>(inShape), axes, inShape);
+}
+
+bool TileTransform::isValidStaticMapping() const {
+  auto input = getInShape();
+  auto output = getOutShape();
+  if (input.size() != output.size() || multiples.size() != input.size())
+    return false;
+  for (auto [size, multiple, result] :
+      llvm::zip_equal(input, multiples, output))
+    if (multiple < 0 ||
+        (multiple && size > std::numeric_limits<int64_t>::max() / multiple) ||
+        size * multiple != result)
+      return false;
+  return true;
+}
+
+bool TileTransform::isIdentity() const {
+  return getInShape() == getOutShape() &&
+         llvm::all_of(multiples, [](int64_t n) { return n == 1; });
 }
 
 // == QDQ == //
@@ -385,6 +466,8 @@ std::unique_ptr<Transform> MultiUseConflict::invert() const {
 
 namespace {
 
+using Kind = Transform::Kind;
+
 bool isIntegerArray(Attribute attr) {
   auto array = dyn_cast<ArrayAttr>(attr);
   return array && llvm::all_of(array, [](Attribute element) {
@@ -393,49 +476,117 @@ bool isIntegerArray(Attribute attr) {
   });
 }
 
-} // namespace
-
-// Check before invoking the legacy transform constructors, which use casts and
-// positional indexing. Full coordinate/source validation belongs to the user.
-bool tensor_name::isTransformRecord(Attribute attr) {
-  auto record = dyn_cast<ArrayAttr>(attr);
-  if (!record || record.empty())
-    return false;
-  auto kind = dyn_cast<StringAttr>(record[0]);
-  if (!kind)
-    return false;
-  auto tag = kind.getValue();
-  if (tag == "MultiUseConflict")
-    return record.size() == 1;
-  if (tag == "Cast")
-    return CastTransform::isValidRecord(record);
-  if (tag == "IntegerCast") {
-    if (record.size() != 4 || !isIntegerArray(record[1]))
-      return false;
-    auto from = dyn_cast<TypeAttr>(record[2]);
-    auto to = dyn_cast<TypeAttr>(record[3]);
-    return from && to && isExactIntegerCast(from.getValue(), from.getValue()) &&
-           isExactIntegerCast(to.getValue(), to.getValue());
-  }
-  if (tag == "Quantize" || tag == "Dequantize")
-    return (record.size() == 4 || record.size() == 5) &&
-           isIntegerArray(record[1]) && isa<FloatAttr>(record[2]) &&
-           isa<IntegerAttr>(record[3]) &&
-           cast<IntegerAttr>(record[3]).getValue().isSignedIntN(64) &&
-           (record.size() == 4 ||
-               (isa<TypeAttr>(record[4]) &&
-                   isa<FloatType>(cast<TypeAttr>(record[4]).getValue())));
-  unsigned count = tag == "Reshape"                      ? 3
-                   : tag == "Transpose" || tag == "Tile" ? 4
-                   : tag == "Slice"                      ? 6
-                   : tag == "Pad"                        ? 7
-                                                         : 0;
-  if (!count || record.size() != count)
+bool hasIntegerFields(ArrayAttr record, unsigned count,
+    std::optional<unsigned> excludedField = {}) {
+  if (record.size() != count)
     return false;
   for (unsigned index = 1; index < count; ++index)
-    if (!(tag == "Pad" && index == 5) && !isIntegerArray(record[index]))
+    if (index != excludedField && !isIntegerArray(record[index]))
       return false;
   return true;
+}
+
+bool isIntegerCastRecord(ArrayAttr record) {
+  if (record.size() != 4 || !isIntegerArray(record[1]))
+    return false;
+  auto from = dyn_cast<TypeAttr>(record[2]);
+  auto to = dyn_cast<TypeAttr>(record[3]);
+  return from && to && isExactIntegerCast(from.getValue(), from.getValue()) &&
+         isExactIntegerCast(to.getValue(), to.getValue());
+}
+
+bool isQDQRecord(ArrayAttr record) {
+  return (record.size() == 4 || record.size() == 5) &&
+         isIntegerArray(record[1]) && isa<FloatAttr>(record[2]) &&
+         isa<IntegerAttr>(record[3]) &&
+         cast<IntegerAttr>(record[3]).getValue().isSignedIntN(64) &&
+         (record.size() == 4 ||
+             (isa<TypeAttr>(record[4]) &&
+                 isa<FloatType>(cast<TypeAttr>(record[4]).getValue())));
+}
+
+// Resolve and check the serialized transform once, before constructors index
+// its fields. Inspecting an entry does not construct a Transform.
+std::optional<Kind> decodeTransformKind(ArrayAttr record) {
+  if (!record || record.empty())
+    return std::nullopt;
+  auto name = dyn_cast<StringAttr>(record[0]);
+  if (!name)
+    return std::nullopt;
+  auto kind = llvm::StringSwitch<std::optional<Kind>>(name.getValue())
+                  .Case("Reshape", Kind::Reshape)
+                  .Case("Transpose", Kind::Transpose)
+                  .Case("Pad", Kind::Pad)
+                  .Case("Slice", Kind::Slice)
+                  .Case("Tile", Kind::Tile)
+                  .Case("Quantize", Kind::Quantize)
+                  .Case("Dequantize", Kind::Dequantize)
+                  .Case("Cast", Kind::Cast)
+                  .Case("IntegerCast", Kind::IntegerCast)
+                  .Case("MultiUseConflict", Kind::MultiUseConflict)
+                  .Default(std::nullopt);
+  if (!kind)
+    return std::nullopt;
+  switch (*kind) {
+  case Kind::Reshape:
+    return hasIntegerFields(record, 3) ? kind : std::nullopt;
+  case Kind::Transpose:
+  case Kind::Tile:
+    return hasIntegerFields(record, 4) ? kind : std::nullopt;
+  case Kind::Slice:
+    return hasIntegerFields(record, 6) ? kind : std::nullopt;
+  case Kind::Pad:
+    return hasIntegerFields(record, 7, 5) ? kind : std::nullopt;
+  case Kind::Quantize:
+  case Kind::Dequantize:
+    return isQDQRecord(record) ? kind : std::nullopt;
+  case Kind::Cast:
+    return CastTransform::isValidRecord(record) ? kind : std::nullopt;
+  case Kind::IntegerCast:
+    return isIntegerCastRecord(record) ? kind : std::nullopt;
+  case Kind::MultiUseConflict:
+    return record.size() == 1 ? kind : std::nullopt;
+  case Kind::List:
+    return std::nullopt;
+  }
+  llvm_unreachable("unknown tensor-name transform kind");
+}
+
+} // namespace
+
+bool tensor_name::isTransformRecord(Attribute attr) {
+  return decodeTransformKind(dyn_cast<ArrayAttr>(attr)).has_value();
+}
+
+std::unique_ptr<Transform> fromAttr(ArrayAttr record) {
+  auto kind = decodeTransformKind(record);
+  if (!kind)
+    return nullptr;
+  switch (*kind) {
+  case Kind::Reshape:
+    return std::make_unique<ReshapeTransform>(record);
+  case Kind::Transpose:
+    return std::make_unique<TransposeTransform>(record);
+  case Kind::Pad:
+    return std::make_unique<PadTransform>(record);
+  case Kind::Slice:
+    return std::make_unique<SliceTransform>(record);
+  case Kind::Tile:
+    return std::make_unique<TileTransform>(record);
+  case Kind::Quantize:
+    return std::make_unique<QuantizeTransform>(record);
+  case Kind::Dequantize:
+    return std::make_unique<DequantizeTransform>(record);
+  case Kind::Cast:
+    return CastTransform::fromRecord(record);
+  case Kind::IntegerCast:
+    return std::make_unique<IntegerCastTransform>(record);
+  case Kind::MultiUseConflict:
+    return std::make_unique<MultiUseConflict>();
+  case Kind::List:
+    return nullptr;
+  }
+  llvm_unreachable("unknown tensor-name transform kind");
 }
 
 } // namespace onnx_mlir

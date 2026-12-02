@@ -53,155 +53,12 @@ bool hasStaticRecordedShape(ArrayRef<int64_t> shape) {
   return llvm::all_of(shape, [](int64_t dimension) { return dimension >= 0; });
 }
 
-std::optional<int64_t> checkedShapeProduct(ArrayRef<int64_t> shape) {
-  int64_t product = 1;
-  for (int64_t dimension : shape) {
-    if (dimension < 0 ||
-        (dimension &&
-            product > std::numeric_limits<int64_t>::max() / dimension))
-      return std::nullopt;
-    product *= dimension;
-  }
-  return product;
-}
-
-std::optional<int64_t> checkedShapeSum(int64_t left, int64_t right) {
-  if ((right > 0 && left > std::numeric_limits<int64_t>::max() - right) ||
-      (right < 0 && left < std::numeric_limits<int64_t>::min() - right))
-    return std::nullopt;
-  return left + right;
-}
-
 bool hasValidRecordedTransform(const Transform &transform) {
-  if (isa<MultiUseConflict>(&transform) || !transform.hasRankedShape())
-    return false;
-  auto input = transform.getInShape();
-  auto output = transform.getOutShape();
-  if (llvm::any_of(input, [](int64_t size) { return size < 0; }) ||
-      llvm::any_of(output, [](int64_t size) { return size < 0; }))
-    return false;
-  if (isa<ReshapeTransform>(&transform)) {
-    auto inputCount = checkedShapeProduct(input);
-    auto outputCount = checkedShapeProduct(output);
-    return inputCount && outputCount && inputCount == outputCount;
-  }
-  if (input.size() != output.size())
-    return false;
-  if (auto transpose = dyn_cast<TransposeTransform>(&transform)) {
-    auto permutation = transpose->getPerm();
-    if (permutation.size() != input.size())
-      return false;
-    SmallVector<bool> seen(input.size(), false);
-    for (auto [axis, source] : llvm::enumerate(permutation)) {
-      if (source < 0 || static_cast<size_t>(source) >= input.size() ||
-          seen[source] || output[axis] != input[source])
-        return false;
-      seen[source] = true;
-    }
-    return true;
-  }
-  if (auto tile = dyn_cast<TileTransform>(&transform)) {
-    auto multiples = tile->getMultiples();
-    if (multiples.size() != input.size())
-      return false;
-    for (auto [size, multiple, result] :
-        llvm::zip_equal(input, multiples, output))
-      if (multiple < 0 ||
-          (multiple && size > std::numeric_limits<int64_t>::max() / multiple) ||
-          size * multiple != result)
-        return false;
-    return true;
-  }
-  auto slice = dyn_cast<SliceTransform>(&transform);
-  auto pad = dyn_cast<PadTransform>(&transform);
-  if (!slice && !pad)
-    return isa<QuantizeTransform, DequantizeTransform, IntegerCastTransform,
-               CastTransform>(&transform) &&
-           input == output;
-
-  auto axes = slice ? slice->getAxes() : pad->getAxes();
-  auto starts = slice ? slice->getStarts() : pad->getStarts();
-  auto ends = slice ? slice->getEnds() : pad->getEnds();
-  if (axes.size() != starts.size() || axes.size() != ends.size())
-    return false;
-  SmallVector<int64_t> expected(input);
-  SmallVector<bool> seen(input.size(), false);
-  for (auto [axis, start, end] : llvm::zip_equal(axes, starts, ends)) {
-    if (axis < 0 || static_cast<size_t>(axis) >= input.size() || seen[axis])
-      return false;
-    seen[axis] = true;
-    if (slice) {
-      // Recorded Slice uses unit steps. Match ONNX clipping of signed bounds.
-      const auto clip = [&](int64_t bound) {
-        return std::clamp(
-            bound < 0 ? bound + input[axis] : bound, int64_t{0}, input[axis]);
-      };
-      expected[axis] = std::max(clip(end) - clip(start), int64_t{0});
-    } else {
-      auto size = checkedShapeSum(input[axis], start);
-      if (!size)
-        return false;
-      size = checkedShapeSum(*size, end);
-      if (!size || *size < 0)
-        return false;
-      expected[axis] = *size;
-    }
-  }
-  return ArrayRef<int64_t>(expected) == output;
-}
-
-bool hasValidRecordedEndpoint(const TensorNameEntry &entry, Type endpointType) {
-  // Unknown records retain uncertainty without invalidating independently
-  // recorded alternatives. Validate each actual named history below.
-  if (entry.getState() != TensorNameEntry::State::Known &&
-      entry.getState() != TensorNameEntry::State::Unknown)
-    return false;
-  for (ArrayAttr record : entry.getAlternatives()) {
-    TensorName name(record);
-    const Transform *previous = nullptr;
-    Type recordedElementType;
-    for (Transform *transform : name.getTransforms()) {
-      if ((previous &&
-              (!previous->hasRankedShape() || !transform->hasRankedShape() ||
-                  previous->getOutShape() != transform->getInShape())) ||
-          !hasValidRecordedTransform(*transform))
-        return false;
-      Type fromType, toType;
-      if (auto quantize = dyn_cast<QuantizeTransform>(transform)) {
-        fromType = quantize->getFromDType();
-        toType = quantize->getToDType();
-      } else if (auto dequantize = dyn_cast<DequantizeTransform>(transform)) {
-        fromType = dequantize->getFromDType();
-        toType = dequantize->getToDType();
-      } else if (auto cast = dyn_cast<IntegerCastTransform>(transform)) {
-        fromType = cast->getFromDType();
-        toType = cast->getToDType();
-      } else if (auto cast = dyn_cast<CastTransform>(transform)) {
-        fromType = cast->getFromDType();
-        toType = cast->getToDType();
-      }
-      if (fromType) {
-        if (recordedElementType && recordedElementType != fromType)
-          return false;
-        recordedElementType = toType;
-      }
-      previous = transform;
-    }
-    // Shape-only views preserve the last encoded dtype. No base/source dtype
-    // is inferred before the first typed record supplies one.
-    if (recordedElementType) {
-      auto shaped = dyn_cast<ShapedType>(endpointType);
-      if (!shaped || shaped.getElementType() != recordedElementType)
-        return false;
-    }
-    if (previous) {
-      auto ranked = dyn_cast<RankedTensorType>(endpointType);
-      if (!ranked || !previous->hasRankedShape() ||
-          previous->getOutShape() != ranked.getShape())
-        return false;
-    }
-  }
-  return true;
+  return !isa<MultiUseConflict, ListTransform>(&transform) &&
+         transform.hasRankedShape() &&
+         hasStaticRecordedShape(transform.getInShape()) &&
+         hasStaticRecordedShape(transform.getOutShape()) &&
+         transform.isValidStaticMapping();
 }
 
 } // namespace
@@ -210,46 +67,9 @@ namespace {
 
 // Moving unit axes does not change the flat element order.
 bool isReshapeEquivalentView(const Transform &transform) {
-  if (isa<ReshapeTransform>(&transform))
-    return true;
-  auto transpose = dyn_cast<TransposeTransform>(&transform);
-  if (!transpose)
-    return false;
-  int64_t previousAxis = -1;
-  for (int64_t axis : transpose->getPerm()) {
-    if (transpose->getInShape()[axis] == 1)
-      continue;
-    if (axis < previousAxis)
-      return false;
-    previousAxis = axis;
-  }
-  return true;
-}
-
-bool isIdentityView(const Transform &transform) {
-  auto input = transform.getInShape();
-  if (input != transform.getOutShape())
-    return false;
-  if (isReshapeEquivalentView(transform))
-    return true;
-  if (auto tile = dyn_cast<TileTransform>(&transform))
-    return llvm::all_of(tile->getMultiples(), [](int64_t n) { return n == 1; });
-  if (auto pad = dyn_cast<PadTransform>(&transform))
-    return llvm::all_of(pad->getStarts(), [](int64_t n) { return n == 0; }) &&
-           llvm::all_of(pad->getEnds(), [](int64_t n) { return n == 0; });
-  if (auto slice = dyn_cast<SliceTransform>(&transform)) {
-    for (auto [axis, start, end] : llvm::zip_equal(
-             slice->getAxes(), slice->getStarts(), slice->getEnds())) {
-      const auto clip = [&](int64_t bound) {
-        return std::clamp(
-            bound < 0 ? bound + input[axis] : bound, int64_t{0}, input[axis]);
-      };
-      if (clip(start) != 0 || clip(end) != input[axis])
-        return false;
-    }
-    return true;
-  }
-  return false;
+  if (auto transpose = dyn_cast<TransposeTransform>(&transform))
+    return transpose->preservesElementOrder();
+  return isa<ReshapeTransform>(&transform);
 }
 
 std::unique_ptr<Transform> composeAdjacentViews(
@@ -394,7 +214,7 @@ bool liftReshapedCrop(const ReshapeTransform &reshape,
       differs |= end - begin > 1;
       extents.push_back(end - begin);
     }
-    auto volume = checkedShapeProduct(extents);
+    auto volume = tensor_name::checkedShapeProduct(extents);
     if (!volume || *volume != ends[axis] - starts[axis])
       return false;
   }
@@ -426,7 +246,8 @@ std::optional<SmallVector<Attribute>> composePaddedViewSlice(
         !llvm::equal(view->getOutShape(), shape) ||
         llvm::any_of(view->getInShape(), [](int64_t x) { return x <= 0; }) ||
         llvm::any_of(shape, [](int64_t x) { return x <= 0; }) ||
-        !checkedShapeProduct(view->getInShape()) || !checkedShapeProduct(shape))
+        !tensor_name::checkedShapeProduct(view->getInShape()) ||
+        !tensor_name::checkedShapeProduct(shape))
       return std::nullopt;
     SmallVector<int64_t> selectedOutput;
     for (auto [begin, end] : llvm::zip_equal(starts, ends)) {
@@ -483,7 +304,7 @@ void appendNormalizedViewHistory(SmallVectorImpl<Attribute> &normalized,
     normalized.push_back(attribute);
     return;
   }
-  if (isIdentityView(*transform))
+  if (transform->isIdentity())
     return;
   if (auto slice = dyn_cast<SliceTransform>(transform.get());
       slice && normalized.size() > 1) {
@@ -536,7 +357,7 @@ void appendNormalizedViewHistory(SmallVectorImpl<Attribute> &normalized,
     auto previous = cast<ArrayAttr>(normalized.back());
     if (auto composed = composeAdjacentViews(previous, *transform)) {
       normalized.pop_back();
-      if (!isIdentityView(*composed))
+      if (!composed->isIdentity())
         normalized.push_back(composed->toAttr(context));
       return;
     }
@@ -595,7 +416,8 @@ bool regroupAxisSegments(AxisSegmentViewRun &run, ArrayRef<int64_t> shape) {
         ++next;
       } else if (segment.extent % remaining == 0) {
         const int64_t lowExtent = segment.extent / remaining;
-        auto highStride = checkedShapeProduct({segment.stride, lowExtent});
+        auto highStride =
+            tensor_name::checkedShapeProduct({segment.stride, lowExtent});
         if (!highStride)
           return false;
         words.back().push_back({segment.axis, *highStride, remaining});
@@ -619,9 +441,10 @@ void appendCanonicalAxisSegmentRun(SmallVectorImpl<Attribute> &output,
   for (const auto &word : run.words) {
     for (auto segment : word) {
       if (!segments.empty() && segments.back().axis == segment.axis) {
-        auto upper = checkedShapeProduct({segment.stride, segment.extent});
-        auto extent =
-            checkedShapeProduct({segments.back().extent, segment.extent});
+        auto upper =
+            tensor_name::checkedShapeProduct({segment.stride, segment.extent});
+        auto extent = tensor_name::checkedShapeProduct(
+            {segments.back().extent, segment.extent});
         if (upper && extent && segments.back().stride == *upper) {
           segments.back() = {segment.axis, segment.stride, *extent};
           continue;
@@ -676,8 +499,8 @@ SmallVector<Attribute> canonicalizeAxisSegmentViews(
     const bool supported =
         transform && (reshape || transpose) &&
         hasValidRecordedTransform(*transform) &&
-        checkedShapeProduct(transform->getInShape()) &&
-        checkedShapeProduct(transform->getOutShape()) &&
+        tensor_name::checkedShapeProduct(transform->getInShape()) &&
+        tensor_name::checkedShapeProduct(transform->getOutShape()) &&
         llvm::all_of(
             transform->getInShape(), [](int64_t n) { return n > 0; }) &&
         llvm::all_of(transform->getOutShape(), [](int64_t n) { return n > 0; });
@@ -757,20 +580,7 @@ TensorNameHistoryValidation validateTensorNameHistory(
         contradictsRecordedShape(
             previous->getOutShape(), transform->getInShape()))
       return Result::Discontinuous;
-    Type fromType, toType;
-    if (auto quantize = dyn_cast<QuantizeTransform>(transform)) {
-      fromType = quantize->getFromDType();
-      toType = quantize->getToDType();
-    } else if (auto dequantize = dyn_cast<DequantizeTransform>(transform)) {
-      fromType = dequantize->getFromDType();
-      toType = dequantize->getToDType();
-    } else if (auto cast = dyn_cast<IntegerCastTransform>(transform)) {
-      fromType = cast->getFromDType();
-      toType = cast->getToDType();
-    } else if (auto cast = dyn_cast<CastTransform>(transform)) {
-      fromType = cast->getFromDType();
-      toType = cast->getToDType();
-    }
+    auto [fromType, toType] = transform->getElementTypeTransition();
     if (fromType) {
       if (encodedElementType && encodedElementType != fromType)
         return Result::InvalidTransform;
@@ -793,12 +603,8 @@ TensorNameHistoryValidation validateTensorNameHistory(
 
 static FailureOr<ArrayAttr> normalizeTensorNameViewHistoryOnce(
     ArrayAttr record, Type endpointType) {
-  auto entry = TensorNameEntry::parse(record);
-  auto alternatives = entry.getAlternatives();
-  if (!endpointType || entry.getState() != TensorNameEntry::State::Known ||
-      entry.hasUnknown() || alternatives.size() != 1 ||
-      alternatives.front() != record ||
-      !hasValidRecordedEndpoint(entry, endpointType))
+  if (!endpointType || validateTensorNameHistory(record, endpointType) !=
+                           TensorNameHistoryValidation::Valid)
     return failure();
 
   // A direct identity has no view run to canonicalize.
@@ -955,7 +761,7 @@ Attribute TensorNameEntry::toAttrForResult(Value result) const {
             composeAdjacentViews(cast<ArrayAttr>(composed.back()), next);
         assert(mapping && "expected adjacent, validated transposes");
         composed.pop_back();
-        if (!isIdentityView(*mapping))
+        if (!mapping->isIdentity())
           composed.push_back(mapping->toAttr(context));
         continue;
       }
