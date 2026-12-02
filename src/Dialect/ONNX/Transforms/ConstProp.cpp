@@ -961,9 +961,42 @@ bool isMatMulIntegerRhsZero(Value matrixValue, Value zeroPointValue) {
       matrixValue, zeroPointValue, reshapeMatMulIntegerRhsZero);
 }
 
+// True if slice only slices the last axis with positive constant steps. Such a
+// slice keeps the per-N layout of its input, so a per-N bias on its result is
+// still a bias of the producing linear op.
+static bool isLastAxisSlice(ONNXSliceOp slice) {
+  auto dataType = dyn_cast<ShapedType>(slice.getData().getType());
+  if (!dataType || !dataType.hasRank())
+    return false;
+  int64_t rank = dataType.getRank();
+  SmallVector<int64_t> starts, axes, steps;
+  if (!getI64ValuesFromONNXConstantOp(slice.getStarts(), starts))
+    return false;
+  if (isNoneValue(slice.getAxes())) {
+    for (int64_t i = 0, e = starts.size(); i < e; ++i)
+      axes.push_back(i);
+  } else if (!getI64ValuesFromONNXConstantOp(slice.getAxes(), axes)) {
+    return false;
+  }
+  if (axes.empty() || !llvm::all_of(axes, [&](int64_t axis) {
+        return (axis < 0 ? axis + rank : axis) == rank - 1;
+      }))
+    return false;
+  if (isNoneValue(slice.getSteps()))
+    return true;
+  return getI64ValuesFromONNXConstantOp(slice.getSteps(), steps) &&
+         llvm::all_of(steps, [](int64_t step) { return step > 0; });
+}
+
 bool canOpLikelyBeFusedWithBias(Value opValue) {
-  return llvm::isa_and_nonnull<ONNXConvOp, ONNXMatMulOp, ONNXGemmOp>(
-      opValue.getDefiningOp());
+  Operation *op = opValue.getDefiningOp();
+  if (auto slice = dyn_cast_or_null<ONNXSliceOp>(op)) {
+    if (!isLastAxisSlice(slice))
+      return false;
+    op = slice.getData().getDefiningOp();
+    return llvm::isa_and_nonnull<ONNXMatMulOp, ONNXGemmOp>(op);
+  }
+  return llvm::isa_and_nonnull<ONNXConvOp, ONNXMatMulOp, ONNXGemmOp>(op);
 }
 
 ElementsAttr getMatMulIntegerMatrixElements(
