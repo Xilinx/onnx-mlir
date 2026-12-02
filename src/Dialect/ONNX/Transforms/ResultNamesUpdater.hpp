@@ -3,6 +3,7 @@
 #pragma once
 
 #include <mlir/IR/PatternMatch.h>
+#include <mlir/Transforms/GreedyPatternRewriteDriver.h>
 
 namespace onnx_mlir {
 
@@ -13,5 +14,23 @@ public:
   void notifyOperationReplaced(
       mlir::Operation *op, mlir::ValueRange replacement) override;
 };
+
+/// Like mlir::applyPatternsGreedily for an operation, propagating ResultNames
+/// before forwarding rewrite notifications to the caller's listener.
+mlir::LogicalResult applyPatternsGreedilyWithResultNames(mlir::Operation *op,
+    const mlir::FrozenRewritePatternSet &patterns,
+    mlir::GreedyRewriteConfig config = {}, bool *changed = nullptr);
+
+/// Like mlir::applyPatternsGreedily for a region, preserving its rewrite scope.
+mlir::LogicalResult applyPatternsGreedilyWithResultNames(mlir::Region &region,
+    const mlir::FrozenRewritePatternSet &patterns,
+    mlir::GreedyRewriteConfig config = {}, bool *changed = nullptr);
+
+/// Like mlir::applyOpPatternsGreedily, preserving selection and allErased.
+mlir::LogicalResult applyOpPatternsGreedilyWithResultNames(
+    llvm::ArrayRef<mlir::Operation *> ops,
+    const mlir::FrozenRewritePatternSet &patterns,
+    mlir::GreedyRewriteConfig config = {}, bool *changed = nullptr,
+    bool *allErased = nullptr);
 
 } // namespace onnx_mlir
