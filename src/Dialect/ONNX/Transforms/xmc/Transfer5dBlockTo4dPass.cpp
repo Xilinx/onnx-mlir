@@ -1,4 +1,4 @@
-// Copyright (C) 2022 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2022-2026 Advanced Micro Devices, Inc. All rights reserved.
 //
 // This pass transforms 5D block operations to 4D equivalents for more
 // efficient execution. Supports multiple patterns involving reshape, transpose,

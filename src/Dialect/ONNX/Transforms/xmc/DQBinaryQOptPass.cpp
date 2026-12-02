@@ -1,7 +1,7 @@
 //===- DQBinaryQOptPass.cpp - XMC pass for DQ-Binary-Q folding ---*- C++
 //-*-===//
 //
-// (c) Copyright 2022 - 2025 Advanced Micro Devices, Inc. All Rights Reserved.
+// (c) Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
 //
 // Standalone XMC pass that folds scalar binary operations (Add, Sub, Mul, Div)
 // sandwiched between DequantizeLinear and QuantizeLinear into the quantization

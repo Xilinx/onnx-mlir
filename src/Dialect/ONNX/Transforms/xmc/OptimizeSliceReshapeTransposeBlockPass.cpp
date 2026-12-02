@@ -1,4 +1,4 @@
-// Copyright (C) 2022 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2022-2026 Advanced Micro Devices, Inc. All rights reserved.
 //
 // This pass mirrors xcompiler dev OptimizeSliceReshapeTransposeBlockPass
 // (get_template_block / get_template_block_mha + optimize_block /

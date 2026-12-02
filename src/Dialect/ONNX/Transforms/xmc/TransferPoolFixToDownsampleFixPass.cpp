@@ -1,4 +1,4 @@
-// Copyright (C) 2019 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2019-2026 Advanced Micro Devices, Inc. All rights reserved.
 //
 // This pass converts pool operations with kernel size 1 and stride > kernel
 // to equivalent resize (downsample) operations with mode "nearest".
