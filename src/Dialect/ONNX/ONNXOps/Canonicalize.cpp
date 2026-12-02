@@ -5219,59 +5219,6 @@ template <typename PoolOp>
 struct NormalizePoolAutoPadPattern : public OpRewritePattern<PoolOp> {
   using OpRewritePattern<PoolOp>::OpRewritePattern;
 
-  // Return the {begin, end} pads of one spatial axis that give a SAME_* pool an
-  // output size of ceil(inputSize / stride). When the total padding is odd,
-  // SAME_UPPER puts the extra element at the end and SAME_LOWER at the begin.
-  static std::pair<int64_t, int64_t> getPoolSamePads(int64_t inputSize,
-      int64_t kernel, int64_t stride, int64_t dilation, bool isSameUpper) {
-    const int64_t effectiveKernel = (kernel - 1) * dilation + 1;
-    const int64_t outputSize = llvm::divideCeil(inputSize, stride);
-    const int64_t totalPad = std::max<int64_t>(
-        0, (outputSize - 1) * stride + effectiveKernel - inputSize);
-    const int64_t smallHalf = totalPad / 2;
-    const int64_t largeHalf = totalPad - smallHalf;
-    if (isSameUpper)
-      return {smallHalf, largeHalf};
-    return {largeHalf, smallHalf};
-  }
-
-  // Return the explicit pads equivalent to the pool's auto_pad, laid out as
-  // [x1_begin, x2_begin, ..., x1_end, x2_end, ...]. SAME_* requires static
-  // spatial dimensions; NOTSET and VALID map to zero pads.
-  static FailureOr<SmallVector<int64_t>> getPoolExplicitPads(PoolOp poolOp) {
-    const StringRef autoPad = poolOp.getAutoPad();
-    const auto kernelShape = poolOp.getKernelShape();
-    const int64_t spatialRank = ArrayAttrSize(kernelShape);
-    SmallVector<int64_t> pads(2 * spatialRank, 0);
-
-    if (autoPad == "NOTSET" || autoPad == "VALID")
-      return pads;
-    if (autoPad != "SAME_UPPER" && autoPad != "SAME_LOWER")
-      return failure();
-
-    const Value X = poolOp.getX();
-    if (!hasShapeAndRank(X))
-      return failure();
-    const auto inputShape = cast<ShapedType>(X.getType()).getShape();
-    if (static_cast<int64_t>(inputShape.size()) != spatialRank + 2)
-      return failure();
-
-    const auto strides = poolOp.getStrides();
-    const auto dilations = poolOp.getDilations();
-    for (int64_t i = 0; i < spatialRank; ++i) {
-      const int64_t inputSize = inputShape[i + 2];
-      if (ShapedType::isDynamic(inputSize))
-        return failure();
-
-      const int64_t kernel = ArrayAttrIntVal(kernelShape, i);
-      const int64_t stride = strides ? ArrayAttrIntVal(strides, i) : 1;
-      const int64_t dilation = dilations ? ArrayAttrIntVal(dilations, i) : 1;
-      std::tie(pads[i], pads[spatialRank + i]) = getPoolSamePads(
-          inputSize, kernel, stride, dilation, autoPad == "SAME_UPPER");
-    }
-    return pads;
-  }
-
   LogicalResult matchAndRewrite(
       PoolOp poolOp, PatternRewriter &rewriter) const override {
     const StringRef autoPad = poolOp.getAutoPad();

@@ -1,4 +1,4 @@
-// Copyright (C) 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2025-2026 Advanced Micro Devices, Inc. All rights reserved.
 
 // RUN: onnx-mlir-opt --split-input-file --transfer-pool-fix-to-downsample-fix %s | FileCheck %s
 
@@ -331,7 +331,6 @@ module {
   func.func @test_xfe_avgpool_channel_last(%arg0: tensor<1x64x28x28xf32>) -> tensor<1x64x14x14xf32> {
     %0 = "onnx.Transpose"(%arg0) {perm = [0, 2, 3, 1]} : (tensor<1x64x28x28xf32>) -> tensor<1x28x28x64xf32>
     %1 = "onnx.XFEAveragePool"(%0) {
-      auto_pad = "NOTSET",
       ceil_mode = 0 : si64,
       count_include_pad = 0 : si64,
       kernel_shape = [1, 1],
@@ -352,7 +351,6 @@ module {
   func.func @test_xfe_maxpool_channel_last(%arg0: tensor<1x64x32x32xf32>) -> tensor<1x64x16x16xf32> {
     %0 = "onnx.Transpose"(%arg0) {perm = [0, 2, 3, 1]} : (tensor<1x64x32x32xf32>) -> tensor<1x32x32x64xf32>
     %1 = "onnx.XFEMaxPool"(%0) {
-      auto_pad = "NOTSET",
       ceil_mode = 0 : si64,
       kernel_shape = [1, 1],
       pads = [0, 0, 0, 0],
@@ -373,7 +371,6 @@ module {
   func.func @test_xfe_avgpool_channel_last_no_match(%arg0: tensor<1x64x28x28xf32>) -> tensor<1x64x14x14xf32> {
     %0 = "onnx.Transpose"(%arg0) {perm = [0, 2, 3, 1]} : (tensor<1x64x28x28xf32>) -> tensor<1x28x28x64xf32>
     %1 = "onnx.XFEAveragePool"(%0) {
-      auto_pad = "NOTSET",
       ceil_mode = 0 : si64,
       count_include_pad = 0 : si64,
       kernel_shape = [2, 2],
@@ -471,7 +468,6 @@ module {
   func.func @test_xfe_maxpool_quant(%arg0: tensor<1x64x32x32x!quant.uniform<u8:f32, 0.0625>>) -> tensor<1x64x16x16x!quant.uniform<u8:f32, 0.0625>> {
     %0 = "onnx.Transpose"(%arg0) {perm = [0, 2, 3, 1]} : (tensor<1x64x32x32x!quant.uniform<u8:f32, 0.0625>>) -> tensor<1x32x32x64x!quant.uniform<u8:f32, 0.0625>>
     %1 = "onnx.XFEMaxPool"(%0) {
-      auto_pad = "NOTSET",
       ceil_mode = 0 : si64,
       kernel_shape = [1, 1],
       pads = [0, 0, 0, 0],
