@@ -2631,8 +2631,8 @@ public:
 
     OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
 
-    // Splat x stays a lazy broadcast below.
-    if (!xElems.isSplat()) {
+    // Splat and float8 x take the generic path below.
+    if (!xElems.isSplat() && isa<IntegerType>(xElems.getElementType())) {
       ElementsAttr dequantized = dequantizeDirect(elementsBuilder, xElems,
           scaleElems, zpElems, axis, RankedTensorType::get(xShape, floatType));
       rewriter.replaceOp(

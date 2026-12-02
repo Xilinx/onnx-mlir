@@ -89,6 +89,21 @@ func.func @fold_dq_per_last_axis_int4_zp() -> tensor<2x3xf32> {
 
 // -----
 
+// Non-splat float8 x is not an integer input: it must fold on the generic path.
+func.func @fold_dq_float8() -> tensor<2xf32> {
+  %x = onnx.Constant dense<[1.000000e+00, 2.000000e+00]> : tensor<2xf8E4M3FN>
+  %scale = onnx.Constant dense<5.000000e-01> : tensor<f32>
+  %none = "onnx.NoValue"() {value} : () -> none
+  %dq = "onnx.DequantizeLinear"(%x, %scale, %none) {axis = 1 : si64, block_size = 0 : si64} : (tensor<2xf8E4M3FN>, tensor<f32>, none) -> tensor<2xf32>
+  return %dq : tensor<2xf32>
+}
+
+// CHECK-LABEL: @fold_dq_float8
+// CHECK-NOT: onnx.DequantizeLinear
+// CHECK: onnx.Constant dense<[5.000000e-01, 1.000000e+00]> : tensor<2xf32>
+
+// -----
+
 // No zero point operand (None). (4-0)*0.5 = 2.
 func.func @fold_dq_no_zp() -> tensor<1xf32> {
   %x = onnx.Constant dense<[4]> : tensor<1xi8>
