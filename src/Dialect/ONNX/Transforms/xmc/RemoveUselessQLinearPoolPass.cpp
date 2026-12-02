@@ -188,11 +188,9 @@ struct RemoveUselessQLinearPoolPass
     RewritePatternSet patterns(context);
     patterns.add<RemoveUselessAveragePoolPattern>(context);
     patterns.add<RemoveUselessMaxPoolPattern>(context);
-    ResultNamesUpdater rnUpdater;
-    GreedyRewriteConfig config;
-    config.setListener(&rnUpdater);
-    if (failed(applyPatternsGreedily(
-            getOperation(), std::move(patterns), config))) {
+
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns)))) {
       signalPassFailure();
     }
   }

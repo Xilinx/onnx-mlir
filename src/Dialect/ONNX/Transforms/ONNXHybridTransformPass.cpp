@@ -168,8 +168,6 @@ struct ONNXHybridTransformPass
         this->enableConvTransposeToResize.getValue();
 
     GreedyRewriteConfig config;
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
     config.setUseTopDownTraversal(true);
     if (maxNumRewritesOffset == -1) {
       config.setMaxNumRewrites(GreedyRewriteConfig::kNoLimit);
@@ -183,7 +181,8 @@ struct ONNXHybridTransformPass
       config.setMaxNumRewrites(
           maxNumRewritesOffset + maxNumRewritesMultiplier * numOps);
     }
-    if (failed(applyPatternsGreedily(body, patterns, config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            body, patterns, config))) {
       llvm::errs() << "\nWarning: onnx-hybrid-transform didn't converge with "
                    << "max-num-rewrites-offset="
                    << maxNumRewritesOffset.getValue() << ", "

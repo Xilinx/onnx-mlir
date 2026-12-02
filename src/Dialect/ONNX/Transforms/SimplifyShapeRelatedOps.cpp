@@ -58,6 +58,7 @@ Now, it's straightforward to update the output shape of Reshape from
 #include "mlir/Transforms/DialectConversion.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "mlir/Transforms/Passes.h"
+#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "llvm/Support/Debug.h"
 
 #include "src/Dialect/ONNX/DialectBuilder.hpp"
@@ -519,7 +520,7 @@ void SimplifyShapeRelatedOpsPass::topDownShapeSimplification(
   config.setUseTopDownTraversal(true);
 
   // Simplify shape-related ops.
-  if (failed(applyPatternsGreedily(moduleOp, std::move(patterns), config)))
+  if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(moduleOp, std::move(patterns), config)))
     signalPassFailure();
 }
 
@@ -531,18 +532,20 @@ void SimplifyShapeRelatedOpsPass::runOnOperation() {
   // so that all ops' shape are updated.
   for (unsigned i = 0; i < 3; ++i) {
     topDownShapeSimplification(context, moduleOp);
-    GreedyRewriteConfig config;
     OpPassManager pm("builtin.module");
     pm.addNestedPass<func::FuncOp>(onnx_mlir::createConstPropONNXToONNXPass());
     pm.addNestedPass<func::FuncOp>(onnx_mlir::createShapeInferencePass());
-    if (!this->enablGAPToReduceMean) {
-      pm.addPass(mlir::createCanonicalizerPass(config,
-          /*disabledPatterns=*/{"GlobalAveragePoolPattern"},
-          /*enabledPatterns=*/{}));
-    } else {
-      pm.addPass(mlir::createCanonicalizerPass());
-    }
     if (failed(runPipeline(pm, moduleOp)))
+      return signalPassFailure();
+    if (failed(onnx_mlir::runCanonicalizerWithResultNames(moduleOp,
+            [&](const GreedyRewriteConfig &config) {
+              OpPassManager canonicalize("builtin.module");
+              SmallVector<std::string> disabled;
+              if (!enablGAPToReduceMean)
+                disabled.push_back("GlobalAveragePoolPattern");
+              canonicalize.addPass(mlir::createCanonicalizerPass(config, disabled));
+              return runPipeline(canonicalize, moduleOp);
+            })))
       return signalPassFailure();
   }
 }

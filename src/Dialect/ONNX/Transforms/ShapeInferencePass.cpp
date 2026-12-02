@@ -18,6 +18,7 @@
 #include "mlir/Interfaces/CallInterfaces.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
+#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 
 #include "src/Dialect/ONNX/Transforms/ShapeInference.hpp"
 #include "src/Pass/Passes.hpp"
@@ -48,7 +49,8 @@ public:
     func::FuncOp f = getOperation();
     GreedyRewriteConfig config;
     config.setUseTopDownTraversal(true);
-    (void)applyPatternsGreedily(f.getBody(), patterns, config);
+    (void)onnx_mlir::applyPatternsGreedilyWithResultNames(
+        f.getBody(), patterns, config);
     inferFunctionReturnShapes(f);
   }
 

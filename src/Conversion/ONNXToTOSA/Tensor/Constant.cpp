@@ -48,8 +48,13 @@ public:
       return rewriter.notifyMatchFailure(
           op, "tosa.const does not support the requested type");
     }
-    rewriter.replaceOpWithNewOp<mlir::tosa::ConstOp>(
-        op, resultType, mlir::cast<ElementsAttr>(currentAttr));
+    auto constant = mlir::tosa::ConstOp::create(rewriter, op.getLoc(),
+        resultType, mlir::cast<ElementsAttr>(currentAttr));
+    // Adapted consumers may already use this constant when conversion commits.
+    // Keep its source identities before replacement snapshots those uses.
+    if (auto names = op->getAttr("ResultNames"))
+      constant->setAttr("ResultNames", names);
+    rewriter.replaceOp(op, constant->getResults());
     return success();
   }
 };

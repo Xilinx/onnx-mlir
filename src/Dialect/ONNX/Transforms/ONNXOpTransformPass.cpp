@@ -18,6 +18,7 @@
 #include "mlir/Transforms/Passes.h"
 
 #include "src/Dialect/ONNX/ONNXOps.hpp"
+#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Pass/Passes.hpp"
 
 using namespace mlir;
@@ -100,20 +101,29 @@ void ONNXOpTransformPass::runOnOperation() {
                       enableReluHardSigmoidRecomposition}));
     dynamicPM.addNestedPass<func::FuncOp>(
         onnx_mlir::createShapeInferencePass());
-    dynamicPM.addPass(mlir::createCanonicalizerPass());
-    dynamicPM.addNestedPass<func::FuncOp>(
+    if (failed(runPipeline(dynamicPM, module)))
+      return signalPassFailure();
+    if (failed(onnx_mlir::runCanonicalizerWithResultNames(
+            module, [&](const GreedyRewriteConfig &config) {
+              OpPassManager canonicalize("builtin.module");
+              canonicalize.addPass(mlir::createCanonicalizerPass(config));
+              return runPipeline(canonicalize, module);
+            })))
+      return signalPassFailure();
+    OpPassManager afterCanonicalization("builtin.module");
+    afterCanonicalization.addNestedPass<func::FuncOp>(
         onnx_mlir::createShapeInferencePass());
     // Convolution Optimization currently only for CPU.
     if (onnxOpTransformTargetCPU && enableConvOptPass) {
-      dynamicPM.addNestedPass<func::FuncOp>(
+      afterCanonicalization.addNestedPass<func::FuncOp>(
           onnx_mlir::createConvOptONNXToONNXPass(
               onnxOpTransformEnableSimdDataLayout));
-      dynamicPM.addNestedPass<func::FuncOp>(
+      afterCanonicalization.addNestedPass<func::FuncOp>(
           onnx_mlir::createShapeInferencePass());
     }
-    dynamicPM.addNestedPass<func::FuncOp>(
+    afterCanonicalization.addNestedPass<func::FuncOp>(
         onnx_mlir::createConstPropONNXToONNXPass());
-    if (failed(runPipeline(dynamicPM, module)))
+    if (failed(runPipeline(afterCanonicalization, module)))
       return signalPassFailure();
     OperationFingerPrint after(module);
     if (after == before)

@@ -347,11 +347,9 @@ struct MergeContinuousStridedSlicePass
     MLIRContext *context = &getContext();
     RewritePatternSet patterns(context);
     patterns.add<MergeContinuousStridedSlicePattern>(context);
-    ResultNamesUpdater rnUpdater;
-    GreedyRewriteConfig config;
-    config.setListener(&rnUpdater);
-    if (failed(applyPatternsGreedily(
-            getOperation(), std::move(patterns), config))) {
+
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns)))) {
       signalPassFailure();
     }
   }

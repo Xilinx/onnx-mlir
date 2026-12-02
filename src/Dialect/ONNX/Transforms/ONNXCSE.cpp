@@ -3,6 +3,7 @@
 #include "mlir/IR/Attributes.h"
 #include "mlir/IR/OperationSupport.h"
 #include "mlir/Support/LLVM.h"
+#include "src/Dialect/ONNX/DeferredResultTensorNames.hpp"
 #include "llvm/ADT/Hashing.h"
 #include "llvm/ADT/STLExtras.h"
 #include <mlir/Dialect/Func/IR/FuncOps.h>
@@ -48,6 +49,7 @@ public:
 
     if (lhs->getName() != rhs->getName() ||
         lhs->getNumOperands() != rhs->getNumOperands() ||
+        lhs->getNumRegions() != rhs->getNumRegions() ||
         lhs->getNumResults() != rhs->getNumResults() ||
         !lhs->getName().compareOpProperties(
             lhs->getPropertiesStorage(), rhs->getPropertiesStorage()))
@@ -73,6 +75,12 @@ public:
         return false;
     }
 
+    for (auto [lhsRegion, rhsRegion] :
+        llvm::zip(lhs->getRegions(), rhs->getRegions()))
+      if (!OperationEquivalence::isRegionEquivalentTo(
+              &lhsRegion, &rhsRegion, OperationEquivalence::IgnoreLocations))
+        return false;
+
     return true;
   }
 };
@@ -91,6 +99,20 @@ public:
 
   void runOnOperation() override {
     func::FuncOp func = getOperation();
+    DeferredResultTensorNames names(func, [](Value value) -> Attribute {
+      if (auto result = dyn_cast<OpResult>(value)) {
+        Attribute attr = result.getOwner()->getAttr("ResultNames");
+        if (!attr)
+          return {};
+        auto names = dyn_cast<ArrayAttr>(attr);
+        if (!names)
+          return UnitAttr::get(value.getContext());
+        return result.getResultNumber() < names.size()
+                   ? names[result.getResultNumber()]
+                   : Attribute();
+      }
+      return getTensorNames(value).toAttr(value.getContext());
+    });
     llvm::SmallDenseSet<Operation *> opsToErase;
     // Don't erase ops while iterating with getOps
     for (Operation &op : func.getOps()) {
@@ -100,14 +122,20 @@ public:
       }
       if (auto foundOpIter = knownOps.find(&op);
           foundOpIter != knownOps.end()) {
+        names.notifyReplacement(&op, *foundOpIter);
         op.replaceAllUsesWith((*foundOpIter)->getResults());
         opsToErase.insert(&op);
         continue;
       }
       knownOps.insert(&op);
     }
-    for (auto *op : opsToErase)
+    for (auto *op : opsToErase) {
+      names.notifyErased(op);
       op->erase();
+    }
+    // Discard all hash keys before publishing surviving producer aliases.
+    knownOps.clear();
+    names.apply(func);
   }
 
 private:

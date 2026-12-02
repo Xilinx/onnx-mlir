@@ -250,7 +250,7 @@ public:
             dilations, accType, activation);
         Value newOutput = create.onnx.transposeInt64(conv2D, {0, 3, 1, 2});
         auto *opToReplace = activation ? activation : convOp;
-        rewriter.replaceOp(opToReplace, {newOutput});
+        tosa::replaceOpWithFreshEndpoint(rewriter, opToReplace, newOutput);
         return success();
       } else {
         return rewriter.notifyMatchFailure(
@@ -260,7 +260,7 @@ public:
 
     // Convert output [N,OH,OW,OC] -> [N,OC,OH,OW]
     Value newOutput = create.onnx.transposeInt64(conv2D, {0, 3, 1, 2});
-    rewriter.replaceOp(convOp, {newOutput});
+    tosa::replaceOpWithFreshEndpoint(rewriter, convOp, newOutput);
     return success();
   }
 

@@ -6130,6 +6130,8 @@ struct SplitToSlicePattern : public OpRewritePattern<ONNXSplitOp> {
     else if (splitOp->hasAttrOfType<StringAttr>("onnx_node_name"))
       onnxNodeName = splitOp->getAttrOfType<StringAttr>("onnx_node_name");
 
+    SmallVector<onnx_mlir::TensorNameEntry> fallbackNames;
+    auto inputNames = onnx_mlir::getRecordedTensorNames(input);
     int64_t currentStart = 0;
     for (uint64_t i = 0; i < outputNum; ++i) {
       // Update start and end for the current slice along the split axis
@@ -6156,37 +6158,56 @@ struct SplitToSlicePattern : public OpRewritePattern<ONNXSplitOp> {
       auto sliceOp = ONNXSliceOp::create(rewriter, sliceLoc, outputType, input,
           startsConst, endsConst, axesConst, stepsConst);
 
+      fallbackNames.push_back(
+          getSliceFallbackName(splitOp.getResult(i), sliceOp, inputNames));
+
       slices.push_back(sliceOp.getResult());
       currentStart = ends[0];
     }
 
-    // The slices all read the same input value, so the producer of that value
-    // goes from one (Split) consumer to `outputNum` consumers. Tag that
-    // producer's name with MultiUseConflict so later ResultName propagation
-    // does not clobber a name that is now shared by all the slices.
-    if (outputNum > 1) {
-      Value conflictVal = input;
-      auto conflictName = onnx_mlir::TensorName(conflictVal);
-      while (!conflictName) {
-        Operation *defOp = conflictVal.getDefiningOp();
-        if (!defOp || defOp->getNumResults() != 1 ||
-            defOp->getNumOperands() != 1)
-          break;
-        conflictVal = defOp->getOperand(0);
-        conflictName = onnx_mlir::TensorName(conflictVal);
-      }
-      if (conflictName && llvm::none_of(conflictName.getTransforms(),
-                              [](onnx_mlir::Transform *trans) {
-                                return isa<onnx_mlir::MultiUseConflict>(trans);
-                              })) {
-        conflictName.push_back(std::make_unique<onnx_mlir::MultiUseConflict>());
-        (void)conflictName.setTo(conflictVal);
-      }
-    }
-
     // Replace the split operation with the slice operations
     rewriter.replaceOp(splitOp, slices);
+    // Keep an explicit indexed Split result identity; otherwise publish the
+    // exact input-value Slice history on its replacement result.
+    for (auto [slice, names] : llvm::zip_equal(slices, fallbackNames)) {
+      // Each Slice replaces the same value/type as its indexed Split result.
+      if (names.getState() == onnx_mlir::TensorNameEntry::State::Invalid)
+        slice.getDefiningOp()->setAttr(
+            "ResultNames", rewriter.getArrayAttr({rewriter.getUnitAttr()}));
+      else if (names.getState() != onnx_mlir::TensorNameEntry::State::Absent)
+        (void)onnx_mlir::setTensorNames(slice, names);
+    }
     return success();
+  }
+
+private:
+  static onnx_mlir::TensorNameEntry getSliceFallbackName(Value splitResult,
+      ONNXSliceOp slice, const onnx_mlir::TensorNameEntry &inputNames) {
+    using namespace onnx_mlir;
+    using State = TensorNameEntry::State;
+    auto names = getTensorNames(splitResult);
+    if (names.getState() == State::Invalid)
+      return names;
+    // The replacement listener transfers an explicit indexed result as-is.
+    if (names.getState() != State::Absent && !names.isLegacyEmptyResult())
+      return TensorNameEntry::parse({});
+    if (inputNames.getState() == State::Absent ||
+        inputNames.getState() == State::NoOverride ||
+        inputNames.isLegacyEmptyResult())
+      return TensorNameEntry::parse({});
+    // An unnamed result is this slice of the actual Split input value.
+    if (!inputNames.getAlternatives().empty()) {
+      auto transform =
+          SliceOpTensorNameInference().inferTensorNameTransform(slice);
+      if (transform) {
+        auto sliced =
+            inputNames.appendTransform(*transform, slice.getContext());
+        if (sliced.getState() == State::Known ||
+            sliced.getState() == State::Unknown)
+          return sliced;
+      }
+    }
+    return TensorNameEntry::explicitUnknown();
   }
 };
 
@@ -6461,9 +6482,8 @@ void DecomposeONNXToONNXPass::runOnOperation() {
   }
 #endif
 
-  onnx_mlir::ResultNamesUpdater rnUpdater;
-  if (failed(applyPatternsGreedily(function, std::move(patterns),
-          GreedyRewriteConfig().setListener(&rnUpdater))))
+  if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+          function, std::move(patterns))))
     signalPassFailure();
 }
 

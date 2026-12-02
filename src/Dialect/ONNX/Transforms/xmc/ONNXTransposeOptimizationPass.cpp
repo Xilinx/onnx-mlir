@@ -379,10 +379,10 @@ struct FuseConsecutiveTransposes : public OpRewritePattern<ONNXTransposeOp> {
       if (graphOutput)
         tname.setTo(prevTranspose.getOperand());
     } else {
-      auto newTranspose = rewriter.replaceOpWithNewOp<ONNXTransposeOp>(op,
+      auto replacement = ONNXTransposeOp::create(rewriter, op.getLoc(),
           op.getType(), prevTranspose.getOperand(),
           rewriter.getI64ArrayAttr(composedPerm));
-      (void)maintainTransposeTag(newTranspose);
+      rewriter.replaceOp(op, replacement.getResult());
     }
 
     return success();
@@ -471,10 +471,8 @@ struct MoveTransposeThroughReshape : public OpRewritePattern<ONNXReshapeOp> {
         reshapeOp.getAllowzeroAttr());
 
     // Create new Transpose (after reshape)
-    auto newTranspose = rewriter.replaceOpWithNewOp<ONNXTransposeOp>(reshapeOp,
-        reshapeOp.getType(), newReshape.getResult(),
-        rewriter.getI64ArrayAttr(newPerm));
-    (void)maintainTransposeTag(newTranspose);
+    rewriter.replaceOpWithNewOp<ONNXTransposeOp>(reshapeOp, reshapeOp.getType(),
+        newReshape.getResult(), rewriter.getI64ArrayAttr(newPerm));
 
     return success();
   }
@@ -765,7 +763,6 @@ struct PushTransposeThroughUnaryOp : public OpRewritePattern<UnaryOp> {
         continue;
       newOp->setAttr(namedAttr.getName(), namedAttr.getValue());
     }
-
     auto newTranspose = rewriter.replaceOpWithNewOp<ONNXTransposeOp>(
         op, op.getType(), newOp.getResult(), rewriter.getI64ArrayAttr(*perm));
 
@@ -773,7 +770,6 @@ struct PushTransposeThroughUnaryOp : public OpRewritePattern<UnaryOp> {
       if (!opResultNames && transposeResultNames)
         newTranspose->setAttr("ResultNames", transposeResultNames);
     }
-    (void)maintainTransposeTag(newTranspose);
 
     return success();
   }
@@ -808,10 +804,8 @@ struct PushTransposeThroughClip : public OpRewritePattern<ONNXClipOp> {
 
     auto newOp = ONNXClipOp::create(rewriter, op.getLoc(), newOutputType,
         transposeOp.getOperand(), op.getOperand(1), op.getOperand(2));
-
-    auto newTranspose = rewriter.replaceOpWithNewOp<ONNXTransposeOp>(
+    rewriter.replaceOpWithNewOp<ONNXTransposeOp>(
         op, op.getType(), newOp.getResult(), rewriter.getI64ArrayAttr(*perm));
-    (void)maintainTransposeTag(newTranspose);
 
     return success();
   }
@@ -849,10 +843,8 @@ struct PushTransposeThroughHardSigmoid
 
     auto newOp = ONNXHardSigmoidOp::create(rewriter, op.getLoc(), newOutputType,
         transposeOp.getOperand(), op.getAlphaAttr(), op.getBetaAttr());
-
-    auto newTranspose = rewriter.replaceOpWithNewOp<ONNXTransposeOp>(
+    rewriter.replaceOpWithNewOp<ONNXTransposeOp>(
         op, op.getType(), newOp.getResult(), rewriter.getI64ArrayAttr(*perm));
-    (void)maintainTransposeTag(newTranspose);
 
     return success();
   }
@@ -923,10 +915,8 @@ struct PushTransposeThroughQDQ : public OpRewritePattern<QDQOp> {
 
     auto newOp =
         QDQOp::create(rewriter, op.getLoc(), newOutputType, operands, newAttrs);
-
-    auto newTranspose = rewriter.replaceOpWithNewOp<ONNXTransposeOp>(
+    rewriter.replaceOpWithNewOp<ONNXTransposeOp>(
         op, op.getType(), newOp.getResult(), rewriter.getI64ArrayAttr(*perm));
-    (void)maintainTransposeTag(newTranspose);
 
     return success();
   }
@@ -1002,7 +992,6 @@ struct PushTransposeThroughSCast
 
     if (transposeResultNames)
       newTranspose->setAttr("ResultNames", transposeResultNames);
-    (void)maintainTransposeTag(newTranspose);
 
     return success();
   }
@@ -1053,10 +1042,8 @@ struct FuseBinaryOpTransposes : public OpRewritePattern<BinaryOp> {
         continue;
       newOp->setAttr(namedAttr.getName(), namedAttr.getValue());
     }
-
-    auto newTranspose = rewriter.replaceOpWithNewOp<ONNXTransposeOp>(op,
-        op.getType(), newOp.getResult(), rewriter.getI64ArrayAttr(*lhsPerm));
-    (void)maintainTransposeTag(newTranspose);
+    rewriter.replaceOpWithNewOp<ONNXTransposeOp>(op, op.getType(),
+        newOp.getResult(), rewriter.getI64ArrayAttr(*lhsPerm));
 
     return success();
   }
@@ -1176,10 +1163,8 @@ struct FuseTransposeImmuneBinaryOp : public OpRewritePattern<BinaryOp> {
         continue;
       newOp->setAttr(namedAttr.getName(), namedAttr.getValue());
     }
-
-    auto newTranspose = rewriter.replaceOpWithNewOp<ONNXTransposeOp>(
+    rewriter.replaceOpWithNewOp<ONNXTransposeOp>(
         op, op.getType(), newOp.getResult(), rewriter.getI64ArrayAttr(*perm));
-    (void)maintainTransposeTag(newTranspose);
 
     return success();
   }
@@ -1321,10 +1306,28 @@ struct PushTransposeThroughBinaryWithConst : public OpRewritePattern<BinaryOp> {
       newOp->setAttr(namedAttr.getName(), namedAttr.getValue());
     }
 
-    // Add transpose after the binary op
-    auto newTranspose = rewriter.replaceOpWithNewOp<ONNXTransposeOp>(
+    // Rank promotion creates a new constant without an SSA view edge.
+    // Record its original constant identity and the actual transpose result.
+    auto constantNames = onnx_mlir::getRecordedTensorNames(constantValue);
+    using NameState = onnx_mlir::TensorNameEntry::State;
+    if (constantNames.getState() != NameState::Absent &&
+        constantNames.getState() != NameState::NoOverride) {
+      if (constantNames.getState() == NameState::Invalid)
+        constantNames = onnx_mlir::TensorNameEntry::explicitUnknown();
+      onnx_mlir::ReshapeTransform expandedConstant(
+          constType.getShape(), constShape);
+      auto expandedNames = constantNames.appendTransform(
+          expandedConstant, rewriter.getContext());
+      if (constInput != constantValue)
+        (void)onnx_mlir::setTensorNames(constInput, expandedNames);
+      onnx_mlir::TransposeTransform permutedConstant(
+          constShape, invPerm, newConstShape);
+      (void)onnx_mlir::setTensorNames(constTranspose.getResult(),
+          expandedNames.appendTransform(
+              permutedConstant, rewriter.getContext()));
+    }
+    rewriter.replaceOpWithNewOp<ONNXTransposeOp>(
         op, op.getType(), newOp.getResult(), rewriter.getI64ArrayAttr(*perm));
-    (void)maintainTransposeTag(newTranspose);
 
     return success();
   }
@@ -1608,10 +1611,8 @@ struct PushTransposeThroughWhere : public OpRewritePattern<ONNXWhereOp> {
 
     auto newWhere = ONNXWhereOp::create(rewriter, op.getLoc(), newOutputType,
         newCondition, xTranspose.getOperand(), yTranspose.getOperand());
-
-    auto newTranspose = rewriter.replaceOpWithNewOp<ONNXTransposeOp>(op,
-        op.getType(), newWhere.getResult(), rewriter.getI64ArrayAttr(*xPerm));
-    (void)maintainTransposeTag(newTranspose);
+    rewriter.replaceOpWithNewOp<ONNXTransposeOp>(op, op.getType(),
+        newWhere.getResult(), rewriter.getI64ArrayAttr(*xPerm));
 
     return success();
   }
@@ -1637,7 +1638,7 @@ struct PushTransposeThroughVariadicWithConst
     ONNXTransposeOp firstTranspose;
 
     // Categorize inputs
-    for (auto input : op->getOperands()) {
+    for (Value input : op->getOperands()) {
       if (auto transposeOp = input.template getDefiningOp<ONNXTransposeOp>()) {
 
         auto perm = getTransposePermutation(transposeOp);
@@ -1732,20 +1733,9 @@ struct PushTransposeThroughVariadicWithConst
     auto newOp =
         VariadicOp::create(rewriter, op.getLoc(), newOutputType, newInputs);
 
-    auto newTranspose = rewriter.replaceOpWithNewOp<ONNXTransposeOp>(op,
-        op.getType(), newOp.getResult(), rewriter.getI64ArrayAttr(firstPerm));
-    (void)maintainTransposeTag(newTranspose);
+    rewriter.replaceOpWithNewOp<ONNXTransposeOp>(op, op.getType(),
+        newOp.getResult(), rewriter.getI64ArrayAttr(firstPerm));
 
-    return success();
-  }
-};
-
-struct TagMultiUseTransposes : public OpRewritePattern<ONNXTransposeOp> {
-  using OpRewritePattern<ONNXTransposeOp>::OpRewritePattern;
-  LogicalResult matchAndRewrite(
-      ONNXTransposeOp op, PatternRewriter &rewriter) const override {
-    if (failed(maintainTransposeTag(op)))
-      return rewriter.notifyMatchFailure(op, "no conflict tag needed");
     return success();
   }
 };
@@ -1781,13 +1771,11 @@ struct ONNXTransposeOptimizationPass
     auto function = getOperation();
     MLIRContext *context = &getContext();
 
-    // Initial pass to tag multi-use transposes. Each push pattern below then
-    // re-invokes maintainTransposeTag() on the transpose it creates, so the
-    // MultiUseConflict tags stay correct as the graph mutates -- there is no
-    // need to pre-normalize with PushTransposeThroughSCast here anymore.
-    RewritePatternSet tagPatterns(context);
-    tagPatterns.add<TagMultiUseTransposes>(context);
-    if (failed(applyPatternsGreedily(function, std::move(tagPatterns)))) {
+    // Keep the existing initial folding/DCE fixed point and rewrite ordering;
+    // only the producer-poisoning pattern has been removed from this phase.
+    RewritePatternSet initialPatterns(context);
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            function, std::move(initialPatterns)))) {
       signalPassFailure();
       return;
     }
@@ -1892,10 +1880,9 @@ struct ONNXTransposeOptimizationPass
     GreedyRewriteConfig config;
     config.setMaxIterations(maxIterations);
     config.setUseTopDownTraversal(true);
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
 
-    if (failed(applyPatternsGreedily(function, std::move(patterns), config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            function, std::move(patterns), config))) {
       LLVM_DEBUG(llvm::dbgs() << "Pattern application failed!\n");
       signalPassFailure();
       return;

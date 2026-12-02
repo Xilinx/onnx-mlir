@@ -441,15 +441,15 @@ LogicalResult formDeferredFoldableExpressions(
   RewritePatternSet patterns(context);
   populateFormDeferredFoldableExpressionPatterns(
       patterns, PatternBenefit(1), /*requireDeferredSource=*/true);
-  onnx_mlir::ResultNamesUpdater rnUpdater;
+
   if (failed(applyPatternsOutsideDeferredFoldable(function, std::move(patterns),
-          &rnUpdater,
+          nullptr,
           /*enableFolding=*/false)))
     return failure();
   // This standalone pass only forms expressions. Batch body rewrites before
   // returning to the pipeline, where consumers can inspect the yielded ops.
   if (enableQDQ)
-    return normalizeDequantizationInDeferredBodies(function, &rnUpdater);
+    return normalizeDequantizationInDeferredBodies(function);
   return success();
 }
 
@@ -492,7 +492,7 @@ LogicalResult onnx_mlir::applyPatternsOutsideDeferredFoldable(
 
     // Delegate pattern application, folding and worklist processing to greedy.
     bool changed = false;
-    if (failed(applyOpPatternsGreedily(
+    if (failed(onnx_mlir::applyOpPatternsGreedilyWithResultNames(
             operations, frozenPatterns, config, &changed)))
       return failure();
     if (!changed)

@@ -1196,10 +1196,8 @@ struct ReplaceQDQEltwisePass
     config.setUseTopDownTraversal(true);
     config.setMaxIterations(10);
 
-    onnx_mlir::ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-
-    if (failed(applyPatternsGreedily(function, std::move(patterns), config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            function, std::move(patterns), config))) {
       signalPassFailure();
     }
   }

@@ -270,11 +270,9 @@ struct RemoveRedundantReluLikeOpsPass
     patterns.add<RemoveRedundantReluPattern>(context);
     patterns.add<AdjacentLeakyReluFoldPattern>(context);
     patterns.add<RedundantLeakyReluEliminationPattern>(context);
-    ResultNamesUpdater rnUpdater;
-    GreedyRewriteConfig config;
-    config.setListener(&rnUpdater);
-    if (failed(
-            applyPatternsGreedily(getOperation(), std::move(patterns), config)))
+
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns))))
       signalPassFailure();
   }
 };

@@ -16,6 +16,7 @@
 #include "src/Conversion/ONNXToTOSA/DialectBuilder.hpp"
 #include "src/Conversion/ONNXToTOSA/ONNXToTOSACommon.hpp"
 #include "src/Conversion/ONNXToTOSA/ONNXToTOSALegalizeUtils.hpp"
+#include "src/Dialect/ONNX/TensorName.hpp"
 #include <cstdint>
 
 using namespace mlir;
@@ -123,7 +124,7 @@ public:
 
     // Add reshape to go back to the original shape
     Value reshape = create.onnx.reshape(addRes, resultType.getShape());
-    rewriter.replaceOp(op, {reshape});
+    tosa::replaceOpWithFreshEndpoint(rewriter, op, reshape);
     return success();
   }
 

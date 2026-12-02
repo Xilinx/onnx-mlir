@@ -38,6 +38,7 @@
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 #include "src/Dialect/ONNX/ONNXOps/ShapeHelper.hpp"
 #include "src/Dialect/ONNX/OnnxElementsAttrBuilder.hpp"
+#include "src/Dialect/ONNX/TensorName.hpp"
 #include "src/Dialect/ONNX/Transforms/ConstProp.hpp"
 #include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Pass/Passes.hpp"
@@ -2317,7 +2318,6 @@ public:
         continue;
       newDqOp->setAttr(namedAttr.getName(), namedAttr.getValue());
     }
-
     rewriter.replaceOp(op, newDqOp.getResult());
     if (insideDeferred && dqOp->use_empty())
       rewriter.eraseOp(dqOp);
@@ -2363,7 +2363,9 @@ public:
       return (strRef == "onnx_node_name" || strRef == "ResultNames");
     });
 
-    rewriter.replaceOpWithNewOp<ONNXOp>(qOp, qOp.getType(), operands, attrs);
+    auto replacement =
+        ONNXOp::create(rewriter, qOp.getLoc(), qOp.getType(), operands, attrs);
+    rewriter.replaceOp(qOp, replacement->getResults());
 
     return success();
   }
@@ -2906,27 +2908,27 @@ void ConstPropONNXToONNXPass::runOnOperation() {
   getConstPropONNXToONNXPatterns(patterns, enableQDQ, enableQuantConstFold,
       maxLoopUnrollCount, enableDequantConstFold, enableDequantConstFoldWeights,
       formDeferredFoldableExpressions);
-  onnx_mlir::ResultNamesUpdater rnUpdater;
+
   bool containsDeferredExpression = false;
   function.walk([&](ONNXDeferredFoldableOp) {
     containsDeferredExpression = true;
     return WalkResult::interrupt();
   });
   if (!formDeferredFoldableExpressions && !containsDeferredExpression) {
-    if (failed(applyPatternsGreedily(function, std::move(patterns),
-            GreedyRewriteConfig().setListener(&rnUpdater))))
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            function, std::move(patterns))))
       signalPassFailure();
     return;
   }
   // An existing body may have been formed before QDQ rewrites were enabled.
   // Normalize it before the first outer pattern can inspect its yielded value.
   if (enableQDQ && containsDeferredExpression &&
-      failed(normalizeDequantizationInDeferredBodies(function, &rnUpdater))) {
+      failed(normalizeDequantizationInDeferredBodies(function))) {
     signalPassFailure();
     return;
   }
   if (failed(applyPatternsOutsideDeferredFoldable(function, std::move(patterns),
-          &rnUpdater,
+          nullptr,
           /*enableFolding=*/true)))
     signalPassFailure();
 }
@@ -2943,7 +2945,8 @@ LogicalResult onnx_mlir::normalizeDequantizationInDeferredBodies(
   GreedyRewriteConfig config;
   config.enableFolding(false).enableConstantCSE(false).setListener(listener);
   WalkResult result = function.walk([&](ONNXDeferredFoldableOp deferred) {
-    if (failed(applyPatternsGreedily(deferred.getBody(), patterns, config)))
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            deferred.getBody(), patterns, config)))
       return WalkResult::interrupt();
     return WalkResult::advance();
   });

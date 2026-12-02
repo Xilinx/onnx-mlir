@@ -41,6 +41,12 @@
 namespace onnx_mlir {
 namespace tosa {
 
+/// Replace a single result with a freshly created, equivalent conversion
+/// endpoint. Publish its recorded names before dialect conversion commits
+/// the replacement, when adapted consumers may already use the new endpoint.
+void replaceOpWithFreshEndpoint(mlir::ConversionPatternRewriter &rewriter,
+    mlir::Operation *source, mlir::Value endpoint);
+
 /// Require static tensor operands and results.
 mlir::LogicalResult checkStaticTensorShapes(
     mlir::Operation *op, mlir::PatternRewriter &rewriter);

@@ -25,6 +25,7 @@
 #include "src/Conversion/ONNXToTOSA/ONNXToTOSALegalizeUtils.hpp"
 #include "src/Dialect/ONNX/DialectBuilder.hpp"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
+#include "src/Dialect/ONNX/TensorName.hpp"
 
 using namespace mlir;
 
@@ -462,7 +463,7 @@ public:
                    : reshapeOp;
     }
 
-    rewriter.replaceOp(op, {output});
+    tosa::replaceOpWithFreshEndpoint(rewriter, op, output);
     return success();
   }
 };

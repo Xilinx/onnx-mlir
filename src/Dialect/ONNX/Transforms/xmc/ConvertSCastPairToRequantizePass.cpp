@@ -451,10 +451,8 @@ struct ConvertSCastPairToRequantizePass
     patterns.add<ConvertScastAndDQToRequantizePattern>(context);
 
     GreedyRewriteConfig config;
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
     config.setStrictness(GreedyRewriteStrictness::ExistingAndNewOps);
-    if (failed(applyPatternsGreedily(
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
             getOperation(), std::move(patterns), config))) {
       signalPassFailure();
     }

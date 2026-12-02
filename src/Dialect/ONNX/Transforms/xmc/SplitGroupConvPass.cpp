@@ -9,6 +9,7 @@
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
+#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -492,7 +493,8 @@ struct SplitGroupConvPass
     RewritePatternSet patterns(context);
     patterns.add<SplitGroupConvPattern>(context);
 
-    if (failed(applyPatternsGreedily(funcOp, std::move(patterns)))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            funcOp, std::move(patterns)))) {
       signalPassFailure();
     }
   }

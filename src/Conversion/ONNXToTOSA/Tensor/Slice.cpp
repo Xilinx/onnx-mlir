@@ -134,7 +134,10 @@ public:
 
     // If we all the steps are 1, then we are done
     if (llvm::all_of(steps, [](int64_t step) { return step == 1; })) {
-      rewriter.replaceOp(op, val);
+      if (val == adaptor.getData())
+        rewriter.replaceOp(op, val);
+      else
+        tosa::replaceOpWithFreshEndpoint(rewriter, op, val);
       return success();
     }
 

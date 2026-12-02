@@ -46,3 +46,71 @@ func.func @diff_attrs(%arg0: tensor<f32>) -> tensor<f32> {
   // CHECK-COUNT-2: "onnx.LeakyRelu"
   // CHECK-COUNT-3: "onnx.Add"
 }
+
+// -----
+
+func.func @different_captures(%cond: tensor<i1>, %a: tensor<2xf32>, %b: tensor<2xf32>) -> (tensor<2xf32>, tensor<2xf32>) {
+  %first = "onnx.If"(%cond) ({
+    onnx.Yield %a : tensor<2xf32>
+  }, {
+    onnx.Yield %a : tensor<2xf32>
+  }) : (tensor<i1>) -> tensor<2xf32>
+  %second = "onnx.If"(%cond) ({
+    onnx.Yield %b : tensor<2xf32>
+  }, {
+    onnx.Yield %b : tensor<2xf32>
+  }) : (tensor<i1>) -> tensor<2xf32>
+  return %first, %second : tensor<2xf32>, tensor<2xf32>
+}
+
+// CHECK-LABEL: func.func @different_captures
+// CHECK-SAME: (%[[COND:[^:]+]]: tensor<i1>, %[[A:[^:]+]]: tensor<2xf32>, %[[B:[^:]+]]: tensor<2xf32>)
+// CHECK: %[[FIRST:[^ ]+]] = "onnx.If"(%[[COND]])
+// CHECK-NEXT: onnx.Yield %[[A]] : tensor<2xf32>
+// CHECK: %[[SECOND:[^ ]+]] = "onnx.If"(%[[COND]])
+// CHECK-NEXT: onnx.Yield %[[B]] : tensor<2xf32>
+// CHECK: return %[[FIRST]], %[[SECOND]] : tensor<2xf32>, tensor<2xf32>
+
+// -----
+
+func.func @equivalent_regions(%cond: tensor<i1>, %a: tensor<2xf32>) -> (tensor<2xf32>, tensor<2xf32>) {
+  %first = "onnx.If"(%cond) ({
+    onnx.Yield %a : tensor<2xf32>
+  }, {
+    onnx.Yield %a : tensor<2xf32>
+  }) : (tensor<i1>) -> tensor<2xf32>
+  %second = "onnx.If"(%cond) ({
+    onnx.Yield %a : tensor<2xf32>
+  }, {
+    onnx.Yield %a : tensor<2xf32>
+  }) : (tensor<i1>) -> tensor<2xf32>
+  return %first, %second : tensor<2xf32>, tensor<2xf32>
+}
+
+// CHECK-LABEL: func.func @equivalent_regions
+// CHECK: %[[SAME:[^ ]+]] = "onnx.If"
+// CHECK-NOT: "onnx.If"
+// CHECK: return %[[SAME]], %[[SAME]] : tensor<2xf32>, tensor<2xf32>
+
+// -----
+
+func.func @different_region_attributes(%cond: tensor<i1>, %a: tensor<2xf32>) -> (tensor<2xf32>, tensor<2xf32>) {
+  %first = "onnx.If"(%cond) ({
+    %x = "onnx.LeakyRelu"(%a) {alpha = 0.1 : f32} : (tensor<2xf32>) -> tensor<2xf32>
+    onnx.Yield %x : tensor<2xf32>
+  }, {
+    onnx.Yield %a : tensor<2xf32>
+  }) : (tensor<i1>) -> tensor<2xf32>
+  %second = "onnx.If"(%cond) ({
+    %x = "onnx.LeakyRelu"(%a) {alpha = 0.2 : f32} : (tensor<2xf32>) -> tensor<2xf32>
+    onnx.Yield %x : tensor<2xf32>
+  }, {
+    onnx.Yield %a : tensor<2xf32>
+  }) : (tensor<i1>) -> tensor<2xf32>
+  return %first, %second : tensor<2xf32>, tensor<2xf32>
+}
+
+// CHECK-LABEL: func.func @different_region_attributes
+// CHECK: %[[ATTR_FIRST:[^ ]+]] = "onnx.If"
+// CHECK: %[[ATTR_SECOND:[^ ]+]] = "onnx.If"
+// CHECK: return %[[ATTR_FIRST]], %[[ATTR_SECOND]] : tensor<2xf32>, tensor<2xf32>

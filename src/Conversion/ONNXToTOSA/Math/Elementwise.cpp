@@ -20,6 +20,7 @@
 #include "mlir/Support/LogicalResult.h"
 #include "src/Conversion/ONNXToTOSA/ONNXToTOSACommon.hpp"
 #include "src/Conversion/ONNXToTOSA/ONNXToTOSALegalizeUtils.hpp"
+#include "src/Dialect/ONNX/TensorName.hpp"
 #include <src/Conversion/ONNXToTOSA/DialectBuilder.hpp>
 
 using namespace mlir;
@@ -169,7 +170,9 @@ public:
       tosa::equalizeRanks(onnxBuilder, lhs, rhs);
     }
 
-    rewriter.replaceOpWithNewOp<TosaOpT>(op, op.getType(), lhs, rhs);
+    auto result = TosaOpT::create(rewriter, loc, op.getType(), lhs, rhs);
+
+    tosa::replaceOpWithFreshEndpoint(rewriter, op, result.getResult());
 
     return success();
   }
@@ -196,7 +199,8 @@ public:
     tosa::equalizeRanks(create.onnx, lhs, rhs);
     Value mulOp = create.tosa.mul(lhs, rhs);
     copySingleResultType(op, mulOp);
-    rewriter.replaceOp(op, {mulOp});
+
+    tosa::replaceOpWithFreshEndpoint(rewriter, op, mulOp);
 
     return success();
   }
