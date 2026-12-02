@@ -30,6 +30,9 @@ add_onnx_mlir_library(
   ONNXTypes.cpp
   TensorName.cpp
   TensorNameCast.cpp
+  TensorNameHistory.cpp
+  TensorNameInference.cpp
+  TensorNameTransform.cpp
   # Support for shape inference and verifiers
   ONNXOps/Additional/AMDQuark.cpp
   ONNXOps/Additional/XFE.cpp
