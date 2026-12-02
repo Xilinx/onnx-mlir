@@ -86,11 +86,23 @@ std::unique_ptr<Transform> composeAdjacentViews(
   auto nextTranspose = dyn_cast<TransposeTransform>(&next);
   if (!firstTranspose || !nextTranspose)
     return {};
-  SmallVector<int64_t> permutation;
-  for (int64_t axis : nextTranspose->getPerm())
-    permutation.push_back(firstTranspose->getPerm()[axis]);
   return std::make_unique<TransposeTransform>(
-      first->getInShape(), permutation, next.getOutShape());
+      firstTranspose->compose(*nextTranspose));
+}
+
+// Apply the same adjacent-view fold when appending or writing a record.
+// A successful fold consumes the previous step and may leave no transform.
+bool foldAdjacentViews(SmallVectorImpl<Attribute> &history,
+    const Transform &next, MLIRContext *context) {
+  if (history.size() <= 1)
+    return false;
+  auto composed = composeAdjacentViews(cast<ArrayAttr>(history.back()), next);
+  if (!composed)
+    return false;
+  history.pop_back();
+  if (!composed->isIdentity())
+    history.push_back(composed->toAttr(context));
+  return true;
 }
 
 // A unit-step slice can select one complete copy of a tiled tensor. Allow
@@ -353,15 +365,8 @@ void appendNormalizedViewHistory(SmallVectorImpl<Attribute> &normalized,
       }
     }
   }
-  if (normalized.size() > 1) {
-    auto previous = cast<ArrayAttr>(normalized.back());
-    if (auto composed = composeAdjacentViews(previous, *transform)) {
-      normalized.pop_back();
-      if (!composed->isIdentity())
-        normalized.push_back(composed->toAttr(context));
-      return;
-    }
-  }
+  if (foldAdjacentViews(normalized, *transform, context))
+    return;
   normalized.push_back(attribute);
 }
 
@@ -757,13 +762,8 @@ Attribute TensorNameEntry::toAttrForResult(Value result) const {
       if (composed.size() > 1 &&
           adjacentTransposes(composed.back(), transform)) {
         TransposeTransform next(cast<ArrayAttr>(transform));
-        auto mapping =
-            composeAdjacentViews(cast<ArrayAttr>(composed.back()), next);
-        assert(mapping && "expected adjacent, validated transposes");
-        composed.pop_back();
-        if (!mapping->isIdentity())
-          composed.push_back(mapping->toAttr(context));
-        continue;
+        if (foldAdjacentViews(composed, next, context))
+          continue;
       }
       composed.push_back(transform);
     }

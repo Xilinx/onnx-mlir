@@ -106,6 +106,9 @@ public:
     return transform->getKind() == Kind::Transpose;
   }
 
+  /// Compose this permutation with the following transpose.
+  TransposeTransform compose(const TransposeTransform &next) const;
+
   /// Whether the permutation leaves the flat element order unchanged.
   [[nodiscard]] bool preservesElementOrder() const;
 

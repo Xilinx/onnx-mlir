@@ -173,6 +173,15 @@ std::unique_ptr<Transform> TransposeTransform::invert() const {
   return std::make_unique<TransposeTransform>(outShape, invPerm, inShape);
 }
 
+TransposeTransform TransposeTransform::compose(
+    const TransposeTransform &next) const {
+  assert(getOutShape() == next.getInShape() && "incompatible transpose shapes");
+  SmallVector<int64_t> composed;
+  for (int64_t axis : next.getPerm())
+    composed.push_back(perm[axis]);
+  return TransposeTransform(getInShape(), composed, next.getOutShape());
+}
+
 bool TransposeTransform::isValidStaticMapping() const {
   auto input = getInShape();
   auto output = getOutShape();
