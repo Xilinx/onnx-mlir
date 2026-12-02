@@ -69,6 +69,8 @@ private:
   mlir::Type toType;
 };
 
+/// A reshape preserves flat element order. It is an identity when the two
+/// shapes match.
 class ReshapeTransform : public Transform {
 public:
   ReshapeTransform(
@@ -88,6 +90,8 @@ public:
   }
 };
 
+/// A transpose maps each output axis to one input axis. With equal shapes,
+/// it is an identity if it preserves the order of all non-unit axes.
 class TransposeTransform : public Transform {
 public:
   TransposeTransform(mlir::ArrayRef<int64_t> inShape,
@@ -106,7 +110,7 @@ public:
     return transform->getKind() == Kind::Transpose;
   }
 
-  /// Compose this permutation with the following transpose.
+  /// Compose two validated permutations with matching intermediate shapes.
   TransposeTransform compose(const TransposeTransform &next) const;
 
   /// Whether the permutation leaves the flat element order unchanged.
@@ -118,6 +122,8 @@ private:
   mlir::SmallVector<int64_t> perm;
 };
 
+/// Padding changes the extent of the selected axes. It is an identity if
+/// every start and end adjustment is zero.
 class PadTransform : public Transform {
 public:
   PadTransform(mlir::ArrayRef<int64_t> inShape, mlir::ArrayRef<int64_t> starts,
@@ -148,6 +154,8 @@ private:
   mlir::Attribute constant;
 };
 
+/// A recorded slice has unit steps and ONNX bound clipping. It is an
+/// identity if the clipped bounds select every element on each axis.
 class SliceTransform : public Transform {
 public:
   SliceTransform(mlir::ArrayRef<int64_t> inShape,
@@ -177,6 +185,8 @@ private:
   mlir::SmallVector<int64_t> axes;
 };
 
+/// Tiling repeats each axis by its recorded multiple. It is an identity
+/// if every multiple is one.
 class TileTransform : public Transform {
 public:
   TileTransform(mlir::ArrayRef<int64_t> inShape,
@@ -336,22 +346,37 @@ private:
   mlir::SmallVector<std::unique_ptr<Transform>> transforms;
 };
 
-/// One indexed ResultNames entry. The outer array is indexed by SSA result.
-/// A legacy entry is "A" or ["A", transform, ...]. Multiple
-/// alternatives use full records: [["A"], ["B", transform, ...]], not ["A",
-/// "B"]. Thus one result with two plain names is ResultNames = [[["A"],
-/// ["B"]]]. Nested alternatives flatten, exact duplicates collapse and ordering
-/// is stable. A reserved [""] record retains an unknown peer inside
-/// alternatives, e.g.
-/// [[""], ["A"]]. Direct result empty strings remain legacy inference
-/// placeholders; explicit array-empty-name records retain uncertainty without
-/// vetoing independently proved aliases.
-/// Result unit is invalid. getAlternatives returns only known records;
-/// hasUnknown is separate. Each record retains its own transforms. Parsing does
-/// not prove source ownership or complete active-model-value correspondence.
+/// One entry in the result-indexed ResultNames array. An entry may be a name
+/// ("A"), a name with transforms (["A", transform, ...]), or a list of
+/// alternative records ([["A"], ["B", transform, ...]]). Nested lists flatten,
+/// duplicates collapse and alternatives have a stable order. One result with
+/// two plain names is written as ResultNames = [[["A"], ["B"]]].
+///
+/// State describes the entry's metadata. History validation separately checks
+/// the transforms against a tensor type.
+///
+/// Inference can supply records for Absent or Unknown entries without recorded
+/// names. A directly recorded empty string is a placeholder that inference may
+/// replace with Known. Inference retains an explicit unknown peer when adding
+/// valid records, so Unknown can carry known alternatives. Recorded entries
+/// with names and malformed entries stop the inference walk.
+///
+/// Merging two entries requires proof that both describe the same value. It
+/// accepts Known and Unknown, unions their alternatives, and preserves an
+/// unknown peer. Appending a transform preserves the entry's state unless a
+/// malformed record or a shape contradiction makes it Invalid.
+///
+/// The result writer accepts Known and Unknown entries. To clear an entry,
+/// write an explicit Unknown.
 class TensorNameEntry {
 public:
-  enum class State { Absent, NoOverride, Known, Unknown, Invalid };
+  enum class State {
+    Absent,     // Missing attribute or no stored entry for this result.
+    NoOverride, // UnitAttr outside ResultNames.
+    Known,      // One or more named records with no unknown peer.
+    Unknown,    // A direct empty string or a reserved [""] record.
+    Invalid,    // Malformed metadata or a definite history contradiction.
+  };
 
   static TensorNameEntry parse(mlir::Attribute attr);
   /// Decode the same grammar/states without sorting or printing records.
@@ -408,43 +433,51 @@ private:
   static TensorNameEntry parseImpl(mlir::Attribute attr, bool canonicalize);
   State state = State::Absent;
   bool unknown = false;
-  // Explicit array unknowns are barriers; only legacy string placeholders may
-  // use allowEmptyResultName to infer another identity.
+  // An empty string is an inference placeholder. Preserve [""] as an
+  // unknown peer when inference supplies additional records.
   bool legacyEmptyResult = false;
   mlir::SmallVector<mlir::ArrayAttr> alternatives;
 };
 
-/// Validate one complete history at its actual typed endpoint, then return a
-/// comparison key with identity transforms removed and adjacent views composed.
-/// Transposes moving only unit axes are reshape-equivalent. A slice restoring
-/// an entire padded input removes that padding; a slice selecting one complete
-/// tiled copy becomes a reshape, including across unit-axis reshapes.
-/// Retained transforms keep their order and original base name. A bare name
-/// implicitly uses the actual endpoint as its source frame. Return failure for
-/// malformed controls, discontinuous/stale endpoints or unsupported histories.
-/// No metadata is changed; this does not establish original-model
-/// correspondence or make a transformed base a port name. Use original
-/// histories, not comparison keys, to establish that proof.
+/// Produce a comparison key for one named history. The key retains the base
+/// name and the recorded mapping to endpointType. A bare name uses the endpoint
+/// as its source frame.
+///
+/// The normalizer removes identity steps and applies the supported composition
+/// rules in TensorNameHistory.cpp. This is a normal form for those rules.
+/// Equivalent mappings can have different keys. If the simplification does
+/// not converge within the work limit, return the original record.
+///
+/// Return failure if validateTensorNameHistory cannot validate the record at a
+/// static endpoint. This read-only query does not establish that the base
+/// name belongs to the original model or that a caller can use it as a port
+/// name.
 mlir::FailureOr<mlir::ArrayAttr> normalizeTensorNameViewHistory(
     mlir::ArrayAttr record, mlir::Type endpointType);
 
-/// Result of validating one raw history against an actual tensor endpoint.
-/// Unsupported includes deliberate conflict markers and unresolved shapes
-/// (MLIR dynamic sentinel or legacy -1);
-/// these are not invalid metadata. Valid does not establish model ownership.
+/// The outcome of checking a single recorded history at an SSA value's type.
 enum class TensorNameHistoryValidation {
+  /// The record and its mapping are consistent at a static tensor endpoint.
   Valid,
+  /// The input is malformed or is not a single history record.
   InvalidEncoding,
+  /// The entry contains an explicit unknown name.
   Unknown,
+  /// The mapping cannot be checked fully, for example with a dynamic shape
+  /// or unranked endpoint or a conflict marker.
   Unsupported,
+  /// A step has invalid controls, or an encoded element type conflicts with
+  /// another step or with the endpoint.
   InvalidTransform,
+  /// Consecutive steps disagree on the shape they share.
   Discontinuous,
+  /// The final recorded shape disagrees with the actual endpoint shape.
   StaleEndpoint
 };
 
-/// Validate grammar, transform controls/continuity and typed endpoint without
-/// simplifying the record or reading tensor payloads. Returns Unsupported when
-/// the available metadata cannot establish those checks. No IR is changed.
+/// Inspect one record's encoding, steps and endpoint without modifying IR.
+/// Check for an identifiable contradiction even if part of the mapping is
+/// unresolved. Model correspondence is checked separately.
 TensorNameHistoryValidation validateTensorNameHistory(
     mlir::ArrayAttr record, mlir::Type endpointType);
 

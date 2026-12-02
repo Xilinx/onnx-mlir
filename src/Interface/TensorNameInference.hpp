@@ -57,12 +57,14 @@ public:
     return {};
   }
 
-  /// Check the coordinate mapping of two fully static shapes.
+  /// Check one step against its two fully static shapes. The history
+  /// validator checks agreement between neighboring steps and the endpoint.
   [[nodiscard]] virtual bool isValidStaticMapping() const {
     return inShape == outShape;
   }
 
-  /// Whether this validated mapping leaves the tensor unchanged.
+  /// Whether this validated step leaves every value and coordinate unchanged.
+  /// The history normalizer may omit identity steps.
   [[nodiscard]] virtual bool isIdentity() const { return false; }
 
   [[nodiscard]] mlir::ArrayRef<int64_t> getInShape() const { return inShape; }

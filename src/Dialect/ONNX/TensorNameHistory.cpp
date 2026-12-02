@@ -606,6 +606,12 @@ TensorNameHistoryValidation validateTensorNameHistory(
   return unresolved ? Result::Unsupported : Result::Valid;
 }
 
+// Simplify a validated history in two passes. First omit identities and fold
+// neighboring steps. This includes Pad followed by a slice of the whole
+// original input, Tile followed by a slice of one complete copy, and an exact
+// integer widening cast followed by its inverse. The second pass reduces
+// supported reshape and transpose runs to a source reshape, an axis
+// permutation and an endpoint reshape. Other steps stay in order.
 static FailureOr<ArrayAttr> normalizeTensorNameViewHistoryOnce(
     ArrayAttr record, Type endpointType) {
   if (!endpointType || validateTensorNameHistory(record, endpointType) !=
