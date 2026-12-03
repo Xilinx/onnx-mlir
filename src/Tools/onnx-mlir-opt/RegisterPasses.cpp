@@ -44,6 +44,7 @@
 
 #include "mlir/Pass/PassRegistry.h"
 #include "src/Compiler/OnnxToMlirPasses.hpp"
+#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Pass/Passes.hpp"
 
 using namespace mlir;
@@ -477,6 +478,18 @@ void registerOMPasses(int optLevel) {
 }
 
 void registerMLIRPasses() {
+  // The pass registry keeps the first allocator for a pass argument.
+  // Register the stock canonicalizer with a listener before the default one.
+  mlir::registerPass([]() {
+    // The pass stores a pointer to this stateless listener.
+    static ResultNamesUpdater listener;
+    GreedyRewriteConfig config;
+    // Keep the defaults of the stock canonicalize pass.
+    config.setUseTopDownTraversal(true)
+        .setRegionSimplificationLevel(GreedySimplifyRegionLevel::Normal)
+        .setListener(&listener);
+    return mlir::createCanonicalizerPass(config);
+  });
   registerTransformsPasses();
   affine::registerAffinePasses();
   func::registerFuncPasses();
