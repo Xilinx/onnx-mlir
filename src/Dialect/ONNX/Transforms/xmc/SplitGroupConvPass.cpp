@@ -14,6 +14,7 @@
 
 #include "src/Dialect/ONNX/DialectBuilder.hpp"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
+#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Pass/Passes.hpp"
 
 using namespace mlir;
@@ -492,7 +493,8 @@ struct SplitGroupConvPass
     RewritePatternSet patterns(context);
     patterns.add<SplitGroupConvPattern>(context);
 
-    if (failed(applyPatternsGreedily(funcOp, std::move(patterns)))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            funcOp, std::move(patterns)))) {
       signalPassFailure();
     }
   }
