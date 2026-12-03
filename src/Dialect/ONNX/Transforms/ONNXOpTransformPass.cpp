@@ -18,6 +18,7 @@
 #include "mlir/Transforms/Passes.h"
 
 #include "src/Dialect/ONNX/ONNXOps.hpp"
+#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Pass/Passes.hpp"
 
 using namespace mlir;
@@ -86,6 +87,11 @@ void ONNXOpTransformPass::runOnOperation() {
 
   assert(onnxOpTransformThreshold > 0);
   int n = onnxOpTransformThreshold;
+  onnx_mlir::ResultNamesUpdater listener;
+  GreedyRewriteConfig canonicalizerConfig;
+  canonicalizerConfig.setUseTopDownTraversal(true)
+      .setRegionSimplificationLevel(GreedySimplifyRegionLevel::Normal)
+      .setListener(&listener);
   OperationFingerPrint before(module);
   do {
     OpPassManager dynamicPM("builtin.module");
@@ -100,7 +106,7 @@ void ONNXOpTransformPass::runOnOperation() {
                       enableReluHardSigmoidRecomposition}));
     dynamicPM.addNestedPass<func::FuncOp>(
         onnx_mlir::createShapeInferencePass());
-    dynamicPM.addPass(mlir::createCanonicalizerPass());
+    dynamicPM.addPass(mlir::createCanonicalizerPass(canonicalizerConfig));
     dynamicPM.addNestedPass<func::FuncOp>(
         onnx_mlir::createShapeInferencePass());
     // Convolution Optimization currently only for CPU.

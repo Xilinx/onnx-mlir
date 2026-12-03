@@ -41,6 +41,7 @@
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 #include "src/Dialect/ONNX/Transforms/LegalizeQuarkQuantizedOps.hpp"
+#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Pass/Passes.hpp"
 
 using namespace mlir;
@@ -504,7 +505,8 @@ public:
     RewritePatternSet greedyPatterns(&ctx);
 
     onnx_mlir::getLegalizeQuarkQuantizedOpsPatterns(greedyPatterns);
-    if (failed(applyPatternsGreedily(op, std::move(greedyPatterns))))
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            op, std::move(greedyPatterns))))
       return signalPassFailure();
   }
 };
