@@ -78,7 +78,7 @@ public:
       size[axis] = 1;
       Value sliceOp = create.onnx.slice(input, starts, size);
       auto reshape = create.onnx.reshape(sliceOp, resultTy.getShape());
-      rewriter.replaceOp(op, reshape);
+      tosa::replaceOpPreservingResultNames(rewriter, op, reshape);
       return success();
     }
 
@@ -118,7 +118,7 @@ public:
     if (!newGather.has_value()) {
       return failure();
     }
-    rewriter.replaceOp(op, newGather.value());
+    tosa::replaceOpPreservingResultNames(rewriter, op, newGather.value());
 
     return success();
   }

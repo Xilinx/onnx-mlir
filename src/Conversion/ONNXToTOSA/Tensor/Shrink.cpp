@@ -74,7 +74,7 @@ public:
     auto secondSelect = onnxBuilder.where(
         input.getType(), secondCmp, secondFormula, firstSelect);
 
-    rewriter.replaceOp(shrinkOp, secondSelect);
+    tosa::replaceOpPreservingResultNames(rewriter, shrinkOp, secondSelect);
 
     return success();
   }
