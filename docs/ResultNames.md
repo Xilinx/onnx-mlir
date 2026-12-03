@@ -61,10 +61,16 @@ today's single-history format can keep only one name. Some rewrites
 append `["MultiUseConflict"]` to the producer's history, for example
 `ResultNames = [["x", ["MultiUseConflict"]]]`. This tells the listener
 to keep the producer's existing name even if the producer temporarily
-has only one user. The marker leaves the name available for inference
-and carries no tensor transform. If both names describe the same value,
-a format that supports aliases could keep both. See
+has only one user. If both names describe the same value, a format
+that supports aliases could keep both. See
 [Equivalent results and fusion](#equivalent-results-and-fusion).
+
+Inference carries the marker along with the source history. For example,
+inferring the name of a Transpose result from a marked input appends the
+Transpose record after `["MultiUseConflict"]`. Backward inference does the
+same with an inverse transform. The marker carries no tensor transform,
+but the listener still treats it as a reason to preserve the inferred
+name if that value is later used as a replacement.
 
 ### Moving a Transpose through Relu
 
@@ -141,6 +147,71 @@ example, a lowering that replaces a named ONNX result with a newly created
 value needs to carry the result's history if the new value still describes
 that tensor. A temporary value introduced solely by the lowering may have
 no original tensor name.
+
+## Recovering missing names after rewrites
+
+Run `onnx-mlir-opt --onnx-infer-tensornames` to try to fill gaps left by
+a pass that does not maintain all `ResultNames` histories. This standalone
+pass walks operation results and uses the same inference as the rewrite
+listener. It needs a surviving name connected to the unnamed value by
+supported transforms.
+
+| State | IR encoding | Possible outcome of inference |
+| --- | --- | --- |
+| Unnamed | No `ResultNames` attribute, no entry for this result, or an empty string (`""`). | Inference records a name and history if it finds a supported path. Otherwise the result remains unnamed. |
+| Named | A plain name such as `"x"` or a history such as `["x", transform, ...]`. | Inference retains the entry and can use it to infer names for neighboring values. |
+
+An explicit empty string preserves the position of a later named result.
+For example, `ResultNames = ["", "y"]` names result #1 and leaves result #0
+unnamed.
+
+The next two examples show how inference names an unnamed value from
+either its defining operation or one of its consumers. Both searches use
+`TensorNameInference` to relate operand zero to result zero. Inference tries
+the consumer first, usually the value's only use. If it finds no name
+that way, it tries the defining operation.
+
+### Infer a name from the defining operation
+
+Run the standalone pass on this function.
+
+```mlir
+func.func @forward(%a: tensor<2x3xf32> {onnx.name = "x"}) -> tensor<3x2xf32> {
+  %v = "onnx.Transpose"(%a) {perm = [1, 0]}
+    : (tensor<2x3xf32>) -> tensor<3x2xf32>
+  return %v : tensor<3x2xf32>
+}
+```
+
+The unnamed `%v` is the transpose of the named input `x`. The pass adds
+`ResultNames = [["x", ["Transpose", [2, 3], [1, 0], [3, 2]]]]` to the
+transpose. This is forward inference because the record applies the same
+permutation as the operation.
+
+### Infer a name from a consumer
+
+Suppose a rewrite moves a transpose from before a Relu to after it
+and transfers the original output name `y` to the replacement result.
+The rewrite introduces a new Relu result `%tmp`. A listener that sees
+the replacement can infer the history of `%tmp` at that point. If the
+rewrite leaves it unnamed, run the standalone pass on the rewritten
+function below.
+
+```mlir
+func.func @backward(%x: tensor<2x3x4xf32>) -> tensor<3x4x2xf32> {
+  %tmp = "onnx.Relu"(%x) : (tensor<2x3x4xf32>) -> tensor<2x3x4xf32>
+  %v = "onnx.Transpose"(%tmp) {perm = [1, 2, 0], ResultNames = ["y"]}
+    : (tensor<2x3x4xf32>) -> tensor<3x4x2xf32>
+  return %v : tensor<3x4x2xf32>
+}
+```
+
+The unnamed `%tmp` feeds the transpose whose result is named `y`. The pass
+adds `ResultNames = [["y", ["Transpose", [3, 4, 2], [2, 0, 1], [2, 3, 4]]]]`
+to Relu. The recorded permutation `[2, 0, 1]` undoes `[1, 2, 0]`, so the
+record describes how to obtain `%tmp` from `y`. A name on the function
+argument would still leave Relu between that name and `%tmp`. Relu does
+not implement `TensorNameInference`. The transpose keeps its existing name.
 
 ## Current limitations and possible directions
 
@@ -304,68 +375,3 @@ and any conversion attributes that affect the result. For example,
 `f32 → bf16 → f32` can change values even though the first and last types
 match. A record of that sequence can help a reader relate the values.
 Removing the conversions from a history requires a separate proof.
-
-## Recovering missing names after rewrites
-
-Run `onnx-mlir-opt --onnx-infer-tensornames` to try to fill gaps left by
-a pass that does not maintain all `ResultNames` histories. This standalone
-pass walks operation results and uses the same inference as the rewrite
-listener. It needs a surviving name connected to the unnamed value by
-supported transforms.
-
-| State | IR encoding | Possible outcome of inference |
-| --- | --- | --- |
-| Unnamed | No `ResultNames` attribute, no entry for this result, or an empty string (`""`). | Inference records a name and history if it finds a supported path. Otherwise the result remains unnamed. |
-| Named | A plain name such as `"x"` or a history such as `["x", transform, ...]`. | Inference retains the entry and can use it to infer names for neighboring values. |
-
-An explicit empty string preserves the position of a later named result.
-For example, `ResultNames = ["", "y"]` names result #1 and leaves result #0
-unnamed.
-
-The next two examples show how inference names an unnamed value from
-either its defining operation or one of its consumers. Both searches use
-`TensorNameInference` to relate operand zero to result zero. Inference tries
-the consumer first, usually the value's only use. If it finds no name
-that way, it tries the defining operation.
-
-### Infer a name from the defining operation
-
-Run the standalone pass on this function.
-
-```mlir
-func.func @forward(%a: tensor<2x3xf32> {onnx.name = "x"}) -> tensor<3x2xf32> {
-  %v = "onnx.Transpose"(%a) {perm = [1, 0]}
-    : (tensor<2x3xf32>) -> tensor<3x2xf32>
-  return %v : tensor<3x2xf32>
-}
-```
-
-The unnamed `%v` is the transpose of the named input `x`. The pass adds
-`ResultNames = [["x", ["Transpose", [2, 3], [1, 0], [3, 2]]]]` to the
-transpose. This is forward inference because the record applies the same
-permutation as the operation.
-
-### Infer a name from a consumer
-
-Suppose a rewrite moves a transpose from before a Relu to after it
-and transfers the original output name `y` to the replacement result.
-The rewrite introduces a new Relu result `%tmp`. A listener that sees
-the replacement can infer the history of `%tmp` at that point. If the
-rewrite leaves it unnamed, run the standalone pass on the rewritten
-function below.
-
-```mlir
-func.func @backward(%x: tensor<2x3x4xf32>) -> tensor<3x4x2xf32> {
-  %tmp = "onnx.Relu"(%x) : (tensor<2x3x4xf32>) -> tensor<2x3x4xf32>
-  %v = "onnx.Transpose"(%tmp) {perm = [1, 2, 0], ResultNames = ["y"]}
-    : (tensor<2x3x4xf32>) -> tensor<3x4x2xf32>
-  return %v : tensor<3x4x2xf32>
-}
-```
-
-The unnamed `%tmp` feeds the transpose whose result is named `y`. The pass
-adds `ResultNames = [["y", ["Transpose", [3, 4, 2], [2, 0, 1], [2, 3, 4]]]]`
-to Relu. The recorded permutation `[2, 0, 1]` undoes `[1, 2, 0]`, so the
-record describes how to obtain `%tmp` from `y`. A name on the function
-argument would still leave Relu between that name and `%tmp`. Relu does
-not implement `TensorNameInference`. The transpose keeps its existing name.
