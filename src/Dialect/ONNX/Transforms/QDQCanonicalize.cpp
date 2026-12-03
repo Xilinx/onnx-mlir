@@ -1,4 +1,4 @@
-// Copyright (C) 2022 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2022 - 2026 Advanced Micro Devices, Inc. All rights reserved.
 
 #include <memory>
 
@@ -6,6 +6,7 @@
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/IR/MLIRContext.h>
 #include <mlir/IR/PatternMatch.h>
+#include <mlir/Interfaces/SideEffectInterfaces.h>
 #include <mlir/Pass/Pass.h>
 #include <mlir/Rewrite/FrozenRewritePatternSet.h>
 #include <mlir/Support/LLVM.h>
@@ -13,6 +14,7 @@
 
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
+#include "src/Dialect/ONNX/TensorName.hpp"
 #include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Pass/Passes.hpp"
 
@@ -36,11 +38,33 @@ struct FoldQDQPattern : public OpRewritePattern<ONNXQuantizeLinearOp> {
       return failure();
     if (!isDequantQuantSame(dqOp, qOp, maxRoundTripDiff))
       return failure();
+    // If the DQ also feeds other consumers, they still read the upstream Q's
+    // tensor, so its name must survive the fold. Without the tag,
+    // ResultNamesUpdater would copy this Q's name onto the upstream Q
+    // (its guard only sees the upstream Q's single use, the DQ).
+    if (qOp->hasAttr("ResultNames") && dqHasOtherLiveUses(dqOp, qOp))
+      tagMultiUseConflict(dqOp.getX());
     rewriter.replaceOp(qOp, dqOp.getX());
     return success();
   }
 
 private:
+  static bool dqHasOtherLiveUses(
+      ONNXDequantizeLinearOp dqOp, ONNXQuantizeLinearOp qOp) {
+    return llvm::any_of(dqOp.getY().getUsers(), [&](Operation *user) {
+      return user != qOp.getOperation() && !isOpTriviallyDead(user);
+    });
+  }
+
+  static void tagMultiUseConflict(Value value) {
+    TensorName name(value);
+    if (!name || llvm::any_of(name.getTransforms(),
+                     [](Transform *t) { return isa<MultiUseConflict>(t); }))
+      return;
+    name.push_back(std::make_unique<MultiUseConflict>());
+    (void)name.setTo(value);
+  }
+
   // Controls how closely the DQ->Q pair must act as an identity. For every
   // quantized integer x in the storage range, DequantizeLinear(x) followed
   // by QuantizeLinear must produce a value no further than this from x
