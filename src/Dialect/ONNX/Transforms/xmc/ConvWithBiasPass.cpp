@@ -1,4 +1,4 @@
-// Copyright (C) 2022 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2022-2026 Advanced Micro Devices, Inc. All rights reserved.
 
 //===----------------------------------------------------------------------===//
 // ConvWithBiasPass
@@ -203,10 +203,8 @@ struct ConvWithBiasPass
     patterns.add<ConvWithBiasPattern>(context);
 
     GreedyRewriteConfig config;
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
     config.setStrictness(GreedyRewriteStrictness::ExistingAndNewOps);
-    if (failed(applyPatternsGreedily(
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
             getOperation(), std::move(patterns), config))) {
       signalPassFailure();
     }

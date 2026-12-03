@@ -123,10 +123,8 @@ struct ReplaceQDQResizePass
 
     GreedyRewriteConfig config;
     config.setRegionSimplificationLevel(GreedySimplifyRegionLevel::Disabled);
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
 
-    if (failed(applyPatternsGreedily(
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
             getOperation(), std::move(patterns), config))) {
       getOperation().emitError(
           "replace-qdq-resize: greedy pattern rewrite did not converge");

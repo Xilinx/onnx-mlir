@@ -1,3 +1,5 @@
+// Modifications Copyright (C) 2026 Advanced Micro Devices, Inc. All rights
+// reserved.
 /*
  *  © Copyright 2026 Advanced Micro Devices, Inc. All rights reserved.
  */
@@ -312,10 +314,9 @@ struct FuseConvActivationPass
     GreedyRewriteConfig config;
     config.setUseTopDownTraversal(true);
     config.setMaxIterations(10);
-    onnx_mlir::ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
 
-    if (failed(applyPatternsGreedily(function, std::move(patterns), config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            function, std::move(patterns), config))) {
       signalPassFailure();
     }
   }

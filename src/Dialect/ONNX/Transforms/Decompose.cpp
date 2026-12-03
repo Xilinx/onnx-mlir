@@ -6461,9 +6461,8 @@ void DecomposeONNXToONNXPass::runOnOperation() {
   }
 #endif
 
-  onnx_mlir::ResultNamesUpdater rnUpdater;
-  if (failed(applyPatternsGreedily(function, std::move(patterns),
-          GreedyRewriteConfig().setListener(&rnUpdater))))
+  if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+          function, std::move(patterns))))
     signalPassFailure();
 }
 

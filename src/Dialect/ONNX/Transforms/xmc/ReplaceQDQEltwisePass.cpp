@@ -1,6 +1,6 @@
 //===- ReplaceQDQEltwisePass.cpp - Fuse Quantized Eltwise Patterns -------===//
 //
-// Copyright (C) 2023, Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2023-2026, Advanced Micro Devices, Inc. All rights reserved.
 //
 // This pass performs fusion patterns on element-wise operations that already
 // have quantized types (after quant-types pass). It runs after quant-types, so
@@ -1196,10 +1196,8 @@ struct ReplaceQDQEltwisePass
     config.setUseTopDownTraversal(true);
     config.setMaxIterations(10);
 
-    onnx_mlir::ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-
-    if (failed(applyPatternsGreedily(function, std::move(patterns), config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            function, std::move(patterns), config))) {
       signalPassFailure();
     }
   }
