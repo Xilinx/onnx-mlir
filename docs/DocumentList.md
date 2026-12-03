@@ -18,6 +18,7 @@ This document serves as an index for onnx-mlir documents.
 * Onnx operation are represented with  [ONNX dialect](Dialects/onnx.md) in onnx-mlir.
 * Supported ONNX graph initializers can be represented by a
 [deferred source operation](InitializerSources.md).
+* [Tensor names](ResultNames.md) describes ResultNames in imported and rewritten IR.
 * This [document](ImportONNXDefs.md#add_operation)
 tell you how to generate an ONNX operation into ONNX dialect.
 * After an ONNX model is imported into onnx-mlir, several graph-level transformations will be applied.
