@@ -168,6 +168,48 @@ and 6. Their correspondences to operand zero are slices `[0, 2)` and
 operations. Giving Split a per-result interface would allow inference to
 describe those mappings before decomposition.
 
+### Establishing a value correspondence
+
+Which correspondences can an op interface describe, and which must a
+rewrite supply? A replacement notification identifies the old and new
+SSA results. For a rewrite that changes layout, the history also needs
+the mapping between their coordinates.
+
+For example, a MatMul lowering can produce an intermediate in a
+different axis order, then transpose it back to the original order.
+
+```text
+Before
+  %out = MatMul(%a, %b)          // ResultNames = ["product"]
+
+After
+  %tmp = LoweredMatMul(%a, %b)   // axes in implementation order
+  %out = Transpose(%tmp, perm)   // ResultNames = ["product"]
+```
+
+The replacement identifies the final result that receives `"product"`.
+The Transpose interface can relate the intermediate to that result using
+the inverse permutation. If a fused op performs the same permutation
+internally, its interface or the rewrite must describe the mapping
+explicitly. Equal shapes alone cannot identify the axis order.
+
+### What backward inference can recover
+
+How should an interface distinguish a complete inverse, a partial
+correspondence, and an unsupported inverse?
+
+```text
+%t = Transpose(%x, [1, 0])      // ResultNames = ["transposed"]
+%s = Slice(%x, axis=0, [2, 4)) // ResultNames = ["sliced"]
+```
+
+If `%x` is unnamed, the inverse transpose reconstructs it completely from
+`"transposed"`. The slice only establishes where `"sliced"` fits in
+`%x`. Its elements say nothing about the rest of `%x`. A lossy cast can
+discard information even when the input and output have the same shape.
+Backward inference needs to know which of these relationships can
+support a complete history.
+
 ### Equivalent results and fusion
 
 The single-history representation can lose names when equivalent results are
@@ -213,6 +255,22 @@ When the external output has no name, any name considered for it still needs
 a correspondence to that value. Names of internal results such as `"sum"`
 belong to those values if the values still exist. The CSE example is a reason to support multiple histories. The
 fusion example is a reason to review their use at each rewrite site.
+
+### Introducing aliases without breaking readers
+
+How should consumers of a single history read an entry with several
+equivalent histories? In the CSE example, the surviving value could
+carry both `"left"` and `"right"`. A consumer that emits one name would
+need a published selection rule. One possible rule is to keep the
+surviving op's original history first and order the remaining histories
+deterministically. The format must also specify how older readers
+encountering an alias entry can handle it.
+
+The no-op Reshape example gives a migration case for
+`MultiUseConflict`. If the rewrite establishes that `"producer"` and
+`"reshaped"` describe the same value, an alias-aware writer could retain
+both. Whether the marker can be retired also depends on how existing
+readers and rewrites preserve the producer's name.
 
 ### Aliases from constant folding
 
