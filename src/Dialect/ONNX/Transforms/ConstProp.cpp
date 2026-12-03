@@ -2629,8 +2629,20 @@ public:
             dqOp, "unsupported per-axis scale/zp");
     }
 
-    FloatType f64Type = rewriter.getF64Type();
     OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
+
+    // Splat x and non-f32 results take the generic path below.
+    if (!xElems.isSplat()) {
+      if (ElementsAttr dequantized =
+              dequantizeDirect(elementsBuilder, xElems, scaleElems, zpElems,
+                  axis, RankedTensorType::get(xShape, floatType))) {
+        rewriter.replaceOp(dqOp,
+            createReplacingConstantOp(rewriter, dqOp.getY(), dequantized));
+        return success();
+      }
+    }
+
+    FloatType f64Type = rewriter.getF64Type();
 
     // Reshape a per-axis scale/zp (1-D of length xShape[axis]) so it
     // broadcasts against x's shape; per-tensor (scalar) needs no reshape.
@@ -2673,6 +2685,59 @@ public:
   }
 
 private:
+  static double pick(ArrayRef<double> v, int64_t channel) {
+    return v.size() == 1 ? v[0] : v[channel];
+  }
+
+  // y = (x - zp) * scale over [outer, axisDim, inner].
+  template <BType XTag>
+  static ElementsAttr dequantizeTyped(OnnxElementsAttrBuilder &builder,
+      ElementsAttr xElems, ShapedType yType, ArrayRef<double> scales,
+      ArrayRef<double> zps, int64_t axisDim, int64_t inner) {
+    ArrayBuffer<CppType<XTag>> xBuf = getElementsArray<CppType<XTag>>(xElems);
+    ArrayRef<CppType<XTag>> x = xBuf.get();
+    return builder.fromArray<float>(yType, [&](MutableArrayRef<float> y) {
+      for (size_t i = 0, n = y.size(); i < n;) {
+        for (int64_t c = 0; c < axisDim; ++c) {
+          double s = scales.size() == 1 ? scales[0] : scales[c];
+          double z = zps.size() == 1 ? zps[0] : zps[c];
+          for (int64_t k = 0; k < inner; ++k, ++i) {
+            double v = WideNum::widen<XTag>(x[i]).template to<double>(XTag);
+            y[i] = static_cast<float>((v - z) * s);
+          }
+        }
+      }
+    });
+  }
+
+  // Writes the f32 result directly instead of keeping the generic path's f64
+  // buffer alive. Null if the result is not f32.
+  static ElementsAttr dequantizeDirect(OnnxElementsAttrBuilder &builder,
+      ElementsAttr xElems, ElementsAttr scaleElems, ElementsAttr zpElems,
+      int64_t axis, ShapedType yType) {
+    if (!yType.getElementType().isF32())
+      return ElementsAttr();
+    static const double zero = 0.0;
+    FloatType f64 = Float64Type::get(yType.getContext());
+    ArrayBuffer<double> scales =
+        getElementsArray<double>(builder.castToFPElementType(scaleElems, f64));
+    ArrayBuffer<double> zps =
+        zpElems ? getElementsArray<double>(
+                      builder.castToFPElementType(zpElems, f64))
+                : ArrayBuffer<double>(ArrayRef<double>(zero));
+
+    int64_t axisDim = 1, inner = yType.getNumElements();
+    if (scales.get().size() > 1 || zps.get().size() > 1) {
+      axisDim = yType.getDimSize(axis);
+      inner = ShapedType::getNumElements(yType.getShape().drop_front(axis + 1));
+    }
+    return dispatchByBType(
+        btypeOfMlirType(xElems.getElementType()), [&](auto xTag) {
+          return dequantizeTyped<decltype(xTag)::value>(
+              builder, xElems, yType, scales.get(), zps.get(), axisDim, inner);
+        });
+  }
+
   bool foldWeights;
 };
 
