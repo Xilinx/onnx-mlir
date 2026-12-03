@@ -1,6 +1,6 @@
 lit~=15.0
 numpy==2.0.2
-onnx==1.22.0
+onnx==1.23.2
 protobuf==6.33.5
 pyyaml==6.0.3
 pytest==8.3.5
