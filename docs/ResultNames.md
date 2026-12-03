@@ -148,6 +148,28 @@ value needs to carry the result's history if the new value still describes
 that tensor. A temporary value introduced solely by the lowering may have
 no original tensor name.
 
+### Preserving names in dialect conversion
+
+A conversion pattern can identify the new value that represents its
+original result before calling `ConversionPatternRewriter::replaceOp`.
+For example, a MatMul lowering can build a matrix product in an
+implementation-specific layout and finish with a Transpose. Copy the
+original `ResultNames` to the Transpose result when it restores the original
+value and type. If another conversion replaces that result, it must carry
+the history to its own corresponding endpoint.
+
+Set the attribute through the conversion rewriter so the update participates
+in rollback. A pattern may copy the history directly to a fresh endpoint
+whose type and logical value match. Replacements that reuse a named value or
+change its type or coordinate mapping need a rule for reconciling names or
+recording the transform.
+
+`ConversionConfig::listener` receives delayed notifications. The
+conversion API does not guarantee the IR state visible to the callback.
+`ResultNamesUpdater` relies on reading operands, uses, and attributes
+during greedy replacement, so conversion patterns should transfer the
+history while they have the original result and its replacement.
+
 ## Recovering missing names after rewrites
 
 Run `onnx-mlir-opt --onnx-infer-tensornames` to try to fill gaps left by
