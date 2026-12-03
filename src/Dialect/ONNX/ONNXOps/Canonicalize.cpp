@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <limits>
 #include <math.h>
 #include <numeric>
 
@@ -5659,6 +5660,38 @@ struct NormalizeMinMaxPattern : public OpRewritePattern<Op> {
   }
 };
 
+// Max(X, -inf) and Min(X, +inf) are identities except for NaN behavior.
+template <typename Op>
+struct RemoveInfinityBoundPattern : public OpRewritePattern<Op> {
+  static_assert(std::is_same_v<Op, ONNXMinOp> || std::is_same_v<Op, ONNXMaxOp>,
+      "infinity bounds are supported only for Min and Max");
+  using OpRewritePattern<Op>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      Op op, PatternRewriter &rewriter) const override {
+    if (op->getNumOperands() != 2)
+      return rewriter.notifyMatchFailure(op, "expected a binary bound");
+    Value input = op->getOperand(0);
+    Value bound = op->getOperand(1);
+    auto type = dyn_cast<ShapedType>(input.getType());
+    if (!type || !isa<FloatType>(type.getElementType()) ||
+        input.getType() != op.getResult().getType())
+      return rewriter.notifyMatchFailure(
+          op, "expected floating-point input with unchanged result type");
+    double infinity = std::numeric_limits<double>::infinity();
+    if constexpr (std::is_same_v<Op, ONNXMaxOp>)
+      infinity = -infinity;
+    if (!isConstOf(bound, infinity))
+      return rewriter.notifyMatchFailure(
+          op, "expected an identity infinity bound");
+    if (!isShapePreservingBroadcast(bound, input))
+      return rewriter.notifyMatchFailure(
+          op, "infinity bound may expand input shape");
+    rewriter.replaceOp(op, input);
+    return success();
+  }
+};
+
 // Rewrite integer Min(Max(x, lower), upper) to Clip(x, lower, upper) for
 // constant scalar or shape-preserving splat bounds.
 struct MinMaxToClipPattern : public OpRewritePattern<ONNXMinOp> {
@@ -6256,6 +6289,8 @@ void ONNXMaxOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   results.insert<SingleOperandMinMaxPattern<ONNXMaxOp>>(context);
   results.insert<NormalizeMinMaxPattern<ONNXMaxOp>>(context);
+  if (enableUnsafeFPMath)
+    results.insert<RemoveInfinityBoundPattern<ONNXMaxOp>>(context);
   results.insert<PropagateReshapeThroughBinaryOpPattern<ONNXMaxOp>>(context);
   if (enableUnsafeFPMath)
     results.insert<CenteredVariancePattern>(context);
@@ -6273,6 +6308,8 @@ void ONNXMinOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   results.insert<SingleOperandMinMaxPattern<ONNXMinOp>>(context);
   results.insert<NormalizeMinMaxPattern<ONNXMinOp>>(context);
+  if (enableUnsafeFPMath)
+    results.insert<RemoveInfinityBoundPattern<ONNXMinOp>>(context);
   results.insert<PropagateReshapeThroughBinaryOpPattern<ONNXMinOp>>(context);
   results.insert<MinMaxToClipPattern>(context);
 }

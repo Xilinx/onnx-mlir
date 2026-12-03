@@ -1420,40 +1420,176 @@ struct RecomposeMishFromMulPattern : public OpRewritePattern<ONNXMulOp> {
   }
 };
 
+// Recompose E / ReduceSum(E), with E = Exp(X) or Exp(X - ReduceMax(X)).
+struct RecomposeSoftmaxFromDivPattern : public OpRewritePattern<ONNXDivOp> {
+  using OpRewritePattern<ONNXDivOp>::OpRewritePattern;
+
+  // Read a single nonnegative constant axis after axis canonicalization.
+  static FailureOr<int64_t> getCanonicalAxis(Value axes, int64_t rank) {
+    int64_t axis;
+    if (!onnx_mlir::extractI64Scalar(axes, axis) || axis < 0 || axis >= rank)
+      return failure();
+    return axis;
+  }
+
+  // Return the input before stabilization, or fail if it cannot be absorbed.
+  static FailureOr<Value> getUnshiftedInput(Value input, int64_t axis,
+      int64_t rank, SmallVectorImpl<Location> &locs) {
+    auto sub = input.getDefiningOp<ONNXSubOp>();
+    if (!sub)
+      return input;
+    auto max = sub.getOperand(1).getDefiningOp<ONNXReduceMaxOp>();
+    if (!max || max.getData() != sub.getOperand(0) || !max.getKeepdims() ||
+        sub.getOperand(0).getType() != input.getType() ||
+        !sub.getResult().hasOneUse() || !max.getResult().hasOneUse())
+      return failure();
+    auto maxAxis = getCanonicalAxis(max.getAxes(), rank);
+    if (failed(maxAxis) || *maxAxis != axis)
+      return failure();
+    locs.append({sub.getLoc(), max.getLoc()});
+    return sub.getOperand(0);
+  }
+
+  LogicalResult matchAndRewrite(
+      ONNXDivOp op, PatternRewriter &rewriter) const override {
+    auto exp = op.getOperand(0).getDefiningOp<ONNXExpOp>();
+    auto sum = op.getOperand(1).getDefiningOp<ONNXReduceSumOp>();
+    if (!exp || !sum || sum.getData() != exp.getResult() || !sum.getKeepdims())
+      return rewriter.notifyMatchFailure(
+          op, "expected Exp divided by its keepdims ReduceSum");
+    if (!exp.getResult().hasNUses(2) || !sum.getResult().hasOneUse())
+      return rewriter.notifyMatchFailure(
+          op, "Softmax intermediates have external consumers");
+    Value input = exp.getOperand();
+    auto inputType = dyn_cast<RankedTensorType>(input.getType());
+    if (!inputType || !isa<FloatType>(inputType.getElementType()) ||
+        input.getType() != op.getResult().getType())
+      return rewriter.notifyMatchFailure(
+          op, "expected ranked floating-point input and matching output type");
+    auto sumAxis = getCanonicalAxis(sum.getAxes(), inputType.getRank());
+    if (failed(sumAxis))
+      return rewriter.notifyMatchFailure(
+          op, "expected one canonical nonnegative constant sum axis");
+    SmallVector<Location> locs{op.getLoc(), exp.getLoc(), sum.getLoc()};
+    auto unshiftedInput =
+        getUnshiftedInput(input, *sumAxis, inputType.getRank(), locs);
+    if (failed(unshiftedInput))
+      return rewriter.notifyMatchFailure(
+          op, "cannot absorb the complete Softmax stabilization branch");
+    onnx_mlir::OnnxBuilder create(rewriter, rewriter.getFusedLoc(locs));
+    Value result =
+        create.softmax(op.getResult().getType(), *unshiftedInput, *sumAxis);
+    rewriter.replaceOp(op, result);
+    return success();
+  }
+};
+
 struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
   using OpRewritePattern<ONNXMulOp>::OpRewritePattern;
 
   LogicalResult matchAndRewrite(
       ONNXMulOp mulOp, PatternRewriter &rewriter) const final {
     using namespace onnx_mlir;
-    Location loc = mulOp.getLoc();
-    // Match:
-    // - for exact gelu
-    // gelu(x) = 0.5 * x * (1 + erf(x/1.41421354))
-    // where 1.41421354 is sqrt(2).
-    //
-    // or
-    //
-    // - for approximate gelu
-    // gelu(x) = 0.5 * x * (1 + tanh[0.797884583 * (x + 0.044715 * x^3)])
-    // where 0.797884583 is sqrt(2/pi).
     Value x;
     bool isExactGelu = false;
     if (!matchGeluPattern(mulOp, x, isExactGelu))
       return failure();
 
-    // Replace
-    MultiDialectBuilder<OnnxBuilder> create(rewriter, loc);
+    OnnxBuilder create(rewriter, mulOp.getLoc());
     StringAttr approximateAttr =
         rewriter.getStringAttr(isExactGelu ? "none" : "tanh");
-    Value res = create.onnx.gelu(x, approximateAttr);
+    Value res = create.gelu(x, approximateAttr);
     copySingleResultType(mulOp, res);
     rewriter.replaceOp(mulOp, res);
     return success();
   }
 
+  template <typename Op>
+  static bool matchShapePreservingConstAndOp(
+      Value lhs, Value rhs, double constant, Value x, Op &matched) {
+    if (!onnx_mlir::matchConstAndOp<Op>(lhs, rhs, constant, matched))
+      return false;
+    Value bound = lhs == matched.getResult() ? rhs : lhs;
+    return onnx_mlir::isShapePreservingBroadcast(bound, x);
+  }
+
+  // Recognize x cubed as either Pow(x, 3) or Mul(Mul(x, x), x).
+  static bool matchCubic(Value value, Value x) {
+    using namespace onnx_mlir;
+    if (auto pow = value.getDefiningOp<ONNXPowOp>())
+      return pow->hasOneUse() && pow.getOperand(0) == x &&
+             isConstOf(pow.getOperand(1), 3.0) &&
+             isShapePreservingBroadcast(pow.getOperand(1), x);
+    auto mul = value.getDefiningOp<ONNXMulOp>();
+    ONNXMulOp square;
+    return mul && mul->hasOneUse() &&
+           matchValueAndOp<ONNXMulOp>(
+               mul.getOperand(0), mul.getOperand(1), x, square) &&
+           square->hasOneUse() && square.getOperand(0) == x &&
+           square.getOperand(1) == x;
+  }
+
+  // Match the tanh argument sqrt(2/pi) * (x + 0.044715 * x cubed).
+  static bool matchTanhArgument(ONNXTanhOp tanh, Value x) {
+    using namespace onnx_mlir;
+    auto argument = tanh.getOperand().getDefiningOp<ONNXMulOp>();
+    ONNXAddOp sum;
+    if (!tanh->hasOneUse() || !argument || !argument->hasOneUse() ||
+        !matchShapePreservingConstAndOp<ONNXAddOp>(argument.getOperand(0),
+            argument.getOperand(1), 0.797884583, x, sum))
+      return false;
+    if (!sum->hasOneUse())
+      return false;
+    ONNXMulOp scaledCubic;
+    if (!matchValueAndOp<ONNXMulOp>(
+            sum.getOperand(0), sum.getOperand(1), x, scaledCubic))
+      return false;
+    if (!scaledCubic->hasOneUse())
+      return false;
+    auto matchScaledCubic = [x](Value coefficient, Value cubic) {
+      return isConstOf(coefficient, 0.044715) &&
+             isShapePreservingBroadcast(coefficient, x) && matchCubic(cubic, x);
+    };
+    Value lhs = scaledCubic.getOperand(0);
+    Value rhs = scaledCubic.getOperand(1);
+    return matchScaledCubic(lhs, rhs) || matchScaledCubic(rhs, lhs);
+  }
+
+  // Match activation = 0.5 * tanh(GELU argument for input) + 0.5.
+  static bool matchDistributedTanhGeluOperands(Value input, Value activation) {
+    using namespace onnx_mlir;
+    auto sum = activation.getDefiningOp<ONNXAddOp>();
+    ONNXMulOp scaledTanh;
+    if (!sum || !sum->hasOneUse() ||
+        !matchShapePreservingConstAndOp<ONNXMulOp>(
+            sum.getOperand(0), sum.getOperand(1), 0.5, input, scaledTanh))
+      return false;
+    if (!scaledTanh->hasOneUse())
+      return false;
+    ONNXTanhOp tanh;
+    return matchShapePreservingConstAndOp<ONNXTanhOp>(scaledTanh.getOperand(0),
+               scaledTanh.getOperand(1), 0.5, input, tanh) &&
+           matchTanhArgument(tanh, input);
+  }
+
+  // Match the distributed form x * (0.5 * tanh(argument) + 0.5).
+  static FailureOr<Value> matchDistributedTanhGelu(ONNXMulOp root) {
+    Value lhs = root.getOperand(0);
+    Value rhs = root.getOperand(1);
+    if (matchDistributedTanhGeluOperands(lhs, rhs))
+      return lhs;
+    if (matchDistributedTanhGeluOperands(rhs, lhs))
+      return rhs;
+    return failure();
+  }
+
   static bool matchGeluPattern(ONNXMulOp mulOp, Value &x, bool &isExactGelu) {
     using namespace onnx_mlir;
+    if (auto input = matchDistributedTanhGelu(mulOp); succeeded(input)) {
+      x = *input;
+      isExactGelu = false;
+      return true;
+    }
     // Subgraph to match:
     // - for exact gelu
     // gelu(x) = 0.5 * x * (1 + erf(x/1.41421354))
@@ -1486,6 +1622,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
 
     ONNXMulOp innerMulOp;
     if (matchConstAndOp<ONNXMulOp>(lhs, rhs, 0.5, innerMulOp)) {
+      if (!innerMulOp->hasOneUse())
+        return reportFailure("shared inner multiplication");
       // - 0.5 * (a * b) or (a * b) * 0.5
       fstMulVal = innerMulOp.getOperand(0);
       sndMulVal = innerMulOp.getOperand(1);
@@ -1497,10 +1635,14 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
         Value l = lhsMulOp.getOperand(0);
         Value r = lhsMulOp.getOperand(1);
         if (constOf(l, 0.5)) {
+          if (!lhsMulOp->hasOneUse())
+            return reportFailure("shared half multiplication");
           fstMulVal = r;
           sndMulVal = rhs;
           foundHalf = true;
         } else if (constOf(r, 0.5)) {
+          if (!lhsMulOp->hasOneUse())
+            return reportFailure("shared half multiplication");
           fstMulVal = l;
           sndMulVal = rhs;
           foundHalf = true;
@@ -1512,10 +1654,14 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
           Value l = rhsMulOp.getOperand(0);
           Value r = rhsMulOp.getOperand(1);
           if (constOf(l, 0.5)) {
+            if (!rhsMulOp->hasOneUse())
+              return reportFailure("shared half multiplication");
             fstMulVal = lhs;
             sndMulVal = r;
             foundHalf = true;
           } else if (constOf(r, 0.5)) {
+            if (!rhsMulOp->hasOneUse())
+              return reportFailure("shared half multiplication");
             fstMulVal = lhs;
             sndMulVal = l;
             foundHalf = true;
@@ -1534,6 +1680,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
     if (auto add1Op = fstMulVal.getDefiningOp<ONNXAddOp>()) {
       foundErf = matchConstAndOp<ONNXErfOp>(
           add1Op.getOperand(0), add1Op.getOperand(1), 1.0, erfOp);
+      if (foundErf && !add1Op->hasOneUse())
+        return reportFailure("[Exact] shared (1 + erf)");
       if (foundErf)
         x = sndMulVal;
     }
@@ -1542,6 +1690,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
       if (auto add1Op = sndMulVal.getDefiningOp<ONNXAddOp>()) {
         foundErf = matchConstAndOp<ONNXErfOp>(
             add1Op.getOperand(0), add1Op.getOperand(1), 1.0, erfOp);
+        if (foundErf && !add1Op->hasOneUse())
+          return reportFailure("[Exact] shared (1 + erf)");
         if (foundErf)
           x = fstMulVal;
       }
@@ -1552,6 +1702,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
       auto divOp = erfInput.getDefiningOp<ONNXDivOp>();
       if (!divOp)
         return reportFailure("[Exact] missing div op");
+      if (!erfOp->hasOneUse() || !divOp->hasOneUse())
+        return reportFailure("[Exact] shared erf or division");
       if (divOp.getOperand(0) != x)
         return reportFailure("[Exact] missing x in x/1.41421354");
       if (!constOf(divOp.getOperand(1), 1.41421354))
@@ -1572,6 +1724,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
     if (auto add1Op = fstMulVal.getDefiningOp<ONNXAddOp>()) {
       foundTanh = matchConstAndOp<ONNXTanhOp>(
           add1Op.getOperand(0), add1Op.getOperand(1), 1.0, tanhOp);
+      if (foundTanh && !add1Op->hasOneUse())
+        return reportFailure("[Approximate] shared (1 + tanh)");
       if (foundTanh)
         x = sndMulVal;
     }
@@ -1580,6 +1734,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
       if (auto add1Op = sndMulVal.getDefiningOp<ONNXAddOp>()) {
         foundTanh = matchConstAndOp<ONNXTanhOp>(
             add1Op.getOperand(0), add1Op.getOperand(1), 1.0, tanhOp);
+        if (foundTanh && !add1Op->hasOneUse())
+          return reportFailure("[Approximate] shared (1 + tanh)");
         if (foundTanh)
           x = fstMulVal;
       }
@@ -1587,35 +1743,8 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
     if (!foundTanh)
       return reportFailure("[Approximate] missing (1 + tanh)");
 
-    // Match 0.797884583 * (x + 0.044715 * x^3)
-    auto mul1Op = tanhOp.getOperand().getDefiningOp<ONNXMulOp>();
-    if (!mul1Op)
-      return reportFailure("[Approximate] missing mul op for (0.797884583 *)");
-    ONNXAddOp add2Op;
-    if (!matchConstAndOp<ONNXAddOp>(
-            mul1Op.getOperand(0), mul1Op.getOperand(1), 0.797884583, add2Op))
-      return reportFailure(
-          "[Approximate] missing add op for (x + 0.044715*x^3))");
-
-    // Match x + 0.044715 * x^3
-    ONNXMulOp mul2Op;
-    if (!matchValueAndOp<ONNXMulOp>(
-            add2Op.getOperand(0), add2Op.getOperand(1), x, mul2Op))
-      return reportFailure("[Approximate] missing mul op for 0.044715 * x^3");
-
-    // Match 0.044715 * x^3
-    ONNXPowOp powOp;
-    if (!matchConstAndOp<ONNXPowOp>(
-            mul2Op.getOperand(0), mul2Op.getOperand(1), 0.044715, powOp))
-      return reportFailure("[Approximate] missing 0.044715 and/or pow op");
-
-    // Match x^3
-    lhs = powOp.getOperand(0);
-    rhs = powOp.getOperand(1);
-    if (lhs == x && constOf(rhs, 3.0))
-      return true;
-
-    return reportFailure("subgraph not found");
+    return matchTanhArgument(tanhOp, x) ||
+           reportFailure("[Approximate] tanh argument does not match GELU");
   }
 
   static bool reportFailure(std::string msg) {
@@ -2742,6 +2871,7 @@ void onnx_mlir::getRecomposeONNXToONNXPatterns(
       context, enableReluHardSigmoidRecomposition);
   patterns.insert<RecomposeHardSigmoidFromClipMulPattern>(context);
   patterns.insert<RecomposeGeluFromMulPattern>(context);
+  patterns.insert<RecomposeSoftmaxFromDivPattern>(context);
   patterns.insert<RecomposeLayerNormFromDivPattern<ONNXDivOp, false>>(context);
   patterns.insert<RecomposeLayerNormFromDivPattern<ONNXMulOp, false>>(context);
   patterns.insert<RecomposeLayerNormFromDivPattern<ONNXPowOp, false>>(context);
