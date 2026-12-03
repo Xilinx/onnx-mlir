@@ -146,6 +146,9 @@ static ActivationInfo getActivationInfo(Operation *op) {
 
   // --- XCOMPILERFusedEltwiseOp (quantized path) ---
   if (auto fusedOp = dyn_cast<XCOMPILERFusedEltwiseOp>(op)) {
+    // SIGMOID stays separate: XMC convolution kernels do not implement this
+    // activation. Keep the Conv's quantized result and its rounding/saturation
+    // boundary even when the two output quantization domains match.
     StringRef opType = fusedOp.getType();
     if (opType == "RELU")
       info.activationType = "RELU";
@@ -155,8 +158,6 @@ static ActivationInfo getActivationInfo(Operation *op) {
              fusedOp.getMin() == std::optional<int32_t>(0) &&
              fusedOp.getMax() == std::optional<int32_t>(6))
       info.activationType = "RELU6";
-    else if (opType == "SIGMOID")
-      info.activationType = "SIGMOID";
     else if (opType == "QLINEARSIGMOID")
       info.activationType = "HSIGMOID";
     else
