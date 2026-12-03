@@ -462,7 +462,7 @@ public:
                    : reshapeOp;
     }
 
-    rewriter.replaceOp(op, {output});
+    tosa::replaceOpPreservingResultNames(rewriter, op, output);
     return success();
   }
 };

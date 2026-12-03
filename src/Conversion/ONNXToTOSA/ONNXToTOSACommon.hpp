@@ -41,6 +41,12 @@
 namespace onnx_mlir {
 namespace tosa {
 
+/// Replace a single-result op with a freshly created single-result endpoint.
+/// The caller identifies the value that describes the original result. Copy
+/// ResultNames when both values have the same type and the endpoint is unnamed.
+void replaceOpPreservingResultNames(mlir::ConversionPatternRewriter &rewriter,
+    mlir::Operation *source, mlir::Value endpoint);
+
 /// Require static tensor operands and results.
 mlir::LogicalResult checkStaticTensorShapes(
     mlir::Operation *op, mlir::PatternRewriter &rewriter);
