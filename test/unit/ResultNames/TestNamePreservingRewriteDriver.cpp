@@ -7,7 +7,6 @@
 #include "src/Dialect/ONNX/ONNXDialect.hpp"
 #include "src/Dialect/ONNX/TensorName.hpp"
 #include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
-#include "src/Pass/Passes.hpp"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/BuiltinAttributes.h"
@@ -15,10 +14,7 @@
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/Verifier.h"
 #include "mlir/Parser/Parser.h"
-#include "mlir/Pass/Pass.h"
 #include "llvm/Support/raw_ostream.h"
-
-#include <memory>
 
 using namespace mlir;
 using namespace onnx_mlir;
@@ -194,10 +190,6 @@ int testSelectedOperations(MLIRContext &context) {
 } // namespace
 
 int main() {
-  // Link the ONNX shape inference implementation used by the registered ops.
-  auto shapeInference = createShapeInferencePass();
-  if (!shapeInference)
-    return 1;
   MLIRContext context;
   context.loadDialect<func::FuncDialect, ONNXDialect>();
   int failures = testScopeAndListener(context, false) +

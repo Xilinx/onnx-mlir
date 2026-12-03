@@ -29,6 +29,8 @@ namespace onnx_mlir {
 
 namespace {
 
+// Install one listener in the greedy driver. Update ResultNames before
+// forwarding replacements to the caller-provided listener.
 class NamePreservingListener : public RewriterBase::ForwardingListener {
 public:
   explicit NamePreservingListener(RewriterBase::Listener *listener)

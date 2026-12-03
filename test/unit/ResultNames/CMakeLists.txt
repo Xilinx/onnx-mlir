@@ -6,6 +6,7 @@ add_onnx_mlir_unittest(TestNamePreservingRewriteDriver
   TestNamePreservingRewriteDriver.cpp
 
   LINK_LIBS PRIVATE
-  OMShapeInferencePass
+  OMONNXOps
+  OMONNXRewrite
   MLIRParser
   )
