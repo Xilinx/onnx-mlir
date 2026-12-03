@@ -64,6 +64,7 @@ Now, it's straightforward to update the output shape of Reshape from
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 #include "src/Dialect/ONNX/ONNXOps/ShapeHelper.hpp"
+#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Pass/Passes.hpp"
 
 #define DEBUG_TYPE "simplify_shape_related_ops"
@@ -519,7 +520,8 @@ void SimplifyShapeRelatedOpsPass::topDownShapeSimplification(
   config.setUseTopDownTraversal(true);
 
   // Simplify shape-related ops.
-  if (failed(applyPatternsGreedily(moduleOp, std::move(patterns), config)))
+  if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+          moduleOp, std::move(patterns), config)))
     signalPassFailure();
 }
 
@@ -531,7 +533,9 @@ void SimplifyShapeRelatedOpsPass::runOnOperation() {
   // so that all ops' shape are updated.
   for (unsigned i = 0; i < 3; ++i) {
     topDownShapeSimplification(context, moduleOp);
+    onnx_mlir::ResultNamesUpdater listener;
     GreedyRewriteConfig config;
+    config.setListener(&listener);
     OpPassManager pm("builtin.module");
     pm.addNestedPass<func::FuncOp>(onnx_mlir::createConstPropONNXToONNXPass());
     pm.addNestedPass<func::FuncOp>(onnx_mlir::createShapeInferencePass());
@@ -540,7 +544,7 @@ void SimplifyShapeRelatedOpsPass::runOnOperation() {
           /*disabledPatterns=*/{"GlobalAveragePoolPattern"},
           /*enabledPatterns=*/{}));
     } else {
-      pm.addPass(mlir::createCanonicalizerPass());
+      pm.addPass(mlir::createCanonicalizerPass(config));
     }
     if (failed(runPipeline(pm, moduleOp)))
       return signalPassFailure();
