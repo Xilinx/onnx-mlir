@@ -97,6 +97,7 @@ bool canElideIntermediateCast(Type src, Type mid, Type dst) {
 
 //===----------------------------------------------------------------------===//
 // ONNX Tensor support.
+//===----------------------------------------------------------------------===//
 
 /// Get a ONNX Tensor data layout by StringRef. If layout string is a standard
 /// layout, or any other unrecognized string, just return false.
@@ -216,13 +217,13 @@ Type convertTensorTypeToTensorTypeWithEncoding(
   return resType;
 }
 
-//===----------------------------------------------------------------------===//
-
 AffineMap getIdentityDimMap(Builder &builder) {
   return AffineMap::get(1, 0, {builder.getAffineDimExpr(0)});
 }
+
 //===----------------------------------------------------------------------===//
 // ONNX Pool Conv Support.
+//===----------------------------------------------------------------------===//
 
 // Pool/conv affine
 // dim =
@@ -1199,6 +1200,7 @@ SmallVector<int64_t> offsetToIndex(
 
 //===----------------------------------------------------------------------===//
 // Support for BatchNorm
+//===----------------------------------------------------------------------===//
 
 ONNXConstantOp createConstantOp(
     PatternRewriter &rewriter, Location loc, ArrayAttr values) {
@@ -2097,14 +2099,89 @@ bool isDequantQuantSame(mlir::ONNXDequantizeLinearOp dqOp,
   return true;
 }
 
-bool hasQuantizedElementType(mlir::Type type) {
-  return mlir::isa<mlir::quant::QuantizedType>(getElementTypeOrSelf(type));
+bool hasBoolElementType(Type type) {
+  return type && getElementTypeOrSelf(type).isSignlessInteger(1);
 }
 
-bool hasQuantizedElementType(mlir::Value value) {
-  if (isNoneValue(value))
+bool hasBoolElementType(Value value) {
+  return value && hasBoolElementType(value.getType());
+}
+
+bool hasIntegerElementType(Type type) {
+  return type && isa<IntegerType>(getElementTypeOrSelf(type));
+}
+
+bool hasIntegerElementType(Value value) {
+  return value && hasIntegerElementType(value.getType());
+}
+
+bool hasNonBoolIntegerElementType(Type type) {
+  if (!type)
+    return false;
+  auto integerType = dyn_cast<IntegerType>(getElementTypeOrSelf(type));
+  return integerType && integerType.getWidth() > 1;
+}
+
+bool hasNonBoolIntegerElementType(Value value) {
+  return value && hasNonBoolIntegerElementType(value.getType());
+}
+
+bool hasSignedOrSignlessIntegerElementType(Type type) {
+  if (!type)
+    return false;
+  auto integerType = dyn_cast<IntegerType>(getElementTypeOrSelf(type));
+  return integerType && !integerType.isUnsigned() && integerType.getWidth() > 1;
+}
+
+bool hasSignedOrSignlessIntegerElementType(Value value) {
+  return value && hasSignedOrSignlessIntegerElementType(value.getType());
+}
+
+bool hasFloatElementType(Type type) {
+  return type && isa<FloatType>(getElementTypeOrSelf(type));
+}
+
+bool hasFloatElementType(Value value) {
+  return value && hasFloatElementType(value.getType());
+}
+
+bool hasFloatOrIntegerElementType(Type type) {
+  return hasFloatElementType(type) || hasIntegerElementType(type);
+}
+
+bool hasFloatOrIntegerElementType(Value value) {
+  return value && hasFloatOrIntegerElementType(value.getType());
+}
+
+bool hasFloatOrSignedOrSignlessIntegerElementType(Type type) {
+  return hasFloatElementType(type) ||
+         hasSignedOrSignlessIntegerElementType(type);
+}
+
+bool hasFloatOrSignedOrSignlessIntegerElementType(Value value) {
+  return value && hasFloatOrSignedOrSignlessIntegerElementType(value.getType());
+}
+
+bool hasQuantizedElementType(Type type) {
+  return type && isa<quant::QuantizedType>(getElementTypeOrSelf(type));
+}
+
+bool hasQuantizedElementType(Value value) {
+  if (!value || isNoneValue(value))
     return false;
   return hasQuantizedElementType(value.getType());
+}
+
+bool hasQuantizedOperandsOrResults(Operation *op) {
+  if (!op)
+    return false;
+  for (Value operand : op->getOperands())
+    if (hasQuantizedElementType(operand))
+      return true;
+  for (Value result : op->getResults())
+    if (hasQuantizedElementType(result))
+      return true;
+  return false;
 }
 
 //===----------------------------------------------------------------------===//

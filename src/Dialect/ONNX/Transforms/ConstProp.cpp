@@ -961,9 +961,42 @@ bool isMatMulIntegerRhsZero(Value matrixValue, Value zeroPointValue) {
       matrixValue, zeroPointValue, reshapeMatMulIntegerRhsZero);
 }
 
+// True if slice only slices the last axis with positive constant steps. Such a
+// slice keeps the per-N layout of its input, so a per-N bias on its result is
+// still a bias of the producing linear op.
+static bool isLastAxisSlice(ONNXSliceOp slice) {
+  auto dataType = dyn_cast<ShapedType>(slice.getData().getType());
+  if (!dataType || !dataType.hasRank())
+    return false;
+  int64_t rank = dataType.getRank();
+  SmallVector<int64_t> starts, axes, steps;
+  if (!getI64ValuesFromONNXConstantOp(slice.getStarts(), starts))
+    return false;
+  if (isNoneValue(slice.getAxes())) {
+    for (int64_t i = 0, e = starts.size(); i < e; ++i)
+      axes.push_back(i);
+  } else if (!getI64ValuesFromONNXConstantOp(slice.getAxes(), axes)) {
+    return false;
+  }
+  if (axes.empty() || !llvm::all_of(axes, [&](int64_t axis) {
+        return (axis < 0 ? axis + rank : axis) == rank - 1;
+      }))
+    return false;
+  if (isNoneValue(slice.getSteps()))
+    return true;
+  return getI64ValuesFromONNXConstantOp(slice.getSteps(), steps) &&
+         llvm::all_of(steps, [](int64_t step) { return step > 0; });
+}
+
 bool canOpLikelyBeFusedWithBias(Value opValue) {
-  return llvm::isa_and_nonnull<ONNXConvOp, ONNXMatMulOp, ONNXGemmOp>(
-      opValue.getDefiningOp());
+  Operation *op = opValue.getDefiningOp();
+  if (auto slice = dyn_cast_or_null<ONNXSliceOp>(op)) {
+    if (!isLastAxisSlice(slice))
+      return false;
+    op = slice.getData().getDefiningOp();
+    return llvm::isa_and_nonnull<ONNXMatMulOp, ONNXGemmOp>(op);
+  }
+  return llvm::isa_and_nonnull<ONNXConvOp, ONNXMatMulOp, ONNXGemmOp>(op);
 }
 
 ElementsAttr getMatMulIntegerMatrixElements(
@@ -2596,8 +2629,18 @@ public:
             dqOp, "unsupported per-axis scale/zp");
     }
 
-    FloatType f64Type = rewriter.getF64Type();
     OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
+
+    // Splat and float8 x take the generic path below.
+    if (!xElems.isSplat() && isa<IntegerType>(xElems.getElementType())) {
+      ElementsAttr dequantized = dequantizeDirect(elementsBuilder, xElems,
+          scaleElems, zpElems, axis, RankedTensorType::get(xShape, floatType));
+      rewriter.replaceOp(
+          dqOp, createReplacingConstantOp(rewriter, dqOp.getY(), dequantized));
+      return success();
+    }
+
+    FloatType f64Type = rewriter.getF64Type();
 
     // Reshape a per-axis scale/zp (1-D of length xShape[axis]) so it
     // broadcasts against x's shape; per-tensor (scalar) needs no reshape.
@@ -2640,6 +2683,70 @@ public:
   }
 
 private:
+  // y = (x - zp) * scale over [outer, axisDim, inner], one rounding per value.
+  template <BType XTag, BType YTag>
+  static void dequantizeInto(ArrayRef<CppType<XTag>> x,
+      MutableArrayRef<CppType<YTag>> y, ArrayRef<double> scales,
+      ArrayRef<double> zps, int64_t axisDim, int64_t inner) {
+    auto at = [](ArrayRef<double> v, int64_t c) {
+      return v.size() == 1 ? v[0] : v[c];
+    };
+    for (size_t i = 0, n = y.size(); i < n;) {
+      for (int64_t c = 0; c < axisDim; ++c) {
+        double s = at(scales, c), z = at(zps, c);
+        for (int64_t k = 0; k < inner; ++k, ++i) {
+          double v = static_cast<double>(static_cast<WideType<XTag>>(x[i]));
+          y[i] = WideNum::widen<BType::DOUBLE>((v - z) * s).narrow<YTag>();
+        }
+      }
+    }
+  }
+
+  // Writes the result straight into yType's element type instead of keeping
+  // the lazy generic path's f64 buffer alive.
+  static ElementsAttr dequantizeDirect(OnnxElementsAttrBuilder &builder,
+      ElementsAttr xElems, ElementsAttr scaleElems, ElementsAttr zpElems,
+      int64_t axis, ShapedType yType) {
+    static const double zero = 0.0;
+    FloatType f64 = Float64Type::get(yType.getContext());
+    ArrayBuffer<double> scales =
+        getElementsArray<double>(builder.castToFPElementType(scaleElems, f64));
+    ArrayBuffer<double> zps =
+        zpElems ? getElementsArray<double>(
+                      builder.castToFPElementType(zpElems, f64))
+                : ArrayBuffer<double>(ArrayRef<double>(zero));
+
+    int64_t axisDim = 1, inner = yType.getNumElements();
+    if (scales.get().size() > 1 || zps.get().size() > 1) {
+      axisDim = yType.getDimSize(axis);
+      inner = ShapedType::getNumElements(yType.getShape().drop_front(axis + 1));
+    }
+
+    BType yBType = btypeOfMlirType(yType.getElementType());
+    return dispatchByBType(btypeOfMlirType(xElems.getElementType()),
+        [&](auto xbt) -> ElementsAttr {
+          constexpr BType xTag = decltype(xbt)::value;
+          if constexpr (!BTypeTrait<xTag>::isInt || xTag == BType::BOOL) {
+            llvm_unreachable("DequantizeLinear input must be an integer");
+          } else {
+            ArrayBuffer<CppType<xTag>> x =
+                getElementsArray<CppType<xTag>>(xElems);
+            return dispatchByBType(yBType, [&](auto ybt) -> ElementsAttr {
+              constexpr BType yTag = decltype(ybt)::value;
+              if constexpr (!BTypeTrait<yTag>::isFloat) {
+                llvm_unreachable("DequantizeLinear output must be float");
+              } else {
+                return builder.fromArray<CppType<yTag>>(
+                    yType, [&](MutableArrayRef<CppType<yTag>> y) {
+                      dequantizeInto<xTag, yTag>(
+                          x.get(), y, scales.get(), zps.get(), axisDim, inner);
+                    });
+              }
+            });
+          }
+        });
+  }
+
   bool foldWeights;
 };
 
