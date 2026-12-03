@@ -70,7 +70,7 @@ public:
           maxpoolOp, "Could not create maxpool op.");
     }
 
-    rewriter.replaceOp(op, *newMaxpoolOp);
+    tosa::replaceOpPreservingResultNames(rewriter, op, *newMaxpoolOp);
     return success();
   }
 };

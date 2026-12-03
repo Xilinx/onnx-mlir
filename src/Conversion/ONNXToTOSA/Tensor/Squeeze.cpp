@@ -43,7 +43,7 @@ public:
 
     OnnxBuilder create(rewriter, loc);
     Value reshape = create.reshape(adaptor.getData(), resultTy.getShape());
-    rewriter.replaceOp(op, reshape);
+    tosa::replaceOpPreservingResultNames(rewriter, op, reshape);
     return success();
   }
 };

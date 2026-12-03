@@ -101,7 +101,7 @@ public:
     Value castOp = create.onnx.castToNewTensorElementType(
         mulOp, resultType.getElementType());
 
-    rewriter.replaceOp(op, castOp);
+    tosa::replaceOpPreservingResultNames(rewriter, op, castOp);
     return success();
   }
 };
