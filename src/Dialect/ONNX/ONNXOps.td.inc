@@ -6804,6 +6804,7 @@ def ONNXRangeOp:ONNX_Op<"Range",
 
 def ONNXReciprocalOp:ONNX_Op<"Reciprocal",
   [Pure, OpVersionTrait<13>, ONNXElementwiseTrait, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>, DeclareOpInterfaceMethods<ShapeHelperOpInterface>]> {
+  let hasCanonicalizer = 1;
   let summary = "ONNX Reciprocal operation";
   let description = [{
   Reciprocal takes one input data (Tensor<T>) and produces one output data

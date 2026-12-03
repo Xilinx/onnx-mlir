@@ -873,6 +873,7 @@ OpsWithCanonicalizer = [
     "Or",
     "Pad",
     "Pow",
+    "Reciprocal",
     "ReduceL1",
     "ReduceL2",
     "ReduceMaxV13",
