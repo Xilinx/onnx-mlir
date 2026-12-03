@@ -259,7 +259,7 @@ mlir::Attribute QDQTransform<QDQType>::toAttr(
   StringRef transType = "Unknown";
   if constexpr (QDQType == Transform::Kind::Dequantize)
     transType = "Dequantize";
-  else if constexpr (QDQType == Transform::Kind::Dequantize)
+  else if constexpr (QDQType == Transform::Kind::Quantize)
     transType = "Quantize";
   return ArrayAttr::get(context, {
                                      StringAttr::get(context, transType),
