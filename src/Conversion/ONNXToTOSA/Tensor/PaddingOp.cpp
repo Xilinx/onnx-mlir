@@ -104,15 +104,15 @@ public:
             llvm::APInt(tyAsInt.getWidth(), 0, tyAsInt.getSignedness()));
       }
 
-      rewriter.replaceOpWithNewOp<mlir::tosa::PadOp>(op, resultType, data,
-          padsList1,
+      tosa::replaceOpWithNewOpPreservingResultNames<mlir::tosa::PadOp>(rewriter,
+          op, resultType, data, padsList1,
           mlir::tosa::ConstOp::create(
               rewriter, op->getLoc(), constType, constAttr));
     } else {
       MultiDialectBuilder<TosaBuilder, OnnxBuilder> create(rewriter, loc);
       Value reshapeToSplattedConst = create.onnx.reshape(constValue, {});
-      rewriter.replaceOpWithNewOp<mlir::tosa::PadOp>(
-          op, resultType, data, padsList1, reshapeToSplattedConst);
+      tosa::replaceOpWithNewOpPreservingResultNames<mlir::tosa::PadOp>(
+          rewriter, op, resultType, data, padsList1, reshapeToSplattedConst);
     }
     return success();
   }
