@@ -173,15 +173,15 @@ void ResultNamesUpdater::notifyOperationReplaced(
   // First, copy the ResultNames attribute for the last value
   auto resultNamesArray = op->getAttrOfType<ArrayAttr>("ResultNames");
   MLIRContext *ctx = op->getContext();
-  for (auto [name, value] : llvm::zip_equal(resultNamesArray, replacement)) {
+  // Missing entries carry no name to transfer.
+  for (auto [name, value] : llvm::zip(resultNamesArray, replacement)) {
     if (OpResult replResult = dyn_cast<OpResult>(value)) {
       Operation *replOp = replResult.getOwner();
 
-      // Get new or existing ResultNames
-      SmallVector<Attribute> replResultNames(
-          replOp->getNumResults(), StringAttr::get(ctx));
+      SmallVector<Attribute> replResultNames;
       if (auto existing = replOp->getAttrOfType<ArrayAttr>("ResultNames"))
-        replResultNames = SmallVector<Attribute>(existing.getValue());
+        llvm::append_range(replResultNames, existing);
+      replResultNames.resize(replOp->getNumResults(), StringAttr::get(ctx));
 
       // Replace the ResultName of current result
       replResultNames[replResult.getResultNumber()] = name;

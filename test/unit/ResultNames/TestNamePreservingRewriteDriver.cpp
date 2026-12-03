@@ -187,6 +187,35 @@ int testSelectedOperations(MLIRContext &context) {
          failed(verify(*module));
 }
 
+int testShortResultNames(MLIRContext &context) {
+  auto module = parseSourceString<ModuleOp>(R"mlir(
+    module {
+      func.func @test(%input: tensor<2xf32>) -> (tensor<2xf32>, tensor<2xf32>) {
+        %dest:2 = "builtin.unrealized_conversion_cast"(%input) {ResultNames = ["existing"]} : (tensor<2xf32>) -> (tensor<2xf32>, tensor<2xf32>)
+        %other = "onnx.Identity"(%input) {ResultNames = ["other"]} : (tensor<2xf32>) -> tensor<2xf32>
+        %source:2 = "builtin.unrealized_conversion_cast"(%input) {ResultNames = ["transferred"]} : (tensor<2xf32>) -> (tensor<2xf32>, tensor<2xf32>)
+        return %source#0, %source#1 : tensor<2xf32>, tensor<2xf32>
+      }
+    }
+  )mlir",
+      &context);
+  if (!module)
+    return 1;
+
+  auto function = *module->getOps<func::FuncOp>().begin();
+  auto ret = cast<func::ReturnOp>(function.front().getTerminator());
+  auto dest = cast<UnrealizedConversionCastOp>(function.front().front());
+  Value other = dest->getNextNode()->getResult(0);
+  SmallVector<Value> replacements{dest.getResult(1), other};
+
+  ResultNamesUpdater updater;
+  updater.notifyOperationReplaced(
+      ret.getOperand(0).getDefiningOp(), ValueRange(replacements));
+  return TensorName(dest.getResult(0)).getNameStr() != "existing" ||
+         TensorName(dest.getResult(1)).getNameStr() != "transferred" ||
+         TensorName(other).getNameStr() != "other";
+}
+
 } // namespace
 
 int main() {
@@ -195,7 +224,8 @@ int main() {
   int failures = testScopeAndListener(context, false) +
                  testScopeAndListener(context, true) +
                  testConfigAndChanged(context) +
-                 testSelectedOperations(context);
+                 testSelectedOperations(context) +
+                 testShortResultNames(context);
   if (failures)
     llvm::errs() << failures << " greedy rewrite driver checks failed\n";
   return failures;
