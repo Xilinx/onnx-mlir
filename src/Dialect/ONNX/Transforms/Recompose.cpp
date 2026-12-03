@@ -1572,23 +1572,20 @@ struct RecomposeGeluFromMulPattern : public OpRewritePattern<ONNXMulOp> {
   }
 
   // Match the distributed form x * (0.5 * tanh(argument) + 0.5).
-  static bool matchDistributedTanhGelu(ONNXMulOp root, Value &x) {
+  static FailureOr<Value> matchDistributedTanhGelu(ONNXMulOp root) {
     Value lhs = root.getOperand(0);
     Value rhs = root.getOperand(1);
-    if (matchDistributedTanhGeluOperands(lhs, rhs)) {
-      x = lhs;
-      return true;
-    }
-    if (matchDistributedTanhGeluOperands(rhs, lhs)) {
-      x = rhs;
-      return true;
-    }
-    return false;
+    if (matchDistributedTanhGeluOperands(lhs, rhs))
+      return lhs;
+    if (matchDistributedTanhGeluOperands(rhs, lhs))
+      return rhs;
+    return failure();
   }
 
   static bool matchGeluPattern(ONNXMulOp mulOp, Value &x, bool &isExactGelu) {
     using namespace onnx_mlir;
-    if (matchDistributedTanhGelu(mulOp, x)) {
+    if (auto input = matchDistributedTanhGelu(mulOp); succeeded(input)) {
+      x = *input;
       isExactGelu = false;
       return true;
     }
