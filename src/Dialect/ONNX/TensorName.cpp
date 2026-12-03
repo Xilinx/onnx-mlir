@@ -1,8 +1,11 @@
 // Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 
+#include <limits>
 #include <memory>
 #include <numeric>
+#include <optional>
 
+#include <llvm/ADT/SmallBitVector.h>
 #include <llvm/ADT/SmallVectorExtras.h>
 #include <llvm/Support/ErrorHandling.h>
 #include <mlir/IR/BuiltinTypes.h>
@@ -40,6 +43,132 @@ std::unique_ptr<Transform> fromAttr(ArrayAttr arrayAttr) {
     }
   }
   return {};
+}
+
+// Validate the raw fields before accessing them. Transform constructors
+// assume the fields have the expected types and sizes.
+static std::optional<SmallVector<int64_t>> readHistoryDimensions(
+    Attribute attribute, bool allowDynamic) {
+  auto array = dyn_cast<ArrayAttr>(attribute);
+  if (!array)
+    return std::nullopt;
+  SmallVector<int64_t> dims;
+  for (Attribute element : array) {
+    auto integer = dyn_cast<IntegerAttr>(element);
+    if (!integer || !integer.getValue().isSignedIntN(64))
+      return std::nullopt;
+    int64_t dim = integer.getValue().getSExtValue();
+    if (dim < 0 && !(allowDynamic && ShapedType::isDynamic(dim)))
+      return std::nullopt;
+    dims.push_back(dim);
+  }
+  return dims;
+}
+
+static bool compatibleHistoryShapes(
+    ArrayRef<int64_t> lhs, ArrayRef<int64_t> rhs) {
+  return lhs.size() == rhs.size() &&
+         llvm::all_of(llvm::zip(lhs, rhs), [](auto dims) {
+           auto [a, b] = dims;
+           return a == b || ShapedType::isDynamic(a) ||
+                  ShapedType::isDynamic(b);
+         });
+}
+
+static std::optional<uint64_t> historyElementCount(ArrayRef<int64_t> shape) {
+  if (llvm::is_contained(shape, 0))
+    return 0;
+  uint64_t count = 1;
+  for (int64_t dim : shape) {
+    if (ShapedType::isDynamic(dim) ||
+        count > std::numeric_limits<uint64_t>::max() / dim)
+      return std::nullopt;
+    count *= dim;
+  }
+  return count;
+}
+
+static bool hasTransposeShape(
+    ArrayRef<int64_t> input, ArrayRef<int64_t> perm, ArrayRef<int64_t> output) {
+  if (input.size() != perm.size() || input.size() != output.size())
+    return false;
+  llvm::SmallBitVector seen(input.size());
+  for (auto [axis, dim] : llvm::zip(perm, output)) {
+    if (static_cast<uint64_t>(axis) >= input.size() || seen.test(axis))
+      return false;
+    seen.set(axis);
+    if (input[axis] != dim && !ShapedType::isDynamic(input[axis]) &&
+        !ShapedType::isDynamic(dim))
+      return false;
+  }
+  return true;
+}
+
+TensorNameHistoryValidity validateTensorNameHistory(
+    Attribute entry, Type endpointType) {
+  using Validity = TensorNameHistoryValidity;
+  if (!entry)
+    return Validity::Unchecked;
+  if (auto name = dyn_cast<StringAttr>(entry))
+    return name.getValue().empty() ? Validity::Unchecked : Validity::Valid;
+
+  auto history = dyn_cast<ArrayAttr>(entry);
+  if (!history || history.empty())
+    return Validity::Invalid;
+  auto name = dyn_cast<StringAttr>(history[0]);
+  if (!name || name.getValue().empty())
+    return Validity::Invalid;
+  if (history.size() == 1)
+    return Validity::Valid;
+
+  bool complete = true;
+  std::optional<SmallVector<int64_t>> previousShape;
+  for (Attribute attribute : history.getValue().drop_front()) {
+    auto transform = dyn_cast<ArrayAttr>(attribute);
+    auto kind = transform && !transform.empty()
+                    ? dyn_cast<StringAttr>(transform[0])
+                    : StringAttr();
+    if (!kind || kind.getValue().empty())
+      return Validity::Invalid;
+    bool transpose = kind.getValue() == "Transpose";
+    if (!transpose && kind.getValue() != "Reshape") {
+      complete = false;
+      previousShape.reset();
+      continue;
+    }
+
+    if (transform.size() != (transpose ? 4u : 3u))
+      return Validity::Invalid;
+    auto input = readHistoryDimensions(transform[1], /*allowDynamic=*/true);
+    auto output = readHistoryDimensions(
+        transform[transform.size() - 1], /*allowDynamic=*/true);
+    if (!input || !output ||
+        (previousShape && !compatibleHistoryShapes(*previousShape, *input)))
+      return Validity::Invalid;
+
+    if (transpose) {
+      auto perm = readHistoryDimensions(transform[2], /*allowDynamic=*/false);
+      if (!perm || !hasTransposeShape(*input, *perm, *output))
+        return Validity::Invalid;
+    } else {
+      auto inputCount = historyElementCount(*input);
+      auto outputCount = historyElementCount(*output);
+      if (inputCount && outputCount && inputCount != outputCount)
+        return Validity::Invalid;
+      complete &= inputCount.has_value() && outputCount.has_value();
+    }
+    complete &= !llvm::is_contained(*input, ShapedType::kDynamic) &&
+                !llvm::is_contained(*output, ShapedType::kDynamic);
+    previousShape = std::move(output);
+  }
+
+  auto endpoint = dyn_cast_or_null<RankedTensorType>(endpointType);
+  if (!previousShape || !endpoint)
+    return Validity::Unchecked;
+  if (!compatibleHistoryShapes(*previousShape, endpoint.getShape()))
+    return Validity::Invalid;
+  return complete && endpoint.hasStaticShape() ? Validity::Valid
+                                               : Validity::Unchecked;
 }
 
 std::unique_ptr<Transform> fromOp(Operation *op) {
