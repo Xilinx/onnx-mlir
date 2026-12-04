@@ -4126,6 +4126,16 @@ struct MicrosoftGroupQueryAttention : public CustomOpToOnnxOps {
     return success();
   }
 
+  static LogicalResult validateSeparateNormEpsilon(
+      ONNXCustomOp customOp, PatternRewriter &rewriter, Attribute attr) {
+    auto epsilon = dyn_cast<FloatAttr>(attr);
+    if (!epsilon || !epsilon.getValue().isFinite() ||
+        epsilon.getValueAsDouble() <= 0.0)
+      return rewriter.notifyMatchFailure(
+          customOp, "Q/K normalization epsilon must be finite and positive");
+    return success();
+  }
+
   // MicrosoftGroupQueryAttention defines these semantic attributes. A
   // null validator means the attribute is recognized and has no attr-only
   // restriction here; non-null validators enforce accepted no-op values or
@@ -4137,6 +4147,8 @@ struct MicrosoftGroupQueryAttention : public CustomOpToOnnxOps {
           {"kv_num_heads", nullptr},
           {"local_window_size", validateLocalWindowSize},
           {"num_heads", nullptr}, {"qk_norm_epsilon", validateQKNormEpsilon},
+          {"q_norm_epsilon", validateSeparateNormEpsilon},
+          {"k_norm_epsilon", validateSeparateNormEpsilon},
           {"qk_output", nullptr}, {"rotary_interleaved", nullptr},
           {"scale", nullptr},
           {"sliding_window_cache", validateSlidingWindowCache},
@@ -4641,9 +4653,9 @@ struct MicrosoftGroupQueryAttention : public CustomOpToOnnxOps {
     using namespace onnx_mlir;
     const Location loc = customOp.getLoc();
     const int64_t numIn = customOp.getNumOperands();
-    if (numIn < 7 || numIn > 16 || numIn == 8)
+    if (numIn < 7 || numIn > 17 || numIn == 8)
       return rewriter.notifyMatchFailure(
-          customOp, "GroupQueryAttention expects 7, 9, or 10..16 inputs");
+          customOp, "GroupQueryAttention expects 7, 9, or 10..17 inputs");
     const int64_t numOut = customOp.getNumResults();
     if (numOut == 1)
       return rewriter.notifyMatchFailure(
@@ -4651,6 +4663,10 @@ struct MicrosoftGroupQueryAttention : public CustomOpToOnnxOps {
     if (numOut < 3 || numOut > 4)
       return rewriter.notifyMatchFailure(
           customOp, "GroupQueryAttention expects 1, 3, or 4 outputs");
+
+    if (numIn == 17 && !isNoneValue(customOp.getOperand(16)))
+      return rewriter.notifyMatchFailure(
+          customOp, "right-padded query chunks are not supported yet");
 
     Value query = customOp.getOperand(0);
     Value key = customOp.getOperand(1);
@@ -5164,6 +5180,11 @@ struct MicrosoftMatmulNBits : public CustomOpToOnnxOps {
 
     const Location loc = customOp.getLoc();
 
+    auto prepacked = customOp->getAttrOfType<IntegerAttr>("weight_prepacked");
+    if (prepacked && !prepacked.getValue().isZero())
+      return rewriter.notifyMatchFailure(
+          customOp, "prepacked weights are not supported yet");
+
     const int64_t numIn = customOp.getNumOperands();
     assert((numIn >= 3 && numIn <= 6) && "expects 3..6 inputs");
     const int64_t numOut = customOp.getNumResults();
@@ -5204,9 +5225,6 @@ struct MicrosoftMatmulNBits : public CustomOpToOnnxOps {
            "B must be uint8 tensor");
 
     auto uint8Type = bType.getElementType();
-    if (zeroPoints && !onnx_mlir::isNoneValue(zeroPoints))
-      assert(getElementTypeOrSelf(zeroPoints.getType()) == uint8Type &&
-             "zero_points must be uint8 tensor");
 
     if (!customOp->hasAttrOfType<IntegerAttr>("bits"))
       return rewriter.notifyMatchFailure(customOp, "expected 'bits' attribute");
@@ -5224,10 +5242,49 @@ struct MicrosoftMatmulNBits : public CustomOpToOnnxOps {
     const int64_t numBlocks = (K + blockSize - 1) / blockSize;
     // number of uint8 values in a block
     const int64_t packedBlockSize = (blockSize * bits) / 8;
-    ONNXConstantOp constBOp = dyn_cast<ONNXConstantOp>(bMat.getDefiningOp());
-    if (!constBOp && constBOp->hasAttr("value"))
+    if (llvm::is_contained(bType.getShape(), 0)) {
+      const SmallVector<int64_t> expectedShape{N, numBlocks, packedBlockSize};
+      for (int64_t i = 0; i < 3; ++i)
+        if (bType.getDimSize(i) != 0 && bType.getDimSize(i) != expectedShape[i])
+          return rewriter.notifyMatchFailure(
+              customOp, "invalid empty packed weight shape");
+      auto aType = dyn_cast<RankedTensorType>(aMat.getType());
+      if (!aType || aType.getRank() < 1)
+        return rewriter.notifyMatchFailure(customOp, "expected ranked A");
+      // Empty weights omit the projection: only A's shape is read, even
+      // when its values contain NaN or infinity.
+      auto prefixType = RankedTensorType::get(
+          {aType.getRank() - 1}, rewriter.getIntegerType(64));
+      Value prefix = b.shape(prefixType, aMat, 0, aType.getRank() - 1);
+      Value columns = b.constantInt64({N});
+      Value outputShape = b.concat({prefix, columns}, 0);
+      Value fill = bias;
+      if (!fill || onnx_mlir::isNoneValue(fill)) {
+        auto scalarType = RankedTensorType::get({}, aType.getElementType());
+        fill = b.constant(DenseElementsAttr::get(
+            scalarType, rewriter.getFloatAttr(aType.getElementType(), 0.0)));
+      }
+      Value result =
+          b.expand(customOp.getResult(0).getType(), fill, outputShape);
+      rewriter.replaceOp(customOp, result);
+      return success();
+    }
+    if (zeroPoints && !onnx_mlir::isNoneValue(zeroPoints))
+      assert(getElementTypeOrSelf(zeroPoints.getType()) == uint8Type &&
+             "zero_points must be uint8 tensor");
+
+    ONNXConstantOp constBOp =
+        dyn_cast_or_null<ONNXConstantOp>(bMat.getDefiningOp());
+    if (!constBOp || !constBOp->hasAttr("value"))
       return rewriter.notifyMatchFailure(
           customOp, "expected 'B' input to be a constant");
+    ONNXConstantOp constZPOp;
+    if (zeroPoints && !onnx_mlir::isNoneValue(zeroPoints)) {
+      constZPOp = dyn_cast_or_null<ONNXConstantOp>(zeroPoints.getDefiningOp());
+      if (!constZPOp || !constZPOp->hasAttr("value"))
+        return rewriter.notifyMatchFailure(
+            customOp, "expected 'zero_points' input to be a constant");
+    }
     Value unpackedB = unpackValue(
         b, toCheck, constBOp, bits, N, numBlocks * packedBlockSize, K);
 
@@ -5235,11 +5292,6 @@ struct MicrosoftMatmulNBits : public CustomOpToOnnxOps {
     //  i.e. N x numBlocks as packed uint8s
     Value unpackedZP;
     if (zeroPoints && !onnx_mlir::isNoneValue(zeroPoints)) {
-      ONNXConstantOp constZPOp =
-          dyn_cast<ONNXConstantOp>(zeroPoints.getDefiningOp());
-      if (!constZPOp && constZPOp->hasAttr("value"))
-        return rewriter.notifyMatchFailure(
-            customOp, "expected 'zero_points' input to be a constant");
       // ceil((K / blockSize) * (bits / 8))
       const int64_t zpPackedBlocksSize =
           (K * bits + 8 * blockSize - 1) / (8 * blockSize);
