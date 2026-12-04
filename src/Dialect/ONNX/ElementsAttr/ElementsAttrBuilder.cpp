@@ -22,7 +22,7 @@
 #include "src/Dialect/ONNX/ElementsAttr/ElementsAttrHelper.hpp"
 #include "src/Dialect/ONNX/ElementsAttr/Strides.hpp"
 #include "src/Dialect/ONNX/ElementsAttr/StridesRange.hpp"
-#include "src/Support/Int4.hpp"
+#include "src/Support/SmallInt.hpp"
 #include "src/Support/TypeUtilities.hpp"
 
 #include <algorithm>
@@ -177,13 +177,10 @@ bool ElementsAttrBuilder::allEqual(
             return llvm::all_of(values, nEquals);
           }
         } else if (auto dense = mlir::dyn_cast<DenseElementsAttr>(lhs)) {
-          if (dense.isSplat()) {
-            cpptype x = dense.getSplatValue<cpptype>();
-            return nEquals(x);
-          } else {
-            auto values = dense.getValues<cpptype>();
-            return llvm::all_of(values, nEquals);
-          }
+          if (dense.isSplat())
+            return nEquals(getElementsArraySplatValue<cpptype>(dense));
+          auto values = getElementsArray<cpptype>(dense);
+          return llvm::all_of(values.get(), nEquals);
         }
         // TODO: consider supporting more ElementsAttr types
         llvm_unreachable("unexpected ElementsAttr instance");
@@ -463,9 +460,10 @@ ElementsAttr ElementsAttrBuilder::castToFPElementType(
     using cpptype = decltype(wideZero);
     Transformer transformer;
     if (saturate) {
-      // Smallest is -max for all ONNX fp types.
-      const double max = APFloat::getLargest(newElementType.getFloatSemantics())
-                             .convertToDouble();
+      // Clip overflow to the largest finite magnitude before narrowing.
+      const double max = WideNum::fromAPFloat(
+          APFloat::getLargest(newElementType.getFloatSemantics()))
+                             .dbl;
       // Note that we saturate by clipping which isn't 100% faithful to the
       // onnx spec here: https://onnx.ai/onnx/technical/float8.html
       // and here: https://github.com/onnx/onnx/blob/main/docs/Operators.md#Cast

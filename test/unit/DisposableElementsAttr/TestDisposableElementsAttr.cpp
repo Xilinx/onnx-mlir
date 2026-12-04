@@ -680,6 +680,100 @@ public:
     return 0;
   }
 
+  int test_small_types() {
+    for (BType bt : {BType::INT2, BType::UINT2, BType::FLOAT4E2M1,
+             BType::FLOAT6E2M3, BType::FLOAT6E3M2, BType::FLOAT8E8M0}) {
+      std::cout << "test_small_type: " << static_cast<int>(bt) << std::endl;
+      unsigned width = bitwidthOfBType(bt);
+      int64_t count = 1 << width;
+      auto type =
+          RankedTensorType::get({2, count / 2}, mlirTypeOfBType(bt, ctx));
+      SmallVector<char> raw;
+      for (int64_t i = 0; i < count; ++i)
+        raw.push_back(i);
+      auto dense = DenseElementsAttr::getFromRawBuffer(type, raw);
+      auto reshaped = elmsBuilder.reshape(dense, {count});
+      auto restored = elmsBuilder.reshape(reshaped, {2, count / 2});
+      assert(ElementsAttrBuilder::toDenseElementsAttr(restored) == dense);
+      auto transposed = elmsBuilder.transpose(dense, {1, 0});
+      auto transposedDense =
+          ElementsAttrBuilder::toDenseElementsAttr(transposed);
+      auto transposedBytes = transposedDense.getRawData();
+      for (int64_t i = 0; i < count / 2; ++i) {
+        assert(static_cast<uint8_t>(transposedBytes[2 * i]) == i);
+        assert(
+            static_cast<uint8_t>(transposedBytes[2 * i + 1]) == i + count / 2);
+      }
+      Type wideType;
+      if (isFloatBType(bt))
+        wideType = builder.getF64Type();
+      else
+        wideType = builder.getIntegerType(64, !isUnsignedIntBType(bt));
+      auto wide = elmsBuilder.castElementType(dense, wideType);
+      auto narrowed = elmsBuilder.castElementType(wide, type.getElementType());
+      auto result = ElementsAttrBuilder::toDenseElementsAttr(narrowed);
+      assert(result.getRawData() == dense.getRawData());
+
+      if (auto floatType = dyn_cast<FloatType>(type.getElementType())) {
+        auto saturated = elmsBuilder.castToFPElementType(wide, floatType, true);
+        auto satDense = ElementsAttrBuilder::toDenseElementsAttr(saturated);
+        assert(satDense.getRawData() == dense.getRawData());
+      }
+
+      // Exercise narrowing after arithmetic, including integer wrapping and
+      // rounding or overflow in the floating-point result format.
+      WideNum (*add)(WideNum, WideNum);
+      if (isFloatBType(bt))
+        add = [](WideNum a, WideNum b) {
+          return WideNum::from(BType::DOUBLE, a.dbl + b.dbl);
+        };
+      else if (isUnsignedIntBType(bt))
+        add = [](WideNum a, WideNum b) {
+          return WideNum::from(BType::UINT64, a.u64 + b.u64);
+        };
+      else
+        add = [](WideNum a, WideNum b) {
+          return WideNum::from(BType::INT64, a.i64 + b.i64);
+        };
+      auto sum = ElementsAttrBuilder::toDenseElementsAttr(
+          elmsBuilder.combine(dense, dense, type, add));
+      if (isFloatBType(bt)) {
+        for (int64_t i = 0; i < count; ++i) {
+          auto expected = dense.getValues<llvm::APFloat>()[i];
+          // Preserve NaN explicitly: the source format may have no payload.
+          if (expected.isNaN())
+            expected = llvm::APFloat::getQNaN(llvm::APFloat::IEEEdouble());
+          bool losesInfo;
+          expected.convert(llvm::APFloat::IEEEdouble(),
+              llvm::APFloat::rmNearestTiesToEven, &losesInfo);
+          auto rhs = expected;
+          expected.add(rhs, llvm::APFloat::rmNearestTiesToEven);
+          expected.convert(
+              cast<FloatType>(type.getElementType()).getFloatSemantics(),
+              llvm::APFloat::rmNearestTiesToEven, &losesInfo);
+          assert(sum.getValues<llvm::APFloat>()[i].bitcastToAPInt() ==
+                 expected.bitcastToAPInt());
+        }
+      } else {
+        for (int64_t i = 0; i < count; ++i)
+          assert(sum.getValues<llvm::APInt>()[i].getZExtValue() ==
+                 static_cast<uint64_t>((2 * i) & (count - 1)));
+      }
+
+      // Splat reads, expansion and materialization use separate code paths.
+      auto splatType = RankedTensorType::get({1}, type.getElementType());
+      auto splat = DenseElementsAttr::getFromRawBuffer(
+          splatType, ArrayRef<char>(raw).slice(1, 1));
+      auto expanded = elmsBuilder.expand(splat, {5});
+      auto expandedDense = ElementsAttrBuilder::toDenseElementsAttr(expanded);
+      assert(expandedDense.isSplat());
+      assert(expandedDense.getRawData()[0] == 1);
+      assert(ElementsAttrBuilder::allEqual(
+          expandedDense, getElementsSplatWideNum(splat)));
+    }
+    return 0;
+  }
+
   int test_equal_bools() {
     std::cout << "test_equal_bools:" << std::endl;
 
@@ -711,6 +805,7 @@ int main(int argc, char *argv[]) {
   failures += test.test_scrub_preserve_predicate();
   failures += test.test_unpack_int4_nibbles();
   failures += test.test_slice();
+  failures += test.test_small_types();
   failures += test.test_cast();
   failures += test.test_equal_ints();
   failures += test.test_equal_fps();

@@ -24,6 +24,14 @@ APFloat WideNum::toAPFloat(BType tag) const {
     return APFloat(dbl);
   case BType::FLOAT:
     return APFloat(static_cast<float>(dbl));
+  case BType::FLOAT4E2M1:
+    return float_4e2m1::fromAPFloat(APFloat(dbl)).toAPFloat();
+  case BType::FLOAT6E2M3:
+    return float_6e2m3::fromAPFloat(APFloat(dbl)).toAPFloat();
+  case BType::FLOAT6E3M2:
+    return float_6e3m2::fromAPFloat(APFloat(dbl)).toAPFloat();
+  case BType::FLOAT8E8M0:
+    return float_8e8m0::fromAPFloat(APFloat(dbl)).toAPFloat();
   case BType::FLOAT16:
     return float_16(dbl).toAPFloat();
   case BType::BFLOAT16:
@@ -53,6 +61,11 @@ APInt WideNum::toAPInt(BType tag) const {
 
 /*static*/
 WideNum WideNum::fromAPFloat(APFloat x) {
+  // E8M0 has no NaN payload bits to preserve when widening to IEEE double.
+  if (&x.getSemantics() == &APFloat::Float8E8M0FNU() && x.isNaN())
+    return WideNum(APFloat::getQNaN(APFloat::IEEEdouble()).convertToDouble());
+  bool losesInfo;
+  x.convert(APFloat::IEEEdouble(), APFloat::rmNearestTiesToEven, &losesInfo);
   return WideNum(x.convertToDouble()); // .dbl
 }
 

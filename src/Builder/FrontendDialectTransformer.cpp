@@ -368,7 +368,8 @@ private:
     return onnxType;
   }
 
-  Value ImportTensor(const onnx::TensorProto &tensor, bool isInput) {
+  ErrorOr<Value> ImportTensor(const onnx::TensorProto &tensor, bool isInput,
+      std::string &errorMessage) {
     // Preserve initializer identity before decoding erases its storage
     // provenance.
     auto loc =
@@ -380,7 +381,7 @@ private:
     if (options_.useInitializerSources &&
         tensor.data_location() == onnx::TensorProto::EXTERNAL && !elementType) {
       emitError(loc, "unsupported external initializer element type");
-      return {};
+      return InvalidOnnxFormat;
     }
     bool captureSource = options_.useInitializerSources && elementType;
     if (captureSource) {
@@ -389,13 +390,13 @@ private:
         emitError(loc) << "cannot create initializer source for "
                        << getInitializerIdentity(&context_, identity)
                        << " inside a model-local function";
-        return {};
+        return InvalidOnnxFormat;
       }
       if (initializerScopeIsAmbiguous_) {
         emitError(loc) << "cannot create initializer source for "
                        << getInitializerIdentity(&context_, identity)
                        << " because its graph-name scope is ambiguous";
-        return {};
+        return InvalidOnnxFormat;
       }
       SmallVector<int64_t> dims(tensor.dims().begin(), tensor.dims().end());
       auto type = RankedTensorType::get(dims, elementType);
@@ -403,12 +404,14 @@ private:
           createInitializerSource(builder_, tensor, type, initializerScopes_,
               options_, loc, isInput, referenceCallerOwnedTensors_);
       if (failed(source))
-        return {};
+        return InvalidOnnxFormat;
       initializer = source->getOutput();
     } else {
-      auto attr =
-          onnxTensorProtoToElmAttr(&context_, options_.externalDataDir, tensor);
-      initializer = createConstantValue(attr, loc);
+      auto attr = onnxTensorProtoToElmAttr(
+          &context_, options_.externalDataDir, tensor, errorMessage);
+      if (!attr)
+        return attr.getError();
+      initializer = createConstantValue(*attr, loc);
     }
     if (options_.addResultNamesAttr) {
       if (auto *constOp = initializer.getDefiningOp()) {
@@ -563,10 +566,14 @@ private:
       mlirAttr = builder_.getI64ArrayAttr(
           llvm::ArrayRef(attr.ints().data(), attr.ints().size()));
       break;
-    case onnx::AttributeProto::TENSOR:
-      mlirAttr = onnxTensorProtoToElmAttr(
-          &context_, options_.externalDataDir, attr.t());
+    case onnx::AttributeProto::TENSOR: {
+      auto tensorAttr = onnxTensorProtoToElmAttr(
+          &context_, options_.externalDataDir, attr.t(), errorMessage);
+      if (!tensorAttr)
+        return tensorAttr.getError();
+      mlirAttr = *tensorAttr;
       break;
+    }
     case onnx::AttributeProto::STRINGS: {
       llvm::SmallVector<StringRef, 4> vectorStringRef;
       for (const auto &item : attr.strings()) {
@@ -1070,13 +1077,14 @@ private:
       graphInputNames.insert(input.name());
     for (const auto &initializer : graph.initializer()) {
       if (!initializerNames.contains(initializer.name())) {
-        auto value = ImportTensor(
-            initializer, graphInputNames.contains(initializer.name()));
+        auto value = ImportTensor(initializer,
+            graphInputNames.contains(initializer.name()), errorMessage);
         if (!value) {
-          errorMessage += "Failed to import initializer " + initializer.name();
-          return InvalidOnnxFormat;
+          errorMessage +=
+              "\nFailed to import initializer " + initializer.name();
+          return value.getError();
         }
-        BindOnnxName(initializer.name(), value);
+        BindOnnxName(initializer.name(), *value);
         initializerNames.insert(initializer.name());
       }
     }
