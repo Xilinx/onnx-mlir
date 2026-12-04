@@ -899,6 +899,22 @@ public:
       return failure();
     }
 
+    // STEP 5.6: Folding into the activation DQ rewrites its scale/zero point,
+    // so if that DQ has other consumers (e.g. x in x * sigmoid(k * x)), they
+    // would see the folded value too. Fold into a private clone instead.
+    if (state.dstNode == state.dequantActivationOfBinOp.getOperation() &&
+        !state.dequantActivationOfBinOp->hasOneUse()) {
+      ONNXDequantizeLinearOp sharedDq = state.dequantActivationOfBinOp;
+      rewriter.setInsertionPoint(sharedDq);
+      auto privateDq =
+          cast<ONNXDequantizeLinearOp>(rewriter.clone(*sharedDq.getOperation()));
+      rewriter.modifyOpInPlace(op, [&] {
+        op->replaceUsesOfWith(sharedDq.getResult(), privateDq.getResult());
+      });
+      state.dequantActivationOfBinOp = privateDq;
+      state.dstNode = privateDq.getOperation();
+    }
+
     // STEP 6: Update initializer based on the binary op
     // Use the scale/zero-point Values already stored in state
     {
