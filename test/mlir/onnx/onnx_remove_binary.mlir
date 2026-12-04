@@ -977,6 +977,50 @@ func.func @fold_add_into_dq_moves_name(%arg0: tensor<1x4xi8>) -> (tensor<1x4xf32
 }
 
 // CHECK-LABEL: func.func @fold_add_into_dq_moves_name
-// CHECK:      "onnx.DequantizeLinear"
-// CHECK-SAME:   ResultNames = ["/Add_output_0"]
+// CHECK-DAG:  %[[S:.*]] = onnx.Constant dense<5.000000e-01> : tensor<f32>
+// CHECK-DAG:  %[[Z:.*]] = onnx.Constant dense<0> : tensor<i8>
+// CHECK-DAG:  %[[NEWZ:.*]] = onnx.Constant dense<-20> : tensor<i8>
+// CHECK-DAG:  %[[DQ:.*]] = "onnx.DequantizeLinear"(%arg0, %[[S]], %[[Z]]) {axis
+// CHECK-DAG:  "onnx.DequantizeLinear"(%arg0, %[[S]], %[[NEWZ]]) {ResultNames = ["/Add_output_0"]
 // CHECK-NOT:  "onnx.Add"
+// The other consumer of the shared DQ must keep the original zero point.
+// CHECK:      "onnx.Neg"(%[[DQ]])
+
+// -----
+
+// x * sigmoid(k * x) (QuickGELU): the activation DQ feeds both the Mul by k and
+// the final Mul. k must fold only into the Sigmoid branch; the final Mul keeps
+// x's original scale.
+func.func @fold_mul_into_shared_dq_quickgelu(%arg0: tensor<1x8xf32>) -> tensor<1x8xui16> {
+  %xs = onnx.Constant dense<3.000000e-04> : tensor<f32>
+  %xz = onnx.Constant dense<50155> : tensor<ui16>
+  %ks = onnx.Constant dense<6.674510e-03> : tensor<f32>
+  %kz = onnx.Constant dense<0> : tensor<ui8>
+  %kq = onnx.Constant dense<255> : tensor<ui8>
+  %ms = onnx.Constant dense<5.000000e-04> : tensor<f32>
+  %ss = onnx.Constant dense<1.500000e-05> : tensor<f32>
+  %sz = onnx.Constant dense<0> : tensor<ui16>
+  %os = onnx.Constant dense<7.500000e-05> : tensor<f32>
+  %oz = onnx.Constant dense<2199> : tensor<ui16>
+  %kdq = "onnx.DequantizeLinear"(%kq, %ks, %kz) {axis = 1 : si64, block_size = 0 : si64} : (tensor<ui8>, tensor<f32>, tensor<ui8>) -> tensor<f32>
+  %xq = "onnx.QuantizeLinear"(%arg0, %xs, %xz) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x8xf32>, tensor<f32>, tensor<ui16>) -> tensor<1x8xui16>
+  %xdq = "onnx.DequantizeLinear"(%xq, %xs, %xz) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x8xui16>, tensor<f32>, tensor<ui16>) -> tensor<1x8xf32>
+  %m = "onnx.Mul"(%xdq, %kdq) : (tensor<1x8xf32>, tensor<f32>) -> tensor<1x8xf32>
+  %mq = "onnx.QuantizeLinear"(%m, %ms, %xz) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x8xf32>, tensor<f32>, tensor<ui16>) -> tensor<1x8xui16>
+  %mdq = "onnx.DequantizeLinear"(%mq, %ms, %xz) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x8xui16>, tensor<f32>, tensor<ui16>) -> tensor<1x8xf32>
+  %sig = "onnx.Sigmoid"(%mdq) : (tensor<1x8xf32>) -> tensor<1x8xf32>
+  %sq = "onnx.QuantizeLinear"(%sig, %ss, %sz) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x8xf32>, tensor<f32>, tensor<ui16>) -> tensor<1x8xui16>
+  %sdq = "onnx.DequantizeLinear"(%sq, %ss, %sz) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x8xui16>, tensor<f32>, tensor<ui16>) -> tensor<1x8xf32>
+  %y = "onnx.Mul"(%xdq, %sdq) : (tensor<1x8xf32>, tensor<1x8xf32>) -> tensor<1x8xf32>
+  %yq = "onnx.QuantizeLinear"(%y, %os, %oz) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x8xf32>, tensor<f32>, tensor<ui16>) -> tensor<1x8xui16>
+  return %yq : tensor<1x8xui16>
+}
+
+// CHECK-LABEL: func.func @fold_mul_into_shared_dq_quickgelu
+// CHECK-DAG:  %[[XS:.*]] = onnx.Constant dense<3.000000e-04> : tensor<f32>
+// CHECK:      %[[XQ:.*]] = "onnx.QuantizeLinear"(%arg0, %[[XS]],
+// CHECK-DAG:  %[[SIGIN:.*]] = "onnx.DequantizeLinear"(%[[XQ]], %[[KXS:[^,]*]],
+// CHECK-DAG:  %[[X:.*]] = "onnx.DequantizeLinear"(%[[XQ]], %[[XS]],
+// CHECK:      "onnx.Sigmoid"(%[[SIGIN]])
+// CHECK:      "onnx.Mul"(%[[X]],
+// CHECK-NOT:  "onnx.Mul"
