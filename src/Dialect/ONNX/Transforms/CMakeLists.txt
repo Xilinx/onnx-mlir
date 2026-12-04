@@ -155,6 +155,7 @@ add_onnx_mlir_library(OMONNXRewrite
   OMONNXConvOptIncGen
 
   LINK_LIBS PUBLIC
+  MLIRTransforms
   MLIRTransformUtils
   OMONNXOps
   )

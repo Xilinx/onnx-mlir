@@ -129,6 +129,9 @@ std::unique_ptr<mlir::Pass> createFixNegScalePass();
 
 std::unique_ptr<mlir::Pass> createInferTensorNames();
 
+/// Create the stock MLIR canonicalizer with ResultNames propagation.
+std::unique_ptr<mlir::Pass> createCanonicalizerPassWithResultNames();
+
 std::unique_ptr<mlir::Pass> createCanonicalizeWithResultNamesPass();
 
 #ifdef ONNX_MLIR_ENABLE_KRNL
