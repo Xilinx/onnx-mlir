@@ -223,6 +223,15 @@ public:
   }
 };
 
+enum class TensorNameHistoryValidity { Valid, Invalid, Unchecked };
+
+/// Check a single ResultNames entry against its endpoint type. Valid covers
+/// the entry structure and static reshape/transpose shape relationships.
+/// Unchecked covers absent names, unsupported transforms and relationships
+/// requiring dynamic dimension information. The source name is not resolved.
+TensorNameHistoryValidity validateTensorNameHistory(
+    mlir::Attribute entry, mlir::Type endpointType);
+
 /// A TensorName represents the name of a tensor along with the sequence of
 /// transformations that have been applied to it.
 class TensorName {
