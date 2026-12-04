@@ -19,6 +19,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "mlir/IR/Diagnostics.h"
 #include "mlir/IR/DialectResourceBlobManager.h"
 #include "mlir/IR/IRMapping.h"
 #include "mlir/IR/TypeUtilities.h"
@@ -1740,6 +1741,14 @@ int64_t mlirTypeToOnnxType(Type elemType) {
   TypeSwitch<Type>(elemType)
       .Case<ONNXStringType>(
           [&](ONNXStringType) { onnxType = onnx::TensorProto::STRING; })
+      .Case<Float4E2M1FNType>(
+          [&](Float4E2M1FNType) { onnxType = onnx::TensorProto::FLOAT4E2M1; })
+      .Case<Float6E2M3FNType>(
+          [&](Float6E2M3FNType) { onnxType = onnx::TensorProto::FLOAT6E2M3; })
+      .Case<Float6E3M2FNType>(
+          [&](Float6E3M2FNType) { onnxType = onnx::TensorProto::FLOAT6E3M2; })
+      .Case<Float8E8M0FNUType>(
+          [&](Float8E8M0FNUType) { onnxType = onnx::TensorProto::FLOAT8E8M0; })
       .Case<Float8E4M3FNType>(
           [&](Float8E4M3FNType) { onnxType = onnx::TensorProto::FLOAT8E4M3FN; })
       .Case<Float8E4M3FNUZType>([&](Float8E4M3FNUZType) {
@@ -1771,6 +1780,10 @@ int64_t mlirTypeToOnnxType(Type elemType) {
           onnxType = (type.isSigned() || type.isUnsigned())
                          ? onnx::TensorProto::UNDEFINED
                          : onnx::TensorProto::BOOL;
+          break;
+        case 2:
+          onnxType = type.isUnsigned() ? onnx::TensorProto::UINT2
+                                       : onnx::TensorProto::INT2;
           break;
         case 4:
           onnxType = type.isUnsigned() ? onnx::TensorProto::UINT4

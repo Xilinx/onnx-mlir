@@ -14,6 +14,7 @@
 
 #include "mlir/Dialect/Quant/IR/QuantTypes.h"
 #include "mlir/IR/BuiltinTypeInterfaces.h"
+#include "src/Dialect/ONNX/ElementsAttr/BType.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 
 using namespace mlir;
@@ -370,6 +371,15 @@ LogicalResult ONNXLayerNormalizationOp::verify() {
   return verifyShapeForLayerNorm<ONNXLayerNormalizationOp>(this);
 }
 
+std::vector<Type> ONNXLayerNormalizationOp::resultTypeInference() {
+  const Type outputType = UnrankedTensorType::get(
+      cast<ShapedType>(getX().getType()).getElementType());
+  // Statistics use stash_type independently of the input's element type.
+  const Type statisticsType = UnrankedTensorType::get(
+      mlirTypeOfBType(btypeOfOnnxDataType(getStashType()), getContext()));
+  return {outputType, statisticsType, statisticsType};
+}
+
 LogicalResult ONNXLayerNormalizationOp::inferShapes(
     std::function<void(Region &)> doShapeInference) {
   // If any input is not ranked tensor, do nothing. Account for possibly null
@@ -377,10 +387,11 @@ LogicalResult ONNXLayerNormalizationOp::inferShapes(
   if (!hasShapeAndRank(getX()) || !hasShapeAndRank(getScale()) ||
       (!isNoneValue(getB()) && !hasShapeAndRank(getB())))
     return success();
-  Type commonType =
-      mlir::cast<RankedTensorType>(getX().getType()).getElementType();
+  SmallVector<Type, 3> elementTypes;
+  for (Type type : resultTypeInference())
+    elementTypes.push_back(cast<ShapedType>(type).getElementType());
   ONNXLayerNormalizationOpShapeHelper shapeHelper(getOperation(), {});
-  return shapeHelper.computeShapeAndUpdateType(commonType);
+  return shapeHelper.computeShapeAndUpdateTypes(elementTypes);
 }
 
 //===----------------------------------------------------------------------===//

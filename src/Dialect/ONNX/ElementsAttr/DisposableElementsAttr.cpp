@@ -12,7 +12,7 @@
 #include "src/Dialect/ONNX/ElementsAttr/DisposableElementsAttributeStorage.hpp"
 
 #include "src/Dialect/ONNX/ElementsAttr/Strides.hpp"
-#include "src/Support/Int4.hpp"
+#include "src/Support/SmallInt.hpp"
 #include "src/Support/TypeUtilities.hpp"
 
 #include "llvm/ADT/StringExtras.h"

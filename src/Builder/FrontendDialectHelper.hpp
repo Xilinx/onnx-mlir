@@ -37,18 +37,24 @@ llvm::ErrorOr<std::shared_ptr<const llvm::MemoryBuffer>> getExternalDataFile(
 
 // Decode an external byte range. The shared buffer remains owned by the
 // resulting attribute.
-// Precondition: [offset, offset + length) is within buffer.
-mlir::ElementsAttr externalTensorBytesToElmAttr(mlir::RankedTensorType type,
+// Invalid ranges or payload sizes return InvalidOnnxFormat and set
+// errorMessage.
+llvm::ErrorOr<mlir::ElementsAttr> externalTensorBytesToElmAttr(
+    mlir::RankedTensorType type,
     std::shared_ptr<const llvm::MemoryBuffer> buffer, uint64_t offset,
-    uint64_t length);
+    uint64_t length, std::string &errorMessage);
 
 // Decode a caller-owned in-memory byte range. The decoder copies the data into
 // the resulting attribute and does not retain the range.
-mlir::ElementsAttr externalTensorBytesToElmAttr(
-    mlir::RankedTensorType type, llvm::ArrayRef<char> bytes);
+llvm::ErrorOr<mlir::ElementsAttr> externalTensorBytesToElmAttr(
+    mlir::RankedTensorType type, llvm::ArrayRef<char> bytes,
+    std::string &errorMessage);
 
-mlir::ElementsAttr onnxTensorProtoToElmAttr(mlir::MLIRContext *ctx,
-    const std::string &externalDataDir, const onnx::TensorProto &initializer);
+// Decode a TensorProto. Failures set errorMessage and return an existing
+// compiler error code; malformed FP6 upper bits are warned about and masked.
+llvm::ErrorOr<mlir::ElementsAttr> onnxTensorProtoToElmAttr(
+    mlir::MLIRContext *ctx, const std::string &externalDataDir,
+    const onnx::TensorProto &initializer, std::string &errorMessage);
 
 } // namespace onnx_mlir
 #endif

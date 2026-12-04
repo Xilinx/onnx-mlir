@@ -21,19 +21,24 @@ namespace onnx_mlir {
 
 std::optional<BType> btypeOfMlirTypeIfSupported(Type type) {
   // clang-format off
-  if (mlir::isa<Float64Type>(type))        return BType::DOUBLE;
-  if (mlir::isa<Float32Type>(type))        return BType::FLOAT;
-  if (mlir::isa<Float16Type>(type))        return BType::FLOAT16;
-  if (mlir::isa<BFloat16Type>(type))       return BType::BFLOAT16;
+  if (mlir::isa<Float4E2M1FNType>(type))   return BType::FLOAT4E2M1;
+  if (mlir::isa<Float6E2M3FNType>(type))   return BType::FLOAT6E2M3;
+  if (mlir::isa<Float6E3M2FNType>(type))   return BType::FLOAT6E3M2;
   if (mlir::isa<Float8E4M3FNType>(type))   return BType::FLOAT8E4M3FN;
   if (mlir::isa<Float8E4M3FNUZType>(type)) return BType::FLOAT8E4M3FNUZ;
   if (mlir::isa<Float8E5M2Type>(type))     return BType::FLOAT8E5M2;
   if (mlir::isa<Float8E5M2FNUZType>(type)) return BType::FLOAT8E5M2FNUZ;
+  if (mlir::isa<Float8E8M0FNUType>(type))  return BType::FLOAT8E8M0;
+  if (mlir::isa<Float16Type>(type))        return BType::FLOAT16;
+  if (mlir::isa<BFloat16Type>(type))       return BType::BFLOAT16;
+  if (mlir::isa<Float32Type>(type))        return BType::FLOAT;
+  if (mlir::isa<Float64Type>(type))        return BType::DOUBLE;
   auto itype = mlir::dyn_cast<IntegerType>(type);
   if (!itype)
     return std::nullopt;
   switch (itype.getWidth()) {
     case  1: return BType::BOOL;
+    case  2: return itype.isUnsigned() ? BType::UINT2  : BType::INT2;
     case  4: return itype.isUnsigned() ? BType::UINT4  : BType::INT4;
     case  8: return itype.isUnsigned() ? BType::UINT8  : BType::INT8;
     case 16: return itype.isUnsigned() ? BType::UINT16 : BType::INT16;
@@ -56,6 +61,12 @@ Type mlirTypeOfBType(BType btype, MLIRContext *ctx) {
   // clang-format off
   switch (btype) {
     case BType::BOOL           : return b.getI1Type();
+    case BType::INT2           : return b.getIntegerType(2);
+    case BType::UINT2          : return b.getIntegerType(2, false);
+    case BType::FLOAT4E2M1     : return b.getType<Float4E2M1FNType>();
+    case BType::FLOAT6E2M3     : return b.getType<Float6E2M3FNType>();
+    case BType::FLOAT6E3M2     : return b.getType<Float6E3M2FNType>();
+    case BType::FLOAT8E8M0     : return b.getType<Float8E8M0FNUType>();
     case BType::INT4           : return b.getIntegerType(4);
     case BType::UINT4          : return b.getIntegerType(4, false);
     case BType::INT8           : return b.getIntegerType(8);
@@ -128,6 +139,9 @@ std::optional<unsigned> storageBitwidthOfBType(BType d) {
   case BType::FLOAT8E5M2FNUZ:
   case BType::FLOAT8E8M0:
     return 8;
+  case BType::FLOAT6E2M3:
+  case BType::FLOAT6E3M2:
+    return 6;
   case BType::UINT16:
   case BType::INT16:
   case BType::FLOAT16:

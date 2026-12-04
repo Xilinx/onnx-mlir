@@ -1,7 +1,7 @@
 // RUN: onnx-mlir --EmitONNXIR --useOnnxModelTypes=false --printIR %s | FileCheck %s
 // Semi hand-written model.
 // When converted to onnxtext, onnx-mlir didn't like the result.
-// CHECK-DAG:       [[SCALE:%.+]] = onnx.Constant {onnx_node_name = "scale"} dense<-1.08420217E-19> : tensor<f32>
+// CHECK-DAG:       [[SCALE:%.+]] = onnx.Constant {onnx_node_name = "scale"} dense<1.250000e+00> : tensor<f32>
 // CHECK-DAG:       [[ZERO_P:%.+]] = onnx.Constant {onnx_node_name = "zeropoint"} dense<0> : tensor<i8>
 // CHECK:           [[DQ:%.+]] = "onnx.DequantizeLinear"(%arg0, [[SCALE]], [[ZERO_P]]) {axis = 1 : si64, block_size = 0 : si64, onnx_node_name = "myDequantizeLinear"} : (tensor<1x64x112x112xi8>, tensor<f32>, tensor<i8>) -> tensor<1x64x112x112xf32>
 // CHECK:           [[RELU:%.+]] = "onnx.Relu"([[DQ]]) {onnx_node_name = "myrelu1Relu"} : (tensor<1x64x112x112xf32>) -> tensor<1x64x112x112xf32>
@@ -24,7 +24,7 @@
             "name": "value",
             "t": {
               "dataType": 1,
-              "rawData": "AAAAoD8="
+              "rawData": "AACgPw=="
             },
             "type": "TENSOR"
           }
@@ -41,7 +41,7 @@
             "name": "value",
             "t": {
               "dataType": 3,
-              "rawData": "AAA="
+              "rawData": "AA=="
             },
             "type": "TENSOR"
           }

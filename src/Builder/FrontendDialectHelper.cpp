@@ -19,6 +19,7 @@
 #include <mutex>
 
 #include "mlir/IR/BuiltinAttributeInterfaces.h"
+#include "mlir/IR/Diagnostics.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/Support/Endian.h"
@@ -26,12 +27,14 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/SwapByteOrder.h"
+#include "llvm/Support/raw_ostream.h"
 
 #include "src/Dialect/ONNX/ElementsAttr/BType.hpp"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 #include "src/Dialect/ONNX/OnnxElementsAttrBuilder.hpp"
 #include "src/Support/Arrays.hpp"
+#include "src/Support/ErrorHandling.hpp"
 #include "src/Support/SmallFP.hpp"
 
 using namespace mlir;
@@ -121,8 +124,9 @@ getWholeExternalDataFile(const std::string &pathStr) {
 // Reads external data from file location specified in tensor proto.
 // The data is little endian encoded.
 // See https://github.com/onnx/onnx/blob/main/docs/ExternalData.md
-std::unique_ptr<llvm::MemoryBuffer> readExternalData_LE(
-    const std::string &externalDataDir, const ExternalDataLoc &loc) {
+llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>> readExternalData_LE(
+    const std::string &externalDataDir, const ExternalDataLoc &loc,
+    std::string &errorMessage) {
   assert(!loc.location.empty() && "missing external data location");
   // This should only be used for on-file external data.
   assert(!isInMemoryExternal(loc.location));
@@ -133,21 +137,27 @@ std::unique_ptr<llvm::MemoryBuffer> readExternalData_LE(
 
   auto wholeOrError = getWholeExternalDataFile(pathStr);
   if (!wholeOrError) {
-    llvm::errs() << "Error " << wholeOrError.getError().message()
-                 << " reading from file " << pathStr << "\n";
-    llvm::report_fatal_error("Cannot read external data file");
+    llvm::raw_string_ostream message(errorMessage);
+    message << "Error " << wholeOrError.getError().message()
+            << " reading from file " << pathStr << "\n"
+            << "Cannot read external data file";
+    return InvalidInputFileAccess;
   }
   std::shared_ptr<const llvm::MemoryBuffer> whole = *wholeOrError;
   const uint64_t fileSize = whole->getBufferSize();
   const uint64_t length =
-      loc.length == uint64_t(-1) ? fileSize - loc.offset : loc.length;
-  if (loc.offset > fileSize || loc.offset + length > fileSize) {
-    llvm::errs() << "Error: External data file " << pathStr
-                 << " is too small.\n"
-                 << "  File size: " << fileSize << " bytes\n"
-                 << "  Required:  " << loc.offset + length << " bytes "
-                 << "(offset=" << loc.offset << " + length=" << length << ")\n";
-    llvm::report_fatal_error("External data file is truncated or corrupted");
+      loc.length == uint64_t(-1)
+          ? (loc.offset <= fileSize ? fileSize - loc.offset : 0)
+          : loc.length;
+  if (loc.offset > fileSize || length > fileSize - loc.offset) {
+    llvm::raw_string_ostream message(errorMessage);
+    message << "Error: External data file " << pathStr << " is too small.\n"
+            << "  File size: " << fileSize << " bytes\n"
+            << "  Required:  " << loc.offset + length
+            << " bytes (offset=" << loc.offset << " + length=" << length
+            << ")\n"
+            << "External data file is truncated or corrupted";
+    return InvalidOnnxFormat;
   }
   return std::make_unique<SlicedMemoryBuffer>(
       whole, whole->getBuffer().substr(loc.offset, length));
@@ -250,8 +260,8 @@ ElementsAttr createInt4ElmAttrFromPackedBytes(
   return OnnxElementsAttrBuilder(tensorType.getContext())
       .fromArray<T>(tensorType, [packed, numElements](MutableArrayRef<T> dst) {
         assert(packed.size() >= static_cast<size_t>((numElements + 1) / 2));
-        const char *in = packed.data();
-        T *out = dst.data();
+        const char *const in = packed.data();
+        T *const out = dst.data();
         const int64_t numPairs = numElements / 2;
         for (int64_t i = 0; i < numPairs; ++i) {
           out[2 * i] = T::extractFromPacked(in[i], /*isFirst=*/true);
@@ -263,20 +273,68 @@ ElementsAttr createInt4ElmAttrFromPackedBytes(
       });
 }
 
+// Decode INT2, UINT2, FP4 and FP6 raw_data or external data from a contiguous
+// LSB-first bitstream to one byte per encoding for the attribute builder.
+// Packing continues across tensor dimensions. FP6 int32_data is handled
+// separately because it stores one encoding per entry.
 template <typename T>
-ElementsAttr createElementsAttrFromMemoryBuffer_LE(
-    RankedTensorType tensorType, std::unique_ptr<llvm::MemoryBuffer> membuf) {
+ElementsAttr createSubByteElmAttrFromPackedBytes(
+    RankedTensorType tensorType, ArrayRef<char> packed) {
+  constexpr unsigned width = T::bitwidth;
+  const size_t count = tensorType.getNumElements();
+  return OnnxElementsAttrBuilder(tensorType.getContext())
+      .fromArray<T>(tensorType, [packed, count](MutableArrayRef<T> dst) {
+        constexpr unsigned mask = (1u << width) - 1;
+        for (size_t i = 0; i < count; ++i) {
+          const size_t bit = i * width;
+          const unsigned shift = bit % 8;
+          unsigned encoding = static_cast<uint8_t>(packed[bit / 8]) >> shift;
+          // FP6 encodings can span two bytes; INT2 and FP4 stay within a byte.
+          if (shift + width > 8)
+            encoding |= static_cast<uint8_t>(packed[bit / 8 + 1])
+                        << (8 - shift);
+          if constexpr (isSmallFPType<T>)
+            dst[i] = T::bitcastFromUInt(encoding & mask);
+          else
+            dst[i] = T(encoding & mask);
+        }
+      });
+}
+
+template <typename T>
+llvm::ErrorOr<ElementsAttr> createElementsAttrFromMemoryBuffer_LE(
+    RankedTensorType tensorType, std::unique_ptr<llvm::MemoryBuffer> membuf,
+    std::string &errorMessage) {
   MLIRContext *ctx = tensorType.getContext();
   assert(tensorType.getElementType() == toMlirType<T>(ctx));
+  auto size = getONNXTensorPayloadSize(tensorType);
+  if (failed(size)) {
+    llvm::raw_string_ostream(errorMessage)
+        << "Cannot compute the external data byte count for tensor type "
+        << tensorType
+        << ": the shape is invalid or its payload size exceeds the supported "
+           "range.";
+    return InvalidOnnxFormat;
+  }
+  if (membuf->getBufferSize() != *size) {
+    llvm::raw_string_ostream(errorMessage)
+        << "Tensor external data size does not match tensor type " << tensorType
+        << ": expected " << *size << " bytes, received "
+        << membuf->getBufferSize() << " bytes.";
+    return InvalidOnnxFormat;
+  }
   if constexpr (isAnyInt4Type<T>) {
     // The buffer already holds packed values (two per byte). Keep them packed
     // and unpack on read instead of expanding to one byte per element here.
-    BType packedBType =
+    constexpr BType packedBType =
         std::is_same_v<T, int_4> ? BType::PACKED_INT4 : BType::PACKED_UINT4;
     return OnnxElementsAttrBuilder(ctx).fromPackedInt4MemoryBuffer(
         tensorType, packedBType, std::move(membuf));
+  } else if constexpr (isAnyInt2Type<T> || isSubByteFPType<T>) {
+    return createSubByteElmAttrFromPackedBytes<T>(
+        tensorType, asArrayRef(membuf->getBuffer()));
   } else if constexpr (shouldSwapLEBytes<T>) {
-    ArrayRef<T> array = asArrayRef<T>(membuf->getBuffer());
+    const ArrayRef<T> array = asArrayRef<T>(membuf->getBuffer());
     return createElmAttrFromArray<T>(tensorType, array,
         getRangeTransformer<ArrayRef<T>, T>(swappedBytes<T>));
   } else {
@@ -286,12 +344,31 @@ ElementsAttr createElementsAttrFromMemoryBuffer_LE(
 }
 
 template <typename T>
-ElementsAttr createElmAttrFromRawBytes_LE(
-    RankedTensorType tensorType, ArrayRef<char> bytes) {
+llvm::ErrorOr<ElementsAttr> createElmAttrFromRawBytes_LE(
+    RankedTensorType tensorType, ArrayRef<char> bytes,
+    std::string &errorMessage) {
+  auto size = getONNXTensorPayloadSize(tensorType);
+  if (failed(size)) {
+    llvm::raw_string_ostream(errorMessage)
+        << "Cannot compute the raw_data byte count for tensor type "
+        << tensorType
+        << ": the shape is invalid or its payload size exceeds the supported "
+           "range.";
+    return InvalidOnnxFormat;
+  }
+  if (bytes.size() != *size) {
+    llvm::raw_string_ostream(errorMessage)
+        << "Tensor raw_data size does not match tensor type " << tensorType
+        << ": expected " << *size << " bytes, received " << bytes.size()
+        << " bytes.";
+    return InvalidOnnxFormat;
+  }
   if constexpr (isAnyInt4Type<T>) {
     return createInt4ElmAttrFromPackedBytes<T>(tensorType, bytes);
+  } else if constexpr (isAnyInt2Type<T> || isSubByteFPType<T>) {
+    return createSubByteElmAttrFromPackedBytes<T>(tensorType, bytes);
   } else {
-    ArrayRef<T> array = castArrayRef<T>(bytes);
+    const ArrayRef<T> array = castArrayRef<T>(bytes);
     return createElmAttrFromArray<T>(
         tensorType, array, getRangeTransformer<ArrayRef<T>, T>([](T x) {
           if constexpr (shouldSwapLEBytes<T>)
@@ -302,11 +379,10 @@ ElementsAttr createElmAttrFromRawBytes_LE(
   }
 }
 
-// Converts to the cpp type 'To' that correspond's to the tensor element type
-// (bool, int8, float_16, uint32, etc) from the the proto data field type
-// which may be a wider type (int32, uint64). In most cases the conversion is
-// just standard C implicit conversion. The exception is float_16 and bfloat_16
-// which must be bit-wise converted from uint16_t.
+// Convert a typed protobuf entry to the tensor's C++ element type. Small
+// floating-point formats store bit encodings, so reinterpret those bits
+// instead of numerically converting the protobuf integer. Packed entries
+// are handled separately by deserializeDatumRange.
 template <typename To, typename From>
 To deserializeDatum(const From &from) {
   if constexpr (isSmallFPType<To>)
@@ -324,14 +400,54 @@ void deserializeDatumRange(const google::protobuf::RepeatedField<From> &data,
     const bool isEven = (idx % 2) == 0;
     // int4 and uint4 are packed, each int32_data stores 2 int4s or uint4s.
     output[idx] = To::extractFromPacked(data[idx / 2], /*isFirst*/ isEven);
+  } else if constexpr (isAnyInt2Type<To> || std::is_same_v<To, float_4e2m1>) {
+    static_assert(std::is_same_v<From, int32_t>);
+    // Each int32_data entry uses its low byte to pack four INT2/UINT2
+    // encodings or two FP4 encodings, starting with the least significant bits.
+    constexpr unsigned width = To::bitwidth;
+    constexpr unsigned perEntry = 8 / width;
+    const unsigned encoding = (static_cast<uint32_t>(data[idx / perEntry]) >>
+                                  (width * (idx % perEntry))) &
+                              ((1u << width) - 1);
+    if constexpr (isSmallFPType<To>)
+      output[idx] = To::bitcastFromUInt(encoding);
+    else
+      output[idx] = To(encoding);
   } else {
     output[idx] = deserializeDatum<To, From>(data[idx]);
   }
 }
 
 template <typename T, typename U>
-ElementsAttr createElmAttrFromProtoData(RankedTensorType tensorType,
-    const google::protobuf::RepeatedField<U> &data) {
+llvm::ErrorOr<ElementsAttr> createElmAttrFromProtoData(
+    RankedTensorType tensorType, const google::protobuf::RepeatedField<U> &data,
+    std::string &errorMessage) {
+  if constexpr (isAnyInt2Type<T> || isSubByteFPType<T>) {
+    // Typed fields pack INT2/UINT2 and FP4 into each entry's low byte,
+    // but FP6 uses one entry per element. Allow a partial final packed entry.
+    constexpr unsigned perEntry =
+        isAnyInt2Type<T> ? 4 : (std::is_same_v<T, float_4e2m1> ? 2 : 1);
+    const int64_t expectedEntries = llvm::divideCeil(
+        tensorType.getNumElements(), static_cast<int64_t>(perEntry));
+    if (data.size() != expectedEntries) {
+      llvm::raw_string_ostream(errorMessage)
+          << "Tensor int32_data size does not match tensor type " << tensorType
+          << ": expected " << expectedEntries << " entries for "
+          << tensorType.getNumElements() << " elements (" << perEntry
+          << " elements per entry), received " << data.size() << " entries.";
+      return InvalidOnnxFormat;
+    }
+  }
+  if constexpr (std::is_same_v<T, float_6e2m3> ||
+                std::is_same_v<T, float_6e3m2>) {
+    // FP6 int32_data requires bits 6-31 to be zero. Decoding masks them off,
+    // so report malformed entries once per tensor and retain the low six bits.
+    if (llvm::any_of(
+            data, [](U entry) { return static_cast<uint32_t>(entry) > 63; }))
+      emitWarning(UnknownLoc::get(tensorType.getContext()),
+          "FP6 int32_data contains nonzero bits above bit 5; "
+          "decoding only the low six bits");
+  }
   // "Deserialize" the data to the correct bitwidth.
   return createElmAttrFromArray<T>(
       tensorType, data, deserializeDatumRange<T, U>);
@@ -339,14 +455,16 @@ ElementsAttr createElmAttrFromProtoData(RankedTensorType tensorType,
 
 // Returns ElementsAttr with tp's data.
 template <typename T>
-ElementsAttr createElmAttr(RankedTensorType tensorType,
-    const onnx::TensorProto &tp, const std::string &externalDataDir) {
+llvm::ErrorOr<ElementsAttr> createElmAttr(RankedTensorType tensorType,
+    const onnx::TensorProto &tp, const std::string &externalDataDir,
+    std::string &errorMessage) {
   if (tp.has_data_location() &&
       tp.data_location() == onnx::TensorProto::EXTERNAL) {
     ExternalDataLoc loc(tp);
     if (isInMemoryExternal(loc.location)) {
       return createElmAttrFromRawBytes_LE<T>(tensorType,
-          llvm::ArrayRef(reinterpret_cast<char *>(loc.offset), loc.length));
+          llvm::ArrayRef(reinterpret_cast<char *>(loc.offset), loc.length),
+          errorMessage);
     }
     // Some exporters write length="0" instead of the correct byte count.
     // While not officially supported in onnx, the length can also be computed
@@ -354,20 +472,29 @@ ElementsAttr createElmAttr(RankedTensorType tensorType,
     // an extension".
     if (loc.length == 0) {
       auto payloadSize = getONNXTensorPayloadSize(tensorType);
-      if (failed(payloadSize))
-        return {};
+      if (failed(payloadSize)) {
+        llvm::raw_string_ostream(errorMessage)
+            << "Cannot infer external data length for tensor '" << tp.name()
+            << "' with type " << tensorType
+            << ": the shape is invalid or its payload size exceeds the "
+               "supported range.";
+        return InvalidOnnxFormat;
+      }
       loc.length = *payloadSize;
     }
+    auto buffer = readExternalData_LE(externalDataDir, loc, errorMessage);
+    if (!buffer)
+      return buffer.getError();
     return createElementsAttrFromMemoryBuffer_LE<T>(
-        tensorType, readExternalData_LE(externalDataDir, loc));
+        tensorType, std::move(*buffer), errorMessage);
   }
   if (tp.has_raw_data()) {
     return createElmAttrFromRawBytes_LE<T>(
-        tensorType, asArrayRef(tp.raw_data()));
+        tensorType, asArrayRef(tp.raw_data()), errorMessage);
   }
   // Not raw, no need to take care of endianness.
   const auto &data = TransformValueToONNXData<T>::data(tp);
-  return createElmAttrFromProtoData<T>(tensorType, data);
+  return createElmAttrFromProtoData<T>(tensorType, data, errorMessage);
 }
 
 ElementsAttr createStringElmAttr(
@@ -392,32 +519,43 @@ llvm::ErrorOr<std::shared_ptr<const llvm::MemoryBuffer>> getExternalDataFile(
   return getWholeExternalDataFile(path.str());
 }
 
-ElementsAttr externalTensorBytesToElmAttr(RankedTensorType type,
+llvm::ErrorOr<ElementsAttr> externalTensorBytesToElmAttr(RankedTensorType type,
     std::shared_ptr<const llvm::MemoryBuffer> buffer, uint64_t offset,
-    uint64_t length) {
-  assert(buffer && offset <= buffer->getBufferSize() &&
-         length <= buffer->getBufferSize() - offset &&
-         "external tensor byte range must be in bounds");
+    uint64_t length, std::string &errorMessage) {
+  if (!buffer) {
+    errorMessage =
+        "Cannot decode external tensor data: no memory buffer was provided.";
+    return InvalidOnnxFormat;
+  }
+  if (offset > buffer->getBufferSize() ||
+      length > buffer->getBufferSize() - offset) {
+    llvm::raw_string_ostream(errorMessage)
+        << "External tensor byte range exceeds the available buffer: offset="
+        << offset << ", length=" << length
+        << ", buffer size=" << buffer->getBufferSize() << " bytes.";
+    return InvalidOnnxFormat;
+  }
   auto bytes = buffer->getBuffer().substr(offset, length);
   return dispatchByBType(
       btypeOfMlirType(type.getElementType()), [&](auto btype) {
         using T = CppType<btype>;
-        return createElementsAttrFromMemoryBuffer_LE<T>(
-            type, std::make_unique<SlicedMemoryBuffer>(buffer, bytes));
+        return createElementsAttrFromMemoryBuffer_LE<T>(type,
+            std::make_unique<SlicedMemoryBuffer>(buffer, bytes), errorMessage);
       });
 }
 
-ElementsAttr externalTensorBytesToElmAttr(
-    RankedTensorType type, ArrayRef<char> bytes) {
+llvm::ErrorOr<ElementsAttr> externalTensorBytesToElmAttr(
+    RankedTensorType type, ArrayRef<char> bytes, std::string &errorMessage) {
   return dispatchByBType(
       btypeOfMlirType(type.getElementType()), [&](auto btype) {
         using T = CppType<btype>;
-        return createElmAttrFromRawBytes_LE<T>(type, bytes);
+        return createElmAttrFromRawBytes_LE<T>(type, bytes, errorMessage);
       });
 }
 
-ElementsAttr onnxTensorProtoToElmAttr(MLIRContext *ctx,
-    const std::string &externalDataDir, const onnx::TensorProto &tp) {
+llvm::ErrorOr<ElementsAttr> onnxTensorProtoToElmAttr(MLIRContext *ctx,
+    const std::string &externalDataDir, const onnx::TensorProto &tp,
+    std::string &errorMessage) {
   // Tensor dimensions.
   ArrayRef<int64_t> tensorDims(tp.dims().data(), tp.dims().size());
   if (tp.data_type() == onnx::TensorProto::STRING) {
@@ -430,7 +568,8 @@ ElementsAttr onnxTensorProtoToElmAttr(MLIRContext *ctx,
   auto tensorType = RankedTensorType::get(tensorDims, elmType);
   return dispatchByBType(btype, [&](auto btype) {
     using cpptype = CppType<btype>;
-    return createElmAttr<cpptype>(tensorType, tp, externalDataDir);
+    return createElmAttr<cpptype>(
+        tensorType, tp, externalDataDir, errorMessage);
   });
 }
 

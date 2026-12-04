@@ -170,6 +170,19 @@ bool matchesNestedIdentity(SymbolRefAttr identity, ONNXInitializerSourceOp op) {
   return nested.back().getValue() == op.getName();
 }
 
+// Translate decoder errors to pass failures with the initializer's location.
+template <typename Decode>
+FailureOr<ElementsAttr> decodeInitializerContents(
+    ONNXInitializerSourceOp op, Decode decode) {
+  std::string errorMessage;
+  auto contents = decode(errorMessage);
+  if (!contents) {
+    op.emitError() << errorMessage;
+    return failure();
+  }
+  return *contents;
+}
+
 // Reads and decodes the specified byte range using the external-file cache.
 FailureOr<ElementsAttr> readExternalInitializerRange(ONNXInitializerSourceOp op,
     RankedTensorType type, StringRef path, uint64_t offset, uint64_t length) {
@@ -185,7 +198,10 @@ FailureOr<ElementsAttr> readExternalInitializerRange(ONNXInitializerSourceOp op,
     op.emitError("initializer source range exceeds available bytes");
     return failure();
   }
-  return externalTensorBytesToElmAttr(type, buffer, offset, length);
+  return decodeInitializerContents(op, [&](std::string &errorMessage) {
+    return externalTensorBytesToElmAttr(
+        type, buffer, offset, length, errorMessage);
+  });
 }
 
 FailureOr<const onnx::TensorProto *> findInitializerInModel(
@@ -268,7 +284,10 @@ FailureOr<ElementsAttr> readInitializerFromSourceModel(
     return failure();
   }
   if ((*tensor)->data_location() != onnx::TensorProto::EXTERNAL)
-    return onnxTensorProtoToElmAttr(op.getContext(), "", **tensor);
+    return decodeInitializerContents(op, [&](std::string &errorMessage) {
+      return onnxTensorProtoToElmAttr(
+          op.getContext(), "", **tensor, errorMessage);
+    });
 
   auto metadata = parseExternalDataEntries(**tensor, op.getLoc(),
       "invalid external metadata in source initializer: ");
@@ -321,7 +340,10 @@ FailureOr<ElementsAttr> resolveInitializerContents(
                      "disagrees with source");
         return failure();
       }
-      return onnxTensorProtoToElmAttr(op.getContext(), "", *tensor);
+      return decodeInitializerContents(op, [&](std::string &errorMessage) {
+        return onnxTensorProtoToElmAttr(
+            op.getContext(), "", *tensor, errorMessage);
+      });
     }
     callerOwnedData = attr.getData();
   }
@@ -331,7 +353,9 @@ FailureOr<ElementsAttr> resolveInitializerContents(
           "initializer source range exceeds available caller-owned data");
       return failure();
     }
-    return externalTensorBytesToElmAttr(type, callerOwnedData);
+    return decodeInitializerContents(op, [&](std::string &errorMessage) {
+      return externalTensorBytesToElmAttr(type, callerOwnedData, errorMessage);
+    });
   }
   StringRef kind = op.getKind();
   if (kind == modelSourceKind)

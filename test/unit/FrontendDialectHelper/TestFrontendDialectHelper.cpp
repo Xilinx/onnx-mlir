@@ -17,9 +17,10 @@
 #include "onnx/onnx_pb.h"
 #include "src/Builder/FrontendDialectHelper.hpp"
 #include "src/Builder/FrontendDialectTransformer.hpp"
+#include "src/Dialect/ONNX/ElementsAttr/ElementsAttrBuilder.hpp"
 #include "src/Dialect/ONNX/ONNXDialect.hpp"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
-#include "src/Support/Int4.hpp"
+#include "src/Support/SmallInt.hpp"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
@@ -168,8 +169,9 @@ private:
     onnx::TensorProto tp =
         makeExternalTensorProto(OnnxDataType, dims, kInMemoryLocationTag,
             reinterpret_cast<uintptr_t>(rawBytes), std::to_string(byteCount));
-    mlir::ElementsAttr attr = onnx_mlir::onnxTensorProtoToElmAttr(&ctx, "", tp);
-    return verifier(testName, attr);
+    std::string errorMessage;
+    auto attr = onnx_mlir::onnxTensorProtoToElmAttr(&ctx, "", tp, errorMessage);
+    return attr && verifier(testName, *attr);
   }
 
   // "Exporter wrote length=0" zero-length fallback test.  Writes |byteCount|
@@ -198,12 +200,13 @@ private:
         llvm::sys::path::filename(tmpPath), /*offset=*/0, /*length=*/"0");
 
     const std::string tmpDir = llvm::sys::path::parent_path(tmpPath).str();
-    mlir::ElementsAttr attr =
-        onnx_mlir::onnxTensorProtoToElmAttr(&ctx, tmpDir, tp);
+    std::string errorMessage;
+    auto attr =
+        onnx_mlir::onnxTensorProtoToElmAttr(&ctx, tmpDir, tp, errorMessage);
 
     llvm::sys::fs::remove(tmpPath);
 
-    return verifier(testName, attr);
+    return attr && verifier(testName, *attr);
   }
 
   // Verifiers bound to the shared expected data.
@@ -241,7 +244,9 @@ public:
         !check(onnx::TensorProto::BOOL, {2, 3}, 6) ||
         !check(onnx::TensorProto::INT4, {5}, 3) ||
         !check(onnx::TensorProto::UINT2, {5}, 2) ||
-        !check(onnx::TensorProto::FLOAT8E8M0, {5}, 5))
+        !check(onnx::TensorProto::FLOAT8E8M0, {5}, 5) ||
+        !check(onnx::TensorProto::FLOAT6E2M3, {4}, 3) ||
+        !check(onnx::TensorProto::FLOAT6E3M2, {5}, 4))
       return false;
 
     onnx::TensorProto unsupported;
@@ -373,8 +378,11 @@ public:
         if (bufferOrError) {
           std::shared_ptr<const llvm::MemoryBuffer> buffer = *bufferOrError;
           buffers[i] = buffer.get();
-          attr = externalTensorBytesToElmAttr(
-              type, std::move(buffer), 0, sizeof(kFloatTestData));
+          std::string errorMessage;
+          auto decoded = externalTensorBytesToElmAttr(
+              type, std::move(buffer), 0, sizeof(kFloatTestData), errorMessage);
+          if (decoded)
+            attr = *decoded;
           succeeded[i] =
               verifyFloat("testConcurrentExternalDataFileAccess", attr);
         }
@@ -418,11 +426,12 @@ public:
       }
       std::shared_ptr<const llvm::MemoryBuffer> buffer = *bufferOrError;
       mapping = buffer;
-      ElementsAttr attr = externalTensorBytesToElmAttr(
-          type, std::move(buffer), 0, sizeof(kFloatTestData));
+      std::string errorMessage;
+      auto attr = externalTensorBytesToElmAttr(
+          type, std::move(buffer), 0, sizeof(kFloatTestData), errorMessage);
       retainedByAttribute =
-          !mapping.expired() &&
-          verifyFloat("testExternalDataFileReleasedWithContext", attr);
+          !mapping.expired() && attr &&
+          verifyFloat("testExternalDataFileReleasedWithContext", *attr);
     }
     llvm::sys::fs::remove(tmpPath);
     return retainedByAttribute && mapping.expired();
@@ -505,9 +514,79 @@ public:
     return true;
   }
 
+  // Test each TensorProto source against explicit encodings, including partial
+  // final packing groups. FP6 is tested as an ElementsAttr because the ONNX
+  // Constant schema does not admit FP6 tensors.
+  template <typename T>
+  bool testSmallTensorSources(ArrayRef<uint8_t> encodings,
+      ArrayRef<uint8_t> rawBytes, ArrayRef<int32_t> protoEntries) {
+    auto verifyEncoding = [&](const char *, ElementsAttr elements) {
+      if (!elements)
+        return false;
+      auto dense = ElementsAttrBuilder::toDenseElementsAttr(elements);
+      for (size_t i = 0; i < encodings.size(); ++i) {
+        uint64_t actual;
+        if constexpr (isSmallFPType<T>)
+          actual = dense.getValues<llvm::APFloat>()[i]
+                       .bitcastToAPInt()
+                       .getZExtValue();
+        else
+          actual = dense.getValues<llvm::APInt>()[i].getZExtValue();
+        if (actual != encodings[i])
+          return false;
+      }
+      return true;
+    };
+    auto dtype = static_cast<onnx::TensorProto::DataType>(toBType<T>);
+    onnx::TensorProto tensor;
+    tensor.set_data_type(dtype);
+    // Packing continues across rows; each row contains a single element.
+    tensor.add_dims(encodings.size());
+    tensor.add_dims(1);
+    tensor.set_raw_data(rawBytes.data(), rawBytes.size());
+    std::string errorMessage;
+    auto raw = onnxTensorProtoToElmAttr(&ctx, "", tensor, errorMessage);
+    if (!raw || !verifyEncoding("raw", *raw))
+      return false;
+    tensor.clear_raw_data();
+    for (int32_t entry : protoEntries)
+      tensor.add_int32_data(entry);
+    auto typed = onnxTensorProtoToElmAttr(&ctx, "", tensor, errorMessage);
+    if (!typed || !verifyEncoding("typed", *typed))
+      return false;
+    return testInMemoryExternalData<static_cast<onnx::TensorProto::DataType>(
+               toBType<T>)>("memory", rawBytes.data(), rawBytes.size(),
+               {static_cast<int64_t>(encodings.size()), 1}, verifyEncoding) &&
+           testFileExternalDataWithZeroLength<
+               static_cast<onnx::TensorProto::DataType>(toBType<T>)>("file",
+               rawBytes.data(), rawBytes.size(),
+               {static_cast<int64_t>(encodings.size()), 1}, verifyEncoding);
+  }
+
+  bool testSmallTensorSources() {
+    // These byte sequences follow the protobuf's LSB-first examples.
+    return testSmallTensorSources<float_6e2m3>({63}, {0x3f}, {63}) &&
+           testSmallTensorSources<float_6e2m3>({0, 1}, {0x40, 0x00}, {0, 1}) &&
+           testSmallTensorSources<float_6e3m2>(
+               {0, 1, 2}, {0x40, 0x20, 0x00}, {0, 1, 2}) &&
+           testSmallTensorSources<int_2>(
+               {2, 3, 0, 1, 3}, {0x4e, 0x03}, {0x4e, 0x03}) &&
+           testSmallTensorSources<uint_2>(
+               {2, 3, 0, 1, 3}, {0x4e, 0x03}, {0x4e, 0x03}) &&
+           testSmallTensorSources<float_4e2m1>(
+               {0, 1, 2, 3, 15}, {0x10, 0x32, 0x0f}, {0x10, 0x32, 0x0f}) &&
+           testSmallTensorSources<float_6e2m3>({0, 1, 2, 63, 32},
+               {0x40, 0x20, 0xfc, 0x20}, {0, 1, 2, 63, 32}) &&
+           testSmallTensorSources<float_6e3m2>({0, 1, 2, 63, 32},
+               {0x40, 0x20, 0xfc, 0x20}, {0, 1, 2, 63, 32}) &&
+           testSmallTensorSources<float_8e8m0>({0, 126, 127, 254, 255},
+               {0, 126, 127, 254, 255}, {0, 126, 127, 254, 255});
+  }
+
   bool runAllTests() {
     bool allPassed = true;
 
+    allPassed = testSmallTensorSources() && allPassed;
     allPassed = testTensorProtoPayloadSize() && allPassed;
     allPassed = testInMemoryExternalDataFloat32() && allPassed;
     allPassed = testInMemoryExternalDataBool() && allPassed;

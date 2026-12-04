@@ -3513,3 +3513,74 @@ func.func @test_shape_no_fold_dynamic(%arg0: tensor<?x3x4xf32>) -> tensor<3xi64>
   // CHECK: "onnx.Shape"
   // CHECK-NOT: onnx.Constant
 }
+
+// -----
+
+func.func @test_reshape_i2() -> tensor<2x2xi2> {
+  %data = onnx.Constant dense<[-2, -1, 0, 1]> : tensor<4xi2>
+  %shape = onnx.Constant dense<[2, 2]> : tensor<2xi64>
+  %result = "onnx.Reshape"(%data, %shape) : (tensor<4xi2>, tensor<2xi64>) -> tensor<2x2xi2>
+  return %result : tensor<2x2xi2>
+  // CHECK-LABEL: @test_reshape_i2
+  // CHECK: %[[RESULT:.*]] = onnx.Constant dense<{{\[\[-2, -1\], \[0, 1\]\]}}> : tensor<2x2xi2>
+  // CHECK: return %[[RESULT]] : tensor<2x2xi2>
+}
+
+// -----
+
+func.func @test_transpose_i2() -> tensor<4x1xi2> {
+  %data = onnx.Constant dense<[[-2, -1, 0, 1]]> : tensor<1x4xi2>
+  %result = "onnx.Transpose"(%data) {perm = [1, 0]} : (tensor<1x4xi2>) -> tensor<4x1xi2>
+  return %result : tensor<4x1xi2>
+  // CHECK-LABEL: @test_transpose_i2
+  // CHECK: %[[RESULT:.*]] = onnx.Constant dense<{{\[\[-2\], \[-1\], \[0\], \[1\]\]}}> : tensor<4x1xi2>
+  // CHECK: return %[[RESULT]] : tensor<4x1xi2>
+}
+
+// -----
+
+func.func @test_constant_of_shape_i2() -> tensor<4xi2> {
+  %shape = onnx.Constant dense<[4]> : tensor<1xi64>
+  %result = "onnx.ConstantOfShape"(%shape) {value = dense<1> : tensor<1xi2>} : (tensor<1xi64>) -> tensor<4xi2>
+  return %result : tensor<4xi2>
+  // CHECK-LABEL: @test_constant_of_shape_i2
+  // CHECK: %[[RESULT:.*]] = onnx.Constant dense<1> : tensor<4xi2>
+  // CHECK: return %[[RESULT]] : tensor<4xi2>
+}
+
+// -----
+
+func.func @test_reshape_ui2() -> tensor<2x2xui2> {
+  %data = onnx.Constant dense<[0, 1, 2, 3]> : tensor<4xui2>
+  %shape = onnx.Constant dense<2> : tensor<2xi64>
+  %result = "onnx.Reshape"(%data, %shape) : (tensor<4xui2>, tensor<2xi64>) -> tensor<2x2xui2>
+  return %result : tensor<2x2xui2>
+  // CHECK-LABEL: @test_reshape_ui2
+  // CHECK: %[[RESULT:.*]] = onnx.Constant dense<{{\[\[0, 1\], \[2, 3\]\]}}> : tensor<2x2xui2>
+  // CHECK: return %[[RESULT]] : tensor<2x2xui2>
+}
+
+// -----
+
+func.func @test_transpose_fp4() -> tensor<2x2xf4E2M1FN> {
+  %data = onnx.Constant dense<[[0.5, 1.0], [-2.0, 6.0]]> : tensor<2x2xf4E2M1FN>
+  %result = "onnx.Transpose"(%data) {perm = [1, 0]} : (tensor<2x2xf4E2M1FN>) -> tensor<2x2xf4E2M1FN>
+  return %result : tensor<2x2xf4E2M1FN>
+  // CHECK-LABEL: @test_transpose_fp4
+  // CHECK: %[[RESULT:.*]] = onnx.Constant dense<{{\[\[5.000000e-01, -2.000000e\+00\], \[1.000000e\+00, 6.000000e\+00\]\]}}> : tensor<2x2xf4E2M1FN>
+  // CHECK: return %[[RESULT]] : tensor<2x2xf4E2M1FN>
+}
+
+// -----
+
+func.func @test_pad_fp8e8m0() -> tensor<4xf8E8M0FNU> {
+  %data = onnx.Constant dense<[1.0, 2.0]> : tensor<2xf8E8M0FNU>
+  %pads = onnx.Constant dense<1> : tensor<2xi64>
+  %value = onnx.Constant dense<4.0> : tensor<f8E8M0FNU>
+  %none = "onnx.NoValue"() {value} : () -> none
+  %result = "onnx.Pad"(%data, %pads, %value, %none) : (tensor<2xf8E8M0FNU>, tensor<2xi64>, tensor<f8E8M0FNU>, none) -> tensor<4xf8E8M0FNU>
+  return %result : tensor<4xf8E8M0FNU>
+  // CHECK-LABEL: @test_pad_fp8e8m0
+  // CHECK: %[[RESULT:.*]] = onnx.Constant dense<[4.000000e+00, 1.000000e+00, 2.000000e+00, 4.000000e+00]> : tensor<4xf8E8M0FNU>
+  // CHECK: return %[[RESULT]] : tensor<4xf8E8M0FNU>
+}

@@ -101,9 +101,9 @@ FailureOr<uint64_t> getONNXTensorPayloadSize(
 
   std::optional<uint64_t> bytes;
   if (bits < 8) {
-    if (8 % bits)
-      return failure();
-    bytes = llvm::divideCeil(elements, 8 / bits);
+    // Group eight elements to avoid overflowing elements * bits. This also
+    // handles FP6, whose encodings cross byte boundaries.
+    bytes = (elements / 8) * bits + llvm::divideCeil((elements % 8) * bits, 8u);
   } else {
     if (bits % 8)
       return failure();
