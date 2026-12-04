@@ -14,8 +14,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "mlir/IR/OperationSupport.h"
+#include "mlir/Pass/Pass.h"
 #include "mlir/Pass/PassManager.h"
-#include "mlir/Transforms/Passes.h"
 
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Pass/Passes.hpp"
@@ -100,7 +100,7 @@ void ONNXOpTransformPass::runOnOperation() {
                       enableReluHardSigmoidRecomposition}));
     dynamicPM.addNestedPass<func::FuncOp>(
         onnx_mlir::createShapeInferencePass());
-    dynamicPM.addPass(mlir::createCanonicalizerPass());
+    dynamicPM.addPass(onnx_mlir::createCanonicalizerPassWithResultNames());
     dynamicPM.addNestedPass<func::FuncOp>(
         onnx_mlir::createShapeInferencePass());
     // Convolution Optimization currently only for CPU.

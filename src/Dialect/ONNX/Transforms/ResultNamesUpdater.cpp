@@ -13,6 +13,7 @@
 #include <mlir/Pass/Pass.h>
 #include <mlir/Support/LLVM.h>
 #include <mlir/Transforms/GreedyPatternRewriteDriver.h>
+#include <mlir/Transforms/Passes.h>
 
 #include "src/Dialect/ONNX/TensorName.hpp"
 #include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
@@ -214,6 +215,17 @@ public:
 
 std::unique_ptr<mlir::Pass> createInferTensorNames() {
   return std::make_unique<InferTensorNamesPass>();
+}
+
+std::unique_ptr<Pass> createCanonicalizerPassWithResultNames() {
+  // The canonicalizer retains this stateless listener across pass clones.
+  static ResultNamesUpdater listener;
+  GreedyRewriteConfig config;
+  // Preserve the stock canonicalizer defaults when supplying a config.
+  config.setUseTopDownTraversal(true)
+      .setRegionSimplificationLevel(GreedySimplifyRegionLevel::Normal)
+      .setListener(&listener);
+  return mlir::createCanonicalizerPass(config);
 }
 
 // Canonicalizer that attaches a ResultNamesUpdater listener so that
