@@ -131,7 +131,7 @@ public:
     if (isa<NoneType>(adaptor.getYZeroPoint().getType())) {
       Value result = create.onnx.castToNewTensorElementType(
           scaledResult, resultType.getElementType());
-      rewriter.replaceOp(op, result);
+      tosa::replaceOpPreservingResultNames(rewriter, op, result);
       return success();
     }
 
@@ -182,7 +182,7 @@ public:
     Value result = create.onnx.castToNewTensorElementType(
         clampedRes, resultType.getElementType());
 
-    rewriter.replaceOp(op, result);
+    tosa::replaceOpPreservingResultNames(rewriter, op, result);
     return success();
   }
 

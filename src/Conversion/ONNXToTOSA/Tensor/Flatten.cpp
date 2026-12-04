@@ -79,7 +79,7 @@ public:
     }
     Value reshapeOp = onnxBuilder.reshape(input, newShape);
 
-    rewriter.replaceOp(op, reshapeOp);
+    tosa::replaceOpPreservingResultNames(rewriter, op, reshapeOp);
 
     return success();
   }

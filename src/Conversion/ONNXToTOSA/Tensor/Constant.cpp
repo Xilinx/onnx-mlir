@@ -48,8 +48,8 @@ public:
       return rewriter.notifyMatchFailure(
           op, "tosa.const does not support the requested type");
     }
-    rewriter.replaceOpWithNewOp<mlir::tosa::ConstOp>(
-        op, resultType, mlir::cast<ElementsAttr>(currentAttr));
+    tosa::replaceOpWithNewOpPreservingResultNames<mlir::tosa::ConstOp>(
+        rewriter, op, resultType, mlir::cast<ElementsAttr>(currentAttr));
     return success();
   }
 };

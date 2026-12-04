@@ -110,7 +110,8 @@ public:
       return rewriter.notifyMatchFailure(
           averagePoolOp, "Could not create averagepool op.");
     }
-    rewriter.replaceOp(averagePoolOp, *newAveragePoolOp);
+    tosa::replaceOpPreservingResultNames(
+        rewriter, averagePoolOp, *newAveragePoolOp);
     return success();
   }
 };
