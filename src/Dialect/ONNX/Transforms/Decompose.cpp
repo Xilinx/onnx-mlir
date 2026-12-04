@@ -6527,8 +6527,13 @@ void onnx_mlir::getDecomposeONNXToONNXPatterns(
     bool enableLstmDecompose,
     LSTMDecompositionPredicate lstmDecompositionPredicate) {
   MLIRContext *context = patterns.getContext();
-  if (!disableGenericDecompositions)
+  if (!disableGenericDecompositions) {
     populateWithGenerated(patterns);
+    ONNXReduceLogSumV13Op::getCanonicalizationPatterns(patterns, context);
+    ONNXReduceLogSumV18Op::getCanonicalizationPatterns(patterns, context);
+    ONNXReduceLogSumExpV13Op::getCanonicalizationPatterns(patterns, context);
+    ONNXReduceLogSumExpV18Op::getCanonicalizationPatterns(patterns, context);
+  }
   if (enableConvTransposeDecompose)
     convtranspose::populateWithGenerated(patterns);
   if (enableConvTransposeDecomposeToPhasedConv)
