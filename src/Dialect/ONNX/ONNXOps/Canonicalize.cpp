@@ -23,6 +23,7 @@
 #include <math.h>
 #include <numeric>
 
+#include "mlir/Dialect/Quant/IR/QuantTypes.h"
 #include "mlir/Dialect/Tosa/IR/TosaOps.h"
 #include "mlir/Dialect/Traits.h"
 #include "mlir/Dialect/UB/IR/UBOps.h"
@@ -1316,6 +1317,53 @@ public:
         rewriter.getIntegerType(64, /*isSigned=*/true), APInt(64, 0, true));
     rewriter.replaceOpWithNewOp<ONNXReduceMeanOp>(op, op.getResult().getType(),
         op.getData(), newAxes, op.getKeepdimsAttr(), noopWithEmptyAxes);
+    return success();
+  }
+};
+
+template <typename OLD_OP, typename V18_OP>
+class UpgradeLogReductionV13Pattern : public OpRewritePattern<OLD_OP> {
+public:
+  using OpRewritePattern<OLD_OP>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      OLD_OP op, PatternRewriter &rewriter) const override {
+    OnnxBuilder create(rewriter, op.getLoc());
+    Value axes;
+    if (ArrayAttr axesAttr = op.getAxesAttr()) {
+      SmallVector<int64_t> values;
+      for (Attribute axis : axesAttr)
+        values.push_back(cast<IntegerAttr>(axis).getInt());
+      axes = create.constantInt64(values);
+    } else {
+      axes = create.none();
+    }
+    NamedAttrList attributes(op->getAttrs());
+    attributes.erase("axes");
+    attributes.set("noop_with_empty_axes",
+        rewriter.getIntegerAttr(
+            rewriter.getIntegerType(64, /*isSigned=*/true), 0));
+    SmallVector<Value> operands{op.getData(), axes};
+    rewriter.replaceOpWithNewOp<V18_OP>(
+        op, op->getResultTypes(), operands, attributes.getAttrs());
+    return success();
+  }
+};
+
+template <typename V18_OP, typename NEW_OP>
+class UpgradeLogReductionPattern : public OpRewritePattern<V18_OP> {
+public:
+  using OpRewritePattern<V18_OP>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      V18_OP op, PatternRewriter &rewriter) const override {
+    Type elementType =
+        cast<ShapedType>(op.getData().getType()).getElementType();
+    if (!isa<FloatType, quant::QuantizedType>(elementType))
+      return rewriter.notifyMatchFailure(op, "int-types are not supported");
+
+    rewriter.replaceOpWithNewOp<NEW_OP>(
+        op, op->getResultTypes(), op->getOperands(), op->getAttrs());
     return success();
   }
 };
@@ -6376,11 +6424,36 @@ void ONNXReduceL2Op::getCanonicalizationPatterns(
     result.insert<KeepdimsCanonicalizationPattern<ONNXReduceL2Op>>(context);
 }
 
+void ONNXReduceLogSumV13Op::getCanonicalizationPatterns(
+    RewritePatternSet &result, MLIRContext *context) {
+  result.insert<UpgradeLogReductionV13Pattern<ONNXReduceLogSumV13Op,
+      ONNXReduceLogSumV18Op>>(context);
+}
+
+void ONNXReduceLogSumV18Op::getCanonicalizationPatterns(
+    RewritePatternSet &result, MLIRContext *context) {
+  result.insert<
+      UpgradeLogReductionPattern<ONNXReduceLogSumV18Op, ONNXReduceLogSumOp>>(
+      context);
+}
+
 /// on the ONNXReduceLogSumOp.
 void ONNXReduceLogSumOp::getCanonicalizationPatterns(
     RewritePatternSet &result, MLIRContext *context) {
   if (enableKeepdimsCanonicalization)
     result.insert<KeepdimsCanonicalizationPattern<ONNXReduceLogSumOp>>(context);
+}
+
+void ONNXReduceLogSumExpV13Op::getCanonicalizationPatterns(
+    RewritePatternSet &result, MLIRContext *context) {
+  result.insert<UpgradeLogReductionV13Pattern<ONNXReduceLogSumExpV13Op,
+      ONNXReduceLogSumExpV18Op>>(context);
+}
+
+void ONNXReduceLogSumExpV18Op::getCanonicalizationPatterns(
+    RewritePatternSet &result, MLIRContext *context) {
+  result.insert<UpgradeLogReductionPattern<ONNXReduceLogSumExpV18Op,
+      ONNXReduceLogSumExpOp>>(context);
 }
 
 /// on the ONNXReduceLogSumExpOp.

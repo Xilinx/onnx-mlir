@@ -141,8 +141,8 @@ dialect_op_version_map_[""]["Range"] = {11};
 dialect_op_version_map_[""]["Reciprocal"] = {13};
 dialect_op_version_map_[""]["ReduceL1"] = {18, 13};
 dialect_op_version_map_[""]["ReduceL2"] = {18, 13};
-dialect_op_version_map_[""]["ReduceLogSum"] = {18, 13};
-dialect_op_version_map_[""]["ReduceLogSumExp"] = {18, 13};
+dialect_op_version_map_[""]["ReduceLogSum"] = {28, 18, 13};
+dialect_op_version_map_[""]["ReduceLogSumExp"] = {28, 18, 13};
 dialect_op_version_map_[""]["ReduceMax"] = {20, 18, 13};
 dialect_op_version_map_[""]["ReduceMean"] = {18, 13};
 dialect_op_version_map_[""]["ReduceMin"] = {20, 18, 13};
@@ -559,10 +559,14 @@ import_handler_map_[""]["ReduceL2V13"] =
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXReduceL2V13Op>;
 import_handler_map_[""]["ReduceLogSum"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXReduceLogSumOp>;
+import_handler_map_[""]["ReduceLogSumV18"] =
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXReduceLogSumV18Op>;
 import_handler_map_[""]["ReduceLogSumV13"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXReduceLogSumV13Op>;
 import_handler_map_[""]["ReduceLogSumExp"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXReduceLogSumExpOp>;
+import_handler_map_[""]["ReduceLogSumExpV18"] =
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXReduceLogSumExpV18Op>;
 import_handler_map_[""]["ReduceLogSumExpV13"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXReduceLogSumExpV13Op>;
 import_handler_map_[""]["ReduceMax"] = 

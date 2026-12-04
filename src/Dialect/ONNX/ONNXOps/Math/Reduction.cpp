@@ -88,7 +88,9 @@ constexpr bool isAxesInput =
     std::is_same_v<OP, ONNXReduceMeanOp> ||
     std::is_same_v<OP, ONNXReduceL1Op> || std::is_same_v<OP, ONNXReduceL2Op> ||
     std::is_same_v<OP, ONNXReduceLogSumOp> ||
+    std::is_same_v<OP, ONNXReduceLogSumV18Op> ||
     std::is_same_v<OP, ONNXReduceLogSumExpOp> ||
+    std::is_same_v<OP, ONNXReduceLogSumExpV18Op> ||
     std::is_same_v<OP, ONNXReduceSumSquareOp>;
 
 // Default generic computeShape.
@@ -244,6 +246,11 @@ LogicalResult ONNXReduceLogSumOp::inferShapes(
 // ReduceLogSum legacy: ReduceLogSumV13
 //===----------------------------------------------------------------------===//
 
+LogicalResult ONNXReduceLogSumV18Op::inferShapes(
+    std::function<void(Region &)> doShapeInference) {
+  return inferShapeForReductionOps<ONNXReduceLogSumV18Op>(*this);
+}
+
 LogicalResult ONNXReduceLogSumV13Op::inferShapes(
     std::function<void(Region &)> doShapeInference) {
   return inferShapeForReductionOps_old<ONNXReduceLogSumV13Op>(*this);
@@ -261,6 +268,11 @@ LogicalResult ONNXReduceLogSumExpOp::inferShapes(
 //===----------------------------------------------------------------------===//
 // ReduceLogSumExp legacy: ReduceLogSumExpV13
 //===----------------------------------------------------------------------===//
+
+LogicalResult ONNXReduceLogSumExpV18Op::inferShapes(
+    std::function<void(Region &)> doShapeInference) {
+  return inferShapeForReductionOps<ONNXReduceLogSumExpV18Op>(*this);
+}
 
 LogicalResult ONNXReduceLogSumExpV13Op::inferShapes(
     std::function<void(Region &)> doShapeInference) {
@@ -448,8 +460,10 @@ template struct ONNXGenericReductionOpShapeHelper<ONNXReduceL1V13Op>;
 template struct ONNXGenericReductionOpShapeHelper<ONNXReduceL2Op>;
 template struct ONNXGenericReductionOpShapeHelper<ONNXReduceL2V13Op>;
 template struct ONNXGenericReductionOpShapeHelper<ONNXReduceLogSumOp>;
+template struct ONNXGenericReductionOpShapeHelper<ONNXReduceLogSumV18Op>;
 template struct ONNXGenericReductionOpShapeHelper<ONNXReduceLogSumV13Op>;
 template struct ONNXGenericReductionOpShapeHelper<ONNXReduceLogSumExpOp>;
+template struct ONNXGenericReductionOpShapeHelper<ONNXReduceLogSumExpV18Op>;
 template struct ONNXGenericReductionOpShapeHelper<ONNXReduceLogSumExpV13Op>;
 template struct ONNXGenericReductionOpShapeHelper<ONNXReduceMaxOp>;
 template struct ONNXGenericReductionOpShapeHelper<ONNXReduceMaxV18Op>;
