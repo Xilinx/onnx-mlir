@@ -205,6 +205,17 @@ public:
       module_->setAttr(
           "producer.name", StringAttr::get(&context_, model.producer_name()));
     }
+    NamedAttrList metadataProps;
+    for (const auto &entry : model.metadata_props()) {
+      if (entry.key().empty())
+        continue;
+      metadataProps.set(builder_.getStringAttr(entry.key()),
+          builder_.getStringAttr(entry.value()));
+    }
+    if (!metadataProps.empty()) {
+      module_->setAttr(
+          "onnx.metadata_props", metadataProps.getDictionary(&context_));
+    }
     return module_;
   }
 
