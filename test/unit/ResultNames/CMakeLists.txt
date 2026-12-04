@@ -10,3 +10,10 @@ add_onnx_mlir_unittest(TestNamePreservingRewriteDriver
   OMONNXRewrite
   MLIRParser
   )
+
+add_onnx_mlir_unittest(TestTensorNameTransform
+  TestTensorNameTransform.cpp
+
+  LINK_LIBS PRIVATE
+  OMONNXOps
+  )
