@@ -477,6 +477,8 @@ void registerOMPasses(int optLevel) {
 }
 
 void registerMLIRPasses() {
+  // The pass registry keeps the first allocator for a pass argument.
+  mlir::registerPass(onnx_mlir::createCanonicalizerPassWithResultNames);
   registerTransformsPasses();
   affine::registerAffinePasses();
   func::registerFuncPasses();
