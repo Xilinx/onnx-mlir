@@ -1,0 +1,17 @@
+// RUN: onnx-mlir --EmitONNXIR --useOnnxModelTypes=false --printIR %s | FileCheck %s
+
+<
+    ir_version: 13,
+    opset_import: ["" : 28]
+>
+depth_to_space (float[1,8,2,3] input) => (float[?,?,?,?] dcr_output, float[?,?,?,?] crd_output)
+{
+    dcr_output = DepthToSpace<blocksize = 2>(input)
+    crd_output = DepthToSpace<blocksize = 2, mode = "CRD">(input)
+}
+
+// CHECK-LABEL: func.func @main_graph(
+// CHECK-SAME: %[[INPUT:[a-zA-Z0-9_]+]]: tensor<1x8x2x3xf32>
+// CHECK: %[[DCR:.*]] = "onnx.DepthToSpace"(%[[INPUT]]) {blocksize = 2 : si64, mode = "DCR"{{[^}]*}}} : (tensor<1x8x2x3xf32>) -> tensor<1x2x4x6xf32>
+// CHECK: %[[CRD:.*]] = "onnx.DepthToSpace"(%[[INPUT]]) {blocksize = 2 : si64, mode = "CRD"{{[^}]*}}} : (tensor<1x8x2x3xf32>) -> tensor<1x2x4x6xf32>
+// CHECK: return %[[DCR]], %[[CRD]] : tensor<1x2x4x6xf32>, tensor<1x2x4x6xf32>

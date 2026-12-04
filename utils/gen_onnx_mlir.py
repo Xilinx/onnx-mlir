@@ -152,7 +152,7 @@ version_dict = {
         "Col2Im": [18],
         "CumSum": [14],
         "DeformConv": [22],
-        "DepthToSpace": [13],
+        "DepthToSpace": [28],
         "DequantizeLinear": [21],
         "Det": [22],
         "DFT": [20, 17],
