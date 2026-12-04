@@ -14,7 +14,7 @@
 //   1. XCOMPILERFusedEltwiseOp — quantized activations lowered by
 //      ReplaceQDQEltwisePass / ReplaceHsigmoidAndHswishPass
 //   2. Raw ONNX activation ops (ONNXReluOp, ONNXLeakyReluOp,
-//      ONNXHardSigmoidOp, ONNXClipOp with constant min=0, max=6 for RELU6) —
+//      ONNXClipOp with constant min=0, max=6 for RELU6) —
 //      activations that were not converted to FusedEltwise
 //
 // A single pattern per conv type walks the conv's unique user and checks
@@ -146,6 +146,9 @@ static ActivationInfo getActivationInfo(Operation *op) {
 
   // --- XCOMPILERFusedEltwiseOp (quantized path) ---
   if (auto fusedOp = dyn_cast<XCOMPILERFusedEltwiseOp>(op)) {
+    // Sigmoid, HardSigmoid, and Swish stay separate. Keep the Conv's quantized
+    // result and rounding/saturation boundary even when the two output
+    // quantization domains match.
     StringRef opType = fusedOp.getType();
     if (opType == "RELU")
       info.activationType = "RELU";
@@ -155,10 +158,6 @@ static ActivationInfo getActivationInfo(Operation *op) {
              fusedOp.getMin() == std::optional<int32_t>(0) &&
              fusedOp.getMax() == std::optional<int32_t>(6))
       info.activationType = "RELU6";
-    else if (opType == "SIGMOID")
-      info.activationType = "SIGMOID";
-    else if (opType == "QLINEARSIGMOID")
-      info.activationType = "HSIGMOID";
     else
       return info; // empty = not fuseable
 
@@ -185,11 +184,6 @@ static ActivationInfo getActivationInfo(Operation *op) {
     } else {
       info.alpha = 0.01f; // ONNX default
     }
-    return info;
-  }
-  if (isa<ONNXHardSigmoidOp>(op)) {
-    info.activationType = "HSIGMOID";
-    info.output = op->getResult(0);
     return info;
   }
   if (auto clipOp = dyn_cast<ONNXClipOp>(op)) {
