@@ -477,7 +477,8 @@ void registerOMPasses(int optLevel) {
 }
 
 void registerMLIRPasses() {
-  // The pass registry keeps the first allocator for a pass argument.
+  // Register the ResultNames-aware canonicalizer before the generated MLIR
+  // registration so the `canonicalize` pass uses this factory.
   mlir::registerPass(onnx_mlir::createCanonicalizerPassWithResultNames);
   registerTransformsPasses();
   affine::registerAffinePasses();
