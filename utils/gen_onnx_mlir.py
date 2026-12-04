@@ -1185,6 +1185,7 @@ OpsWithResultTypeInference = [
     "ConstantOfShape",
     "EyeLike",
     "If",
+    "LayerNormalization",
     "Loop",
     "RandomNormal",
     "RandomNormalLike",

@@ -1,0 +1,29 @@
+// RUN: onnx-mlir --EmitONNXBasic --useOnnxModelTypes=false --printIR %s | FileCheck %s
+// RUN: onnx-mlir --EmitONNXIR --useOnnxModelTypes=false --printIR %s | FileCheck %s
+
+// Infer statistics types from stash_type independently of the f16 input.
+// Both import and shape inference must preserve omitted optional outputs.
+
+<
+   ir_version: 8,
+   opset_import: ["" : 17]
+>
+layer_normalization_result_types (float16[2,4] X, float16[4] Scale) =>
+   (float16[2,4] YDefault, float[2,1] MeanDefault, float[2,1] InvDefault,
+    float16[2,4] YBf16, bfloat16[2,1] MeanBf16, bfloat16[2,1] InvBf16,
+    float16[2,4] YOnly,
+    float16[2,4] YSkipMean, bfloat16[2,1] InvSkipMean,
+    float16[2,4] YSkipInv, float[2,1] MeanSkipInv) {
+   [default_statistics] YDefault, MeanDefault, InvDefault = LayerNormalization (X, Scale)
+   [bf16_statistics] YBf16, MeanBf16, InvBf16 = LayerNormalization <stash_type: int = 16> (X, Scale)
+   [y_only] YOnly = LayerNormalization (X, Scale)
+   [skip_mean] YSkipMean, , InvSkipMean = LayerNormalization <stash_type: int = 16> (X, Scale)
+   [skip_inv] YSkipInv, MeanSkipInv, "" = LayerNormalization (X, Scale)
+}
+
+// CHECK-LABEL: func.func @main_graph(
+// CHECK-DAG: "onnx.LayerNormalization"{{.*}}onnx_node_name = "default_statistics"{{.*}} -> (tensor<2x4xf16>, tensor<2x1xf32>, tensor<2x1xf32>)
+// CHECK-DAG: "onnx.LayerNormalization"{{.*}}onnx_node_name = "bf16_statistics"{{.*}} -> (tensor<2x4xf16>, tensor<2x1xbf16>, tensor<2x1xbf16>)
+// CHECK-DAG: "onnx.LayerNormalization"{{.*}}onnx_node_name = "y_only"{{.*}} -> (tensor<2x4xf16>, none, none)
+// CHECK-DAG: "onnx.LayerNormalization"{{.*}}onnx_node_name = "skip_mean"{{.*}} -> (tensor<2x4xf16>, none, tensor<2x1xbf16>)
+// CHECK-DAG: "onnx.LayerNormalization"{{.*}}onnx_node_name = "skip_inv"{{.*}} -> (tensor<2x4xf16>, tensor<2x1xf32>, none)

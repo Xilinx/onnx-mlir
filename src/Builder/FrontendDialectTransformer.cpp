@@ -1334,6 +1334,9 @@ private:
             mlir::dyn_cast<ResultTypeInferenceOpInterface>(op.getOperation())) {
       auto outTypes = opWithTypeInference.resultTypeInference();
       for (int i = 0; i < node.output().size(); i++) {
+        // Empty names explicitly omit optional outputs; retain their NoneType.
+        if (node.output(i).empty())
+          continue;
         OpResult result = op->getResult(i);
         if (!options_.useOnnxModelTypes || isa<NoneType>(result.getType()))
           result.setType(outTypes[i]);
