@@ -5192,6 +5192,36 @@ struct NormalizeConvAutoPadPattern : public OpRewritePattern<ONNXConvOp> {
   }
 };
 
+// Normalize pool auto_pad to NOTSET with explicit pads.
+template <typename PoolOp>
+struct NormalizePoolAutoPadPattern : public OpRewritePattern<PoolOp> {
+  using OpRewritePattern<PoolOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      PoolOp poolOp, PatternRewriter &rewriter) const override {
+    const StringRef autoPad = poolOp.getAutoPad();
+    if (autoPad == "NOTSET" && poolOp.getPads().has_value())
+      return rewriter.notifyMatchFailure(
+          poolOp, "auto_pad is already NOTSET with explicit pads");
+
+    FailureOr<SmallVector<int64_t>> pads = getPoolExplicitPads(poolOp);
+    if (failed(pads))
+      return rewriter.notifyMatchFailure(
+          poolOp, "cannot resolve auto_pad into explicit pads");
+
+    rewriter.modifyOpInPlace(poolOp, [&] {
+      // SAME and VALID use their own output-size rules and ignore ceil_mode.
+      // Explicit pads need floor rounding to keep those output sizes.
+      if (autoPad != "NOTSET")
+        poolOp.setCeilModeAttr(rewriter.getIntegerAttr(
+            rewriter.getIntegerType(64, /*isSigned=*/true), 0));
+      poolOp.setAutoPadAttr(rewriter.getStringAttr("NOTSET"));
+      poolOp.setPadsAttr(rewriter.getI64ArrayAttr(*pads));
+    });
+    return success();
+  }
+};
+
 //===----------------------------------------------------------------------===//
 // Fuse conv1x1 -> convKxK into a single convKxK.
 //
@@ -6053,6 +6083,7 @@ void ONNXAndOp::getCanonicalizationPatterns(
 /// on the ONNXAveragePoolOp.
 void ONNXAveragePoolOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
+  results.insert<NormalizePoolAutoPadPattern<ONNXAveragePoolOp>>(context);
   results.insert<FusePadIntoAveragePoolPattern>(context);
 }
 
@@ -6299,6 +6330,7 @@ void ONNXMaxOp::getCanonicalizationPatterns(
 /// on the ONNXMaxPoolSingleOutOp.
 void ONNXMaxPoolSingleOutOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
+  results.insert<NormalizePoolAutoPadPattern<ONNXMaxPoolSingleOutOp>>(context);
   results.insert<ReorderReluMaxPoolPattern>(context);
   results.insert<FuseBackToBackMaxpools>(context);
 }
