@@ -848,6 +848,8 @@ OpsWithCanonicalizer = [
     "Greater",
     "GRU",
     "Identity",
+    "IsInf",
+    "IsNaN",
     "LeakyRelu",
     "Less",
     "Log",
