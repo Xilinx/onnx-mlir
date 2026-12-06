@@ -49,6 +49,7 @@ add_onnx_mlir_library(OMInstrumentONNX
   )
 
 add_onnx_mlir_library(OMONNXRewrite
+  CanonicalizeCommutativeOperands.cpp
   CanonicalizeElementwiseOperandRanks.cpp
   ConstProp.cpp
   DeferredFoldable.cpp
