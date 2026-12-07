@@ -1,0 +1,18 @@
+// RUN: onnx-mlir --EmitONNXBasic --printIR %s | FileCheck %s
+
+// Model-level metadata_props are imported as a string-to-string dictionary
+// attribute on the module, sorted by key regardless of declaration order.
+
+<
+   ir_version: 7,
+   opset_import: ["" : 13],
+   producer_name: "test",
+   metadata_props: ["zeta": "last", "alpha": "first", "vendor.flag": "1"]
+>
+test_metadata_props (float[3,4,5] x) => (float[3,4,5] y) {
+   y = Abs(x)
+}
+
+// CHECK: module attributes {
+// CHECK-SAME: onnx.metadata_props = {alpha = "first", vendor.flag = "1", zeta = "last"}
+// CHECK-LABEL: func.func @main_graph
