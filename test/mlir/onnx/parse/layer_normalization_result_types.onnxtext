@@ -2,21 +2,27 @@
 // RUN: onnx-mlir --EmitONNXIR --useOnnxModelTypes=false --printIR %s | FileCheck %s
 
 // Infer statistics types from stash_type independently of the f16 input.
+// A stash_type without an MLIR element type (0, 8) falls back to the input type.
 // Both import and shape inference must preserve omitted optional outputs.
 
 <
    ir_version: 8,
    opset_import: ["" : 17]
 >
-layer_normalization_result_types (float16[2,4] X, float16[4] Scale) =>
+layer_normalization_result_types (float16[2,4] X, float16[4] Scale, bfloat16[2,4] XBf16, bfloat16[4] ScaleBf16) =>
    (float16[2,4] YDefault, float[2,1] MeanDefault, float[2,1] InvDefault,
     float16[2,4] YBf16, bfloat16[2,1] MeanBf16, bfloat16[2,1] InvBf16,
-    float16[2,4] YOnly,
+    float16[2,4] YOnly, float16[2,4] YZeroOnly,
+    bfloat16[2,4] YZero, bfloat16[2,1] MeanZero, bfloat16[2,1] InvZero,
+    bfloat16[2,4] YString, bfloat16[2,1] MeanString, bfloat16[2,1] InvString,
     float16[2,4] YSkipMean, bfloat16[2,1] InvSkipMean,
     float16[2,4] YSkipInv, float[2,1] MeanSkipInv) {
    [default_statistics] YDefault, MeanDefault, InvDefault = LayerNormalization (X, Scale)
    [bf16_statistics] YBf16, MeanBf16, InvBf16 = LayerNormalization <stash_type: int = 16> (X, Scale)
    [y_only] YOnly = LayerNormalization (X, Scale)
+   [zero_y_only] YZeroOnly = LayerNormalization <stash_type: int = 0> (X, Scale)
+   [zero_statistics] YZero, MeanZero, InvZero = LayerNormalization <stash_type: int = 0> (XBf16, ScaleBf16)
+   [string_statistics] YString, MeanString, InvString = LayerNormalization <stash_type: int = 8> (XBf16, ScaleBf16)
    [skip_mean] YSkipMean, , InvSkipMean = LayerNormalization <stash_type: int = 16> (X, Scale)
    [skip_inv] YSkipInv, MeanSkipInv, "" = LayerNormalization (X, Scale)
 }
@@ -25,5 +31,8 @@ layer_normalization_result_types (float16[2,4] X, float16[4] Scale) =>
 // CHECK-DAG: "onnx.LayerNormalization"{{.*}}onnx_node_name = "default_statistics"{{.*}} -> (tensor<2x4xf16>, tensor<2x1xf32>, tensor<2x1xf32>)
 // CHECK-DAG: "onnx.LayerNormalization"{{.*}}onnx_node_name = "bf16_statistics"{{.*}} -> (tensor<2x4xf16>, tensor<2x1xbf16>, tensor<2x1xbf16>)
 // CHECK-DAG: "onnx.LayerNormalization"{{.*}}onnx_node_name = "y_only"{{.*}} -> (tensor<2x4xf16>, none, none)
+// CHECK-DAG: "onnx.LayerNormalization"{{.*}}onnx_node_name = "zero_y_only"{{.*}} -> (tensor<2x4xf16>, none, none)
+// CHECK-DAG: "onnx.LayerNormalization"{{.*}}onnx_node_name = "zero_statistics"{{.*}} -> (tensor<2x4xbf16>, tensor<2x1xbf16>, tensor<2x1xbf16>)
+// CHECK-DAG: "onnx.LayerNormalization"{{.*}}onnx_node_name = "string_statistics"{{.*}} -> (tensor<2x4xbf16>, tensor<2x1xbf16>, tensor<2x1xbf16>)
 // CHECK-DAG: "onnx.LayerNormalization"{{.*}}onnx_node_name = "skip_mean"{{.*}} -> (tensor<2x4xf16>, none, tensor<2x1xbf16>)
 // CHECK-DAG: "onnx.LayerNormalization"{{.*}}onnx_node_name = "skip_inv"{{.*}} -> (tensor<2x4xf16>, tensor<2x1xf32>, none)

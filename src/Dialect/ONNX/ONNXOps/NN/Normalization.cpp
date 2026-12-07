@@ -10,6 +10,9 @@
 //
 // This file provides definition of ONNX dialect Normalization operation.
 //
+// Modifications (c) Copyright 2026 Advanced Micro Devices, Inc. or its
+// affiliates
+//
 //===----------------------------------------------------------------------===//
 
 #include "mlir/Dialect/Quant/IR/QuantTypes.h"
@@ -372,11 +375,15 @@ LogicalResult ONNXLayerNormalizationOp::verify() {
 }
 
 std::vector<Type> ONNXLayerNormalizationOp::resultTypeInference() {
-  const Type outputType = UnrankedTensorType::get(
-      cast<ShapedType>(getX().getType()).getElementType());
-  // Statistics use stash_type independently of the input's element type.
-  const Type statisticsType = UnrankedTensorType::get(
-      mlirTypeOfBType(btypeOfOnnxDataType(getStashType()), getContext()));
+  Type inputElementType = cast<ShapedType>(getX().getType()).getElementType();
+  // Statistics use stash_type independently of the input's element type,
+  // unless stash_type has no MLIR element type (e.g. 0, UNDEFINED).
+  Type statisticsElementType =
+      mlirTypeOfBType(btypeOfOnnxDataType(getStashType()), getContext());
+  if (!statisticsElementType)
+    statisticsElementType = inputElementType;
+  const Type outputType = UnrankedTensorType::get(inputElementType);
+  const Type statisticsType = UnrankedTensorType::get(statisticsElementType);
   return {outputType, statisticsType, statisticsType};
 }
 
