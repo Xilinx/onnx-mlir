@@ -15,7 +15,7 @@ func.func @resize_test_hybrid_transform(%arg0: tensor<1x256x20x20xf32> {onnx.nam
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<1x256x20x20xf32> {onnx.name = "input"}) -> (tensor<1x256x40x40xbf16> {onnx.name = "output"}) {
 // CHECK-DAG:       [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
 // CHECK-DAG:       [[VAR_1_:%.+]] = onnx.Constant dense<[1.000000e+00, 1.000000e+00, 2.000000e+00, 2.000000e+00]> : tensor<4xf32>
-// CHECK-DAG:       [[VAR_2_:%.+]] = "onnx.Cast"([[PARAM_0_]]) {saturate = 1 : si64, to = bf16} : (tensor<1x256x20x20xf32>) -> tensor<1x256x20x20xbf16>
+// CHECK-DAG:       [[VAR_2_:%.+]] = onnx.Cast([[PARAM_0_]]) {to = bf16} : (tensor<1x256x20x20xf32>) -> tensor<1x256x20x20xbf16>
 // CHECK:           [[VAR_3_:%.+]] = "onnx.Resize"([[VAR_2_]], [[VAR_0_]], [[VAR_1_]], [[VAR_0_]]) {antialias = 0 : si64, coordinate_transformation_mode = "asymmetric", cubic_coeff_a = -7.500000e-01 : f32, exclude_outside = 0 : si64, extrapolation_value = 0.000000e+00 : f32, keep_aspect_ratio_policy = "stretch", mode = "nearest", nearest_mode = "floor", onnx_node_name = "/fpn/up/Resize"} : (tensor<1x256x20x20xbf16>, none, tensor<4xf32>, none) -> tensor<1x256x40x40xbf16>
 // CHECK:           onnx.Return [[VAR_3_]] : tensor<1x256x40x40xbf16>
 // CHECK:         }

@@ -22,13 +22,13 @@ func.func @dead_multiresult_prefix() -> (tensor<4xi16>, tensor<4xi16>) {
 // CHECK-NEXT: %[[PREFIX:.+]]:2 = "onnx.DeferredFoldable"(%[[SOURCE]]) ({
 // CHECK-NEXT: ^bb0(%[[INPUT:.+]]: tensor<4xi8>):
 // CHECK-NEXT: %[[NEG:.+]] = "onnx.Neg"(%[[INPUT]]) : (tensor<4xi8>) -> tensor<4xi8>
-// CHECK-NEXT: %[[CAST:.+]] = "onnx.Cast"(%[[NEG]]) {saturate = 1 : si64, to = i16} : (tensor<4xi8>) -> tensor<4xi16>
+// CHECK-NEXT: %[[CAST:.+]] = onnx.Cast(%[[NEG]]) {to = i16} : (tensor<4xi8>) -> tensor<4xi16>
 // CHECK-NEXT: onnx.Yield %[[NEG]], %[[CAST]] : tensor<4xi8>, tensor<4xi16>
 // CHECK-NEXT: }) : (tensor<4xi8>) -> (tensor<4xi8>, tensor<4xi16>)
 // CHECK-NEXT: %[[RESULT:.+]] = "onnx.DeferredFoldable"(%[[SOURCE]]) ({
 // CHECK-NEXT: ^bb0(%[[CAPTURE:.+]]: tensor<4xi8>):
 // CHECK-NEXT: %[[RESULT_NEG:.+]] = "onnx.Neg"(%[[CAPTURE]]) : (tensor<4xi8>) -> tensor<4xi8>
-// CHECK-NEXT: %[[RESULT_CAST:.+]] = "onnx.Cast"(%[[RESULT_NEG]]) {saturate = 1 : si64, to = i16} : (tensor<4xi8>) -> tensor<4xi16>
+// CHECK-NEXT: %[[RESULT_CAST:.+]] = onnx.Cast(%[[RESULT_NEG]]) {to = i16} : (tensor<4xi8>) -> tensor<4xi16>
 // CHECK-NEXT: onnx.Yield %[[RESULT_CAST]] : tensor<4xi16>
 // CHECK-NEXT: }) : (tensor<4xi8>) -> tensor<4xi16>
 // CHECK-NEXT: return %[[RESULT]], %[[PREFIX]]#1 : tensor<4xi16>, tensor<4xi16>

@@ -27,6 +27,13 @@ With this entry, the script will generate the operation definition for ONNX dial
 
 # Customization <a name="customize"></a>
 
+## Cast assembly printing
+
+`onnx.Cast` and `onnx.CastLike` use unquoted operation names with generic operand
+and type syntax. Both unquoted assembly and quoted generic input are accepted. Their assembly printers show `round_mode` only for an E8M0
+destination and `saturate` only for a float8 destination. CastLike determines the
+destination element type from its second operand.
+
 ## Add Interface and Trait
 * By default, all operation has shape inference interface and `Pure` trait.
 * If an operation has `ResultTypeInferenceOpInterface`, add it to dictionary `OpsWithResultTypeInference`.

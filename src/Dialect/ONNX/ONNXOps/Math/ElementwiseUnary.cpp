@@ -15,6 +15,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "mlir/Dialect/Quant/IR/QuantTypes.h"
+#include "mlir/IR/OpImplementation.h"
+#include "mlir/IR/TypeUtilities.h"
 #include "src/Dialect/Mlir/IndexExprBuilder.hpp"
 #include "src/Dialect/ONNX/DialectBuilder.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
@@ -142,7 +144,48 @@ LogicalResult ONNXBitwiseNotOp::inferShapes(
 // Cast
 //===----------------------------------------------------------------------===//
 
+namespace {
+
+// Keep generic operand and type syntax, eliding irrelevant policies.
+// Forced generic printing still exposes every stored attribute.
+void printCastAssembly(Operation *op, OpAsmPrinter &printer, Type target) {
+  SmallVector<StringRef, 2> elided;
+  if (!isa<Float8E8M0FNUType>(target))
+    elided.push_back("round_mode");
+  auto floatType = dyn_cast<FloatType>(target);
+  if (!floatType || floatType.getWidth() != 8)
+    elided.push_back("saturate");
+  printer << "(";
+  printer.printOperands(op->getOperands());
+  printer << ")";
+  printer.printOptionalAttrDict(op->getAttrs(), elided);
+  printer << " : ";
+  printer.printFunctionalType(op);
+}
+
+} // namespace
+
+void ONNXCastOp::print(OpAsmPrinter &printer) {
+  printCastAssembly(getOperation(), printer, getTo());
+}
+
+ParseResult ONNXCastOp::parse(OpAsmParser &parser, OperationState &result) {
+  return parser.parseGenericOperationAfterOpName(result);
+}
+
+void ONNXCastLikeOp::print(OpAsmPrinter &printer) {
+  printCastAssembly(getOperation(), printer,
+      getElementTypeOrSelf(getOperation()->getOperand(1).getType()));
+}
+
+ParseResult ONNXCastLikeOp::parse(OpAsmParser &parser, OperationState &result) {
+  return parser.parseGenericOperationAfterOpName(result);
+}
+
 LogicalResult ONNXCastOp::verify() {
+  if (getRoundMode() != "up" && getRoundMode() != "down" &&
+      getRoundMode() != "nearest")
+    return emitOpError("round_mode must be 'up', 'down', or 'nearest'");
   auto elemType = cast<ShapedType>(getResult().getType()).getElementType();
   if (auto qType = dyn_cast_if_present<quant::QuantizedType>(elemType))
     elemType = qType.getExpressedType();
@@ -170,6 +213,9 @@ LogicalResult ONNXCastOp::inferShapes(
 //===----------------------------------------------------------------------===//
 
 LogicalResult ONNXCastLikeOp::verify() {
+  if (getRoundMode() != "up" && getRoundMode() != "down" &&
+      getRoundMode() != "nearest")
+    return emitOpError("round_mode must be 'up', 'down', or 'nearest'");
   return cast<ShapedType>(this->getResult().getType()).getElementType() ==
                  cast<ShapedType>(this->getTargetType().getType())
                      .getElementType()
