@@ -461,38 +461,6 @@ def ReduceL2V13OpPattern2
           [], [], (addBenefit 0)>;
 
 //===----------------------------------------------------------------------===//
-// ONNXReduceLogSumV13Op %X -> ONNXReduceLogSumOp %X =
-//===----------------------------------------------------------------------===//
-def ReduceLogSumV13OpPattern1
-    : Pat<(ONNXReduceLogSumV13Op $oprd, $axes, $keepdims),
-          (ONNXReduceLogSumOp $oprd,
-              (CreateNoneValue), $keepdims, (noop_with_empty_axes)),
-          [(AttributeIsNull:$axes)], [], (addBenefit 1)>;
-
-def ReduceLogSumV13OpPattern2
-    : Pat<(ONNXReduceLogSumV13Op $oprd, $axes, $keepdims),
-          (ONNXReduceLogSumOp $oprd,
-              (ONNXConstantOpFromDenseAttr(createDenseArrayAttr $axes)),
-              $keepdims, (noop_with_empty_axes)),
-          [], [], (addBenefit 0)>;
-
-//===----------------------------------------------------------------------===//
-// ONNXReduceLogSumExpV13Op %X -> ONNXReduceLogSumExpOp %X =
-//===----------------------------------------------------------------------===//
-def ReduceLogSumExpV13OpPattern1
-    : Pat<(ONNXReduceLogSumExpV13Op $oprd, $axes, $keepdims),
-          (ONNXReduceLogSumExpOp $oprd,
-              (CreateNoneValue), $keepdims, (noop_with_empty_axes)),
-          [(AttributeIsNull:$axes)], [], (addBenefit 1)>;
-
-def ReduceLogSumExpV13OpPattern2
-    : Pat<(ONNXReduceLogSumExpV13Op $oprd, $axes, $keepdims),
-          (ONNXReduceLogSumExpOp $oprd,
-              (ONNXConstantOpFromDenseAttr(createDenseArrayAttr $axes)),
-              $keepdims, (noop_with_empty_axes)),
-          [], [], (addBenefit 0)>;
-
-//===----------------------------------------------------------------------===//
 // ONNXReduceSumSquareV13Op %X -> ONNXReduceSumSquareOp %X =
 //===----------------------------------------------------------------------===//
 def ReduceSumSquareV13OpPattern1
