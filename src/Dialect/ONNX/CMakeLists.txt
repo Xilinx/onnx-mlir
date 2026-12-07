@@ -88,6 +88,7 @@ add_onnx_mlir_library(
   ONNXOps/Sequence/SplitToSequence.cpp
   ONNXOps/Tensor/AffineGrid.cpp
   ONNXOps/Tensor/ArgMinMax.cpp
+  ONNXOps/Tensor/CenterCropPad.cpp
   ONNXOps/Tensor/Col2Im.cpp
   ONNXOps/Tensor/Compress.cpp
   ONNXOps/Tensor/Concat.cpp
