@@ -511,13 +511,21 @@ def SubZerosOnRhs : NamedPat<"SubZerosOnRhs",
     (replaceWithValue $x),
     [(IsNotAConstant:$x), (ValuesHaveSameType $result, $x), (IsConstOfZeros:$c)]>;
 
+// FP4 and E8M0 remain excluded from XFECast; leave their ONNX Casts unfolded.
+// TODO: Enable FP6 Cast folding when ONNX Constant supports FP6 literals.
+def IsSupportedCastFoldInput : Constraint<
+  CPred<"!isa<Float4E2M1FNType, Float8E8M0FNUType, Float6E2M3FNType, Float6E3M2FNType>(mlir::cast<ShapedType>($_self.getType()).getElementType())">>;
+def IsSupportedCastFoldTarget : Constraint<
+  CPred<"!isa<Float4E2M1FNType, Float8E8M0FNUType, Float6E2M3FNType, Float6E3M2FNType>($_self.getValue())">>;
+
 // Cast of constant is simply a constant with the new type.
 def CastofConst : NamedPat<"CastofConst",
     // From (c)
-    (ONNXCastOp:$castOp $input, $saturate, $to),
+    (ONNXCastOp:$castOp $input, $round_mode, $saturate, $to),
     // To (c)
     (CreateXFECastOfConst $castOp, $input),
-    [(IsFromDenseConstLike:$input), (IsIntOrFloatType:$input)]>;
+    [(IsFromDenseConstLike:$input), (IsIntOrFloatType:$input),
+     (IsSupportedCastFoldInput:$input), (IsSupportedCastFoldTarget:$to)]>;
 
 // Constant Propagation for BitwiseNot
 def BitwiseNotConstProp : NamedPat<"BitwiseNotofConst",
@@ -798,7 +806,7 @@ def MulClipConstDistributive : NamedPat<"MulClipConstDistributive",
     (ONNXMulOp $a, $l),
     (ONNXMulOp $a, $u)),
   [(IsFromDenseConstLike:$a), (IsFromDenseConstLike:$l), (IsFromDenseConstLike:$u),
-   (IsNotAConstant:$x), (HasOneUse:$clipOp), (IsIntOrFloatType:$x), 
+   (IsNotAConstant:$x), (HasOneUse:$clipOp), (IsIntOrFloatType:$x),
   (IsIntOrFloatType:$a), (IsIntOrFloatType:$l), (IsIntOrFloatType:$u)]>;
 
 // Distribute division into clip: div(clip(x, l, u), a) -> clip(div(x, a),
@@ -1228,7 +1236,7 @@ def TransposeofConst : NamedPat<"TransposeofConst",
 //===----------------------------------------------------------------------===//
 
 def ReverseSequenceofConst : NamedPat<"ReverseSequenceofConst",
-    // From ReverseSequenceOp(c, ba, ta)    
+    // From ReverseSequenceOp(c, ba, ta)
     (ONNXReverseSequenceOp:$resOp $input,
                       $sequence_lens, $batch_axis, $time_axis),
     (CreateReverseSequenceOfConst $resOp, $input, $sequence_lens),

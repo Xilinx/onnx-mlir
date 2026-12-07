@@ -505,7 +505,8 @@ struct MoveReductionToLastAxisPattern : public mlir::OpRewritePattern<ONNX_OP> {
       auto newCastType =
           mlir::RankedTensorType::get(swappedShape, inputType.getElementType());
       newReduceInput = mlir::ONNXCastOp::create(rewriter, loc, newCastType,
-          reshaped, upCast.getSaturateAttr(), upCast.getToAttr());
+          reshaped, upCast.getRoundModeAttr(), upCast.getSaturateAttr(),
+          upCast.getToAttr());
     }
 
     // Step 3: re-emit ReduceSum/ReduceMean with axis = [last]

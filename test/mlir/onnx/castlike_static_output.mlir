@@ -6,5 +6,5 @@ func.func @castlike_static_output(%input: tensor<*xf32>, %like: tensor<1xi32>) -
   return %result : tensor<1x16x32x32xi32>
 }
 // CHECK-LABEL: func.func @castlike_static_output
-// CHECK: %[[CAST:.*]] = "onnx.Cast"(%arg0) {{.*}}to = i32{{.*}} : (tensor<*xf32>) -> tensor<1x16x32x32xi32>
+// CHECK: %[[CAST:.*]] = onnx.Cast(%arg0) {{.*}}to = i32{{.*}} : (tensor<*xf32>) -> tensor<1x16x32x32xi32>
 // CHECK-NEXT: return %[[CAST]] : tensor<1x16x32x32xi32>

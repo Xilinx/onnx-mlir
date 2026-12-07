@@ -9,7 +9,7 @@ func.func @test_constant_dense_1d_value() -> tensor<3xf32> {
 }
 // CHECK-LABEL:   func.func @test_constant_dense_1d_value() -> tensor<3xf32> {
 // CHECK:           %[[VAL_0:.*]] = onnx.Constant dense<[-8.192000e+03, -1.187500e+00, 1.187500e+00]> : tensor<3xbf16> loc(#[[FUSED:.*]])
-// CHECK:           %[[VAL_1:.*]] = "onnx.Cast"(%[[VAL_0]]) {saturate = 1 : si64, to = f32} : (tensor<3xbf16>) -> tensor<3xf32> loc(#[[CAST2:.*]])
+// CHECK:           %[[VAL_1:.*]] = onnx.Cast(%[[VAL_0]]) {to = f32} : (tensor<3xbf16>) -> tensor<3xf32> loc(#[[CAST2:.*]])
 // CHECK:           onnx.Return %[[VAL_1]] : tensor<3xf32>
 // CHECK:         }
 
@@ -28,7 +28,7 @@ func.func @test_constant_splat() -> tensor<3xf32> {
 }
 // CHECK-LABEL:   func.func @test_constant_splat() -> tensor<3xf32> {
 // CHECK:           %[[VAL_0:.*]] = onnx.Constant dense<-1.984380e+00> : tensor<3xbf16> loc(#[[FUSED:.*]])
-// CHECK:           %[[VAL_1:.*]] = "onnx.Cast"(%[[VAL_0]]) {saturate = 1 : si64, to = f32} : (tensor<3xbf16>) -> tensor<3xf32> loc(#[[CAST2:.*]])
+// CHECK:           %[[VAL_1:.*]] = onnx.Cast(%[[VAL_0]]) {to = f32} : (tensor<3xbf16>) -> tensor<3xf32> loc(#[[CAST2:.*]])
 // CHECK:           onnx.Return %[[VAL_1]] : tensor<3xf32>
 // CHECK:         }
 

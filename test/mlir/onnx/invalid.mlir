@@ -1518,3 +1518,30 @@ func.func @scatter_elements_invalid_ui64(%data: tensor<4xf32>, %indices: tensor<
   %result = "onnx.ScatterElements"(%data, %indices, %updates) {axis = 0 : si64, reduction = "none"} : (tensor<4xf32>, tensor<2xui64>, tensor<2xf32>) -> tensor<4xf32>
   "onnx.Return"(%result) : (tensor<4xf32>) -> ()
 }
+
+// -----
+
+// Reject rounding modes outside the ONNX E8M0 conversion modes.
+func.func @cast_invalid_round_mode(%input: tensor<4xf32>, %target: tensor<1xf8E8M0FNU>) -> tensor<4xf8E8M0FNU> {
+  // expected-error@+1 {{round_mode must be 'up', 'down', or 'nearest'}}
+  %result = "onnx.Cast"(%input) {round_mode = "invalid", to = f8E8M0FNU} : (tensor<4xf32>) -> tensor<4xf8E8M0FNU>
+  return %result : tensor<4xf8E8M0FNU>
+}
+
+// -----
+
+// Reject rounding modes outside the ONNX E8M0 conversion modes.
+func.func @castlike_invalid_round_mode(%input: tensor<4xf32>, %target: tensor<1xf8E8M0FNU>) -> tensor<4xf8E8M0FNU> {
+  // expected-error@+1 {{round_mode must be 'up', 'down', or 'nearest'}}
+  %result = "onnx.CastLike"(%input, %target) {round_mode = "invalid"} : (tensor<4xf32>, tensor<1xf8E8M0FNU>) -> tensor<4xf8E8M0FNU>
+  return %result : tensor<4xf8E8M0FNU>
+}
+
+// -----
+
+// CastLike 25 does not include Cast 28's FP6 type support.
+func.func @castlike_fp6_target(%input: tensor<4xf32>, %target: tensor<1xf6E2M3FN>) -> tensor<4xf6E2M3FN> {
+  // expected-error@+1 {{'onnx.CastLike' op operand #1 must be}}
+  %result = "onnx.CastLike"(%input, %target) : (tensor<4xf32>, tensor<1xf6E2M3FN>) -> tensor<4xf6E2M3FN>
+  return %result : tensor<4xf6E2M3FN>
+}

@@ -158,7 +158,7 @@ func.func @fwd_from_scast(%arg0: tensor<6xi8>) -> tensor<1x2x3x!quant.uniform<i8
 // Forward skip: a non-return type-bound consumer (Cast) blocks the rewrite.
 // CHECK-LABEL: func @fwd_skip_cast_consumer
 // CHECK: %[[R:.+]] = "onnx.Reshape"({{.+}}) {{.+}} -> tensor<1x2x3xf32>
-// CHECK: "onnx.Cast"(%[[R]])
+// CHECK: onnx.Cast(%[[R]])
 func.func @fwd_skip_cast_consumer(%arg0: tensor<6xi8>) -> tensor<1x2x3xi64> {
   %s = "onnx.Constant"() {value = dense<[1,2,3]> : tensor<3xi64>} : () -> tensor<3xi64>
   %q = quant.scast %arg0 : tensor<6xi8> to tensor<6x!quant.uniform<i8:f32, 5.000000e-01>>
@@ -209,7 +209,7 @@ func.func @bwd_skip_constant_producer() -> tensor<3x2x!quant.uniform<i8:f32, 5.0
 // -----
 // Backward skip: producer is a Cast (type-bound by 'to' attr). No rewrite expected.
 // CHECK-LABEL: func @bwd_skip_cast_producer
-// CHECK: %[[C:.+]] = "onnx.Cast"(%{{.+}})
+// CHECK: %[[C:.+]] = onnx.Cast(%{{.+}})
 // CHECK: %[[T:.+]] = "onnx.Transpose"(%[[C]]) {{.+}} -> tensor<3x2x!quant.uniform<i8:f32, 5.000000e-01>>
 func.func @bwd_skip_cast_producer(%arg0: tensor<2x3xi64>) -> tensor<3x2x!quant.uniform<i8:f32, 5.000000e-01>> {
   %c = "onnx.Cast"(%arg0) {to = f32, saturate = 1 : si64} : (tensor<2x3xi64>) -> tensor<2x3xf32>
@@ -258,7 +258,7 @@ func.func @fwd_return_plus_polymorphic_skip(%arg0: tensor<2x3xi8>) -> (tensor<3x
 // consumer (Cast). Skip entire rewrite to keep Cast's f32 input intact.
 // CHECK-LABEL: func @fwd_return_plus_cast_skips
 // CHECK: %[[T:.+]] = "onnx.Transpose"(%{{.+}}) {{.+}} -> tensor<3x2xf32>
-// CHECK: %[[C:.+]] = "onnx.Cast"(%[[T]])
+// CHECK: %[[C:.+]] = onnx.Cast(%[[T]])
 // CHECK: return %[[T]], %[[C]]
 func.func @fwd_return_plus_cast_skips(%arg0: tensor<2x3xi8>) -> (tensor<3x2xf32>, tensor<3x2xi64>) {
   %q = quant.scast %arg0 : tensor<2x3xi8> to tensor<2x3x!quant.uniform<i8:f32, 5.000000e-01>>
@@ -288,7 +288,7 @@ func.func @bwd_producer_return_sibling_skip(%arg0: tensor<2x3xf32>) -> (tensor<3
 // Whole backward rewrite is skipped to keep Cast's f32 input intact.
 // CHECK-LABEL: func @bwd_producer_cast_sibling_skips
 // CHECK: %[[R:.+]] = "onnx.Relu"(%{{.+}}) {{.+}} -> tensor<2x3xf32>
-// CHECK: %[[C:.+]] = "onnx.Cast"(%[[R]])
+// CHECK: %[[C:.+]] = onnx.Cast(%[[R]])
 // CHECK: %[[T:.+]] = "onnx.Transpose"(%[[R]]) {{.+}} -> tensor<3x2x!quant.uniform<i8:f32, 5.000000e-01>>
 // CHECK: return %[[T]], %[[C]]
 func.func @bwd_producer_cast_sibling_skips(%arg0: tensor<2x3xf32>) -> (tensor<3x2x!quant.uniform<i8:f32, 5.000000e-01>>, tensor<2x3xi64>) {
@@ -378,7 +378,7 @@ func.func @two_dataflow_to_compute(%lhs: tensor<6xi8>, %rhs: tensor<6xi8>) -> te
 // CHECK: %[[R:.+]] = "onnx.Reshape"(%{{.+}}, %{{.+}}) {{.+}} -> tensor<2x3x!quant.uniform<i8:f32, 5.000000e-01>>
 // CHECK: %[[T:.+]] = "onnx.Transpose"(%[[R]]) {{.+}} -> tensor<3x2x!quant.uniform<i8:f32, 5.000000e-01>>
 // CHECK: %[[F:.+]] = "onnx.Flatten"(%[[T]]) {axis = 1 : si64} : (tensor<3x2x!quant.uniform<i8:f32, 5.000000e-01>>) -> tensor<3x2xf32>
-// CHECK: %[[C:.+]] = "onnx.Cast"(%[[F]]) {{.+}} : (tensor<3x2xf32>) -> tensor<3x2xi64>
+// CHECK: %[[C:.+]] = onnx.Cast(%[[F]]) {{.+}} : (tensor<3x2xf32>) -> tensor<3x2xi64>
 // CHECK: return %[[C]]
 func.func @chain_blocked_by_terminal_cast(%arg0: tensor<6xi8>) -> tensor<3x2xi64> {
   %sh = "onnx.Constant"() {value = dense<[2, 3]> : tensor<2xi64>} : () -> tensor<2xi64>

@@ -1,0 +1,10 @@
+// RUN: onnx-mlir --EmitONNXBasic --printIR %s | FileCheck %s
+
+// Import Cast and CastLike with the destination types available in opset 23.
+<ir_version: 12, opset_import: ["" : 23]>
+graph (float[4] X, float4e2m1[4] target) => (float4e2m1[4] Y, float4e2m1[4] Z) {
+  Y = Cast<to = 23>(X)
+  Z = CastLike(X, target)
+}
+// CHECK: onnx.Cast(%arg0) {to = f4E2M1FN} : (tensor<4xf32>) -> tensor<4xf4E2M1FN>
+// CHECK: onnx.CastLike(%arg0, %arg1) : (tensor<4xf32>, tensor<4xf4E2M1FN>) -> tensor<4xf4E2M1FN>

@@ -17,7 +17,7 @@ func.func @test_quantized_clip_cast_ui8(
   return %cast : tensor<1x256x256x3xui8>
 
   // CHECK-NOT: "onnx.Clip"
-  // CHECK-NOT: "onnx.Cast"
+  // CHECK-NOT: onnx.Cast(
   // CHECK: %[[NOVAL:.*]] = "onnx.NoValue"()
   // CHECK: %[[FUSED:.*]] = "onnx.XCOMPILERFusedEltwise"(%arg0, %[[NOVAL]])
   // CHECK-SAME: ResultNames = ["image_output"]

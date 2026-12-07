@@ -5600,9 +5600,8 @@ public:
     // The output type will be the same as the target_type or the second input
     Type targetType = mlir::cast<ShapedType>(target.getType()).getElementType();
 
-    Value res = onnx_mlir::OnnxBuilder(rewriter, loc)
-                    .cast(output.getType(), input, saturate,
-                        TypeAttr::get(targetType), false);
+    Value res = ONNXCastOp::create(rewriter, loc, output.getType(), input,
+        castLikeOp.getRoundModeAttr(), saturate, TypeAttr::get(targetType));
     rewriter.replaceOp(castLikeOp, res);
     return success();
   }
