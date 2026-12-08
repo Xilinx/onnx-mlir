@@ -3140,7 +3140,7 @@ func.func @test_range(%arg0: tensor<f32>, %arg1: tensor<f32>, %arg2: tensor<f32>
   onnx.Return %0 : tensor<*xf32>
 
   // CHECK-LABEL: test_range
-  // CHECK: {{.*}} = "onnx.Range"(%arg0, %arg1, %arg2) : (tensor<f32>, tensor<f32>, tensor<f32>) -> tensor<?xf32>
+  // CHECK: {{.*}} = "onnx.Range"(%arg0, %arg1, %arg2) {stash_type = 1 : si64} : (tensor<f32>, tensor<f32>, tensor<f32>) -> tensor<?xf32>
 }
 
 // -----
@@ -3153,7 +3153,7 @@ func.func @test_range_float_constant() -> tensor<*xf32> {
   onnx.Return %0 : tensor<*xf32>
 
   // CHECK-LABEL: test_range_float_constant
-  // CHECK: {{.*}} = "onnx.Range"(%0, %1, %2) : (tensor<1xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<8xf32>
+  // CHECK: {{.*}} = "onnx.Range"(%0, %1, %2) {stash_type = 1 : si64} : (tensor<1xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<8xf32>
 }
 
 // -----
@@ -3166,7 +3166,7 @@ func.func @test_range_int_constant() -> tensor<*xi32> {
   onnx.Return %0 : tensor<*xi32>
 
   // CHECK-LABEL: test_range_int_constant
-  // CHECK: {{.*}} = "onnx.Range"(%0, %1, %2) : (tensor<1xi32>, tensor<1xi32>, tensor<1xi32>) -> tensor<8xi32>
+  // CHECK: {{.*}} = "onnx.Range"(%0, %1, %2) {stash_type = 1 : si64} : (tensor<1xi32>, tensor<1xi32>, tensor<1xi32>) -> tensor<8xi32>
 }
 
 // -----

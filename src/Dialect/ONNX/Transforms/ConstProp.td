@@ -1412,7 +1412,8 @@ def RangeConstProp : NamedPat<"RangeConstProp",
     // From range(c0, c1, c2).
     (ONNXRangeOp:$rangeOp $start,
                       $limit,
-                      $delta),
+                      $delta,
+                      $stashType),
     // To [c0, c0 + c2, c0 + c2 * 2, ...] assuming shape inference calculated
     // dim size max(ceil((c1 - c0) / c2), 0).
     (CreateRangeOfThreeConst $rangeOp, $start, $limit, $delta),

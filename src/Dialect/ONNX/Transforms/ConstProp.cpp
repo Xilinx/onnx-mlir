@@ -1399,9 +1399,15 @@ Value ConstPropConstantOfShape(PatternRewriter &rewriter, Value replacingValue,
 //===----------------------------------------------------------------------===//
 
 Value ConstPropRange(PatternRewriter &rewriter, Value replacingValue,
-    Value start, Value limit, Value delta) {
+    Value start, Value /*limit*/, Value delta) {
   ShapedType replacingType = mlir::cast<ShapedType>(replacingValue.getType());
 
+  // Range-27 is ambiguous about rounding because the description uses
+  // start + i * delta and the function body repeatedly adds delta.
+  // Constant folding always accumulates floating-point values in double,
+  // regardless of stash_type. This helps avoid the precision loss from
+  // repeated FP16 or BF16 additions that stash_type was added to address.
+  // Each output is rounded to the result element type.
   OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
   ElementsAttr rangeElements = elementsBuilder.range(
       replacingType, getScalarNum(start), getScalarNum(delta));

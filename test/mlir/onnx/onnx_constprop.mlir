@@ -3584,3 +3584,21 @@ func.func @test_pad_fp8e8m0() -> tensor<4xf8E8M0FNU> {
   // CHECK: %[[RESULT:.*]] = onnx.Constant dense<[4.000000e+00, 1.000000e+00, 2.000000e+00, 4.000000e+00]> : tensor<4xf8E8M0FNU>
   // CHECK: return %[[RESULT]] : tensor<4xf8E8M0FNU>
 }
+
+// -----
+
+func.func @test_range_bf16_stash_and_fallback() -> (tensor<*xbf16>, tensor<*xbf16>, tensor<*xbf16>) {
+  %start = onnx.Constant dense<256.0> : tensor<bf16>
+  %limit = onnx.Constant dense<260.0> : tensor<bf16>
+  %short_limit = onnx.Constant dense<258.0> : tensor<bf16>
+  %delta = onnx.Constant dense<1.0> : tensor<bf16>
+  %0 = "onnx.Range"(%start, %limit, %delta) {stash_type = 11 : si64} : (tensor<bf16>, tensor<bf16>, tensor<bf16>) -> tensor<*xbf16>
+  %1 = "onnx.Range"(%start, %short_limit, %delta) {stash_type = 0 : si64} : (tensor<bf16>, tensor<bf16>, tensor<bf16>) -> tensor<*xbf16>
+  %2 = "onnx.Range"(%start, %start, %delta) {stash_type = 16 : si64} : (tensor<bf16>, tensor<bf16>, tensor<bf16>) -> tensor<*xbf16>
+  onnx.Return %0, %1, %2 : tensor<*xbf16>, tensor<*xbf16>, tensor<*xbf16>
+}
+// CHECK-LABEL: func.func @test_range_bf16_stash_and_fallback
+// CHECK-DAG: %[[RANGE:.*]] = onnx.Constant dense<[2.560000e+02, 2.560000e+02, 2.580000e+02, 2.600000e+02]> : tensor<4xbf16>
+// CHECK-DAG: %[[SHORT:.*]] = onnx.Constant dense<{{2\.560000e\+02|\[2\.560000e\+02, 2\.560000e\+02\]}}> : tensor<2xbf16>
+// CHECK-DAG: %[[EMPTY:.*]] = onnx.Constant dense<> : tensor<0xbf16>
+// CHECK: onnx.Return %[[RANGE]], %[[SHORT]], %[[EMPTY]] : tensor<4xbf16>, tensor<2xbf16>, tensor<0xbf16>
