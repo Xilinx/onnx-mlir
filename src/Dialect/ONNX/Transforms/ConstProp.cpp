@@ -1866,6 +1866,16 @@ public:
 
 #include "src/Dialect/ONNX/Transforms/ONNXConstProp.inc"
 
+class ReshapeConstantPropagation : public OpRewritePattern<ONNXReshapeOp> {
+public:
+  using OpRewritePattern<ONNXReshapeOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXReshapeOp op, PatternRewriter &rewriter) const override {
+    return ReshapeofConst(getContext()).matchAndRewrite(op, rewriter);
+  }
+};
+
 //===----------------------------------------------------------------------===//
 // Code to perform constant propagation for split.
 // Not done with tablegen which doesn't support variadic results.
@@ -2939,6 +2949,13 @@ LogicalResult onnx_mlir::normalizeDequantizationInDeferredBodies(
     return WalkResult::advance();
   });
   return failure(result.wasInterrupted());
+}
+
+void onnx_mlir::populateReshapeConstantPropagation(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  if (isConstantPropagationDisabled())
+    return;
+  patterns.insert<ReshapeConstantPropagation>(patterns.getContext(), benefit);
 }
 
 void onnx_mlir::getConstPropONNXToONNXPatterns(RewritePatternSet &patterns,

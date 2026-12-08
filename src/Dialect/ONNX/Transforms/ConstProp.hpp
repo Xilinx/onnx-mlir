@@ -16,6 +16,9 @@
 
 namespace onnx_mlir {
 
+void populateReshapeConstantPropagation(
+    mlir::RewritePatternSet &patterns, mlir::PatternBenefit benefit = 1);
+
 // Apply the per-tensor DQ movement rules inside existing deferred expressions
 // before a pass uses their yielded producers for matching.
 mlir::LogicalResult normalizeDequantizationInDeferredBodies(
