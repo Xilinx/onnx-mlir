@@ -4979,7 +4979,7 @@ struct MicrosoftGroupQueryAttention : public CustomOpToOnnxOps {
     auto attention =
         ONNXAttentionOp::create(rewriter, loc, attentionResultTypes,
             ValueRange{query, attentionKey, attentionValue, additiveMask,
-                attentionPastKey, attentionPastValue});
+                attentionPastKey, attentionPastValue, none});
 
     attention.setQNumHeadsAttr(qNumHeads);
     attention.setKvNumHeadsAttr(kvNumHeads);

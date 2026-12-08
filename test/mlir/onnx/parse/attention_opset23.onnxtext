@@ -1,0 +1,18 @@
+// RUN: onnx-mlir --EmitONNXBasic --printIR %s | FileCheck %s
+
+<ir_version: 11, opset_import: [ "" : 23 ]>
+agraph (float[2, 4, 3, 8] Q, float[2, 4, 5, 8] K, float16[2, 4, 5, 6] V)
+    => (float[2, 4, 3, 6] Y, float[2, 4, 3, 5] scores)
+{
+    Y, , , scores = Attention (Q, K, V)
+}
+
+// CHECK-LABEL: func.func @main_graph
+// CHECK: %[[MASK:.*]] = "onnx.NoValue"() {value} : () -> none
+// CHECK: %[[PAST_K:.*]] = "onnx.NoValue"() {value} : () -> none
+// CHECK: %[[PAST_V:.*]] = "onnx.NoValue"() {value} : () -> none
+// CHECK: %[[LENGTHS:.*]] = "onnx.NoValue"() {value} : () -> none
+// CHECK: "onnx.Attention"(%arg0, %arg1, %arg2, %[[MASK]], %[[PAST_K]], %[[PAST_V]], %[[LENGTHS]])
+// CHECK-SAME: left_window_size = -1 : si64
+// CHECK-SAME: right_window_size = -1 : si64
+// CHECK-SAME: : (tensor<2x4x3x8xf32>, tensor<2x4x5x8xf32>, tensor<2x4x5x6xf16>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, none, tensor<2x4x3x5xf32>)

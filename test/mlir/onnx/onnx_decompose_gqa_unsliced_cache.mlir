@@ -48,7 +48,7 @@ func.func @gqa_unsliced_cache_packed(
 // CHECK-SAME: tensor<4096x48xf32>, tensor<4096x48xf32>, tensor<1x1xi64>
 // CHECK: %[[MASK:[[:alnum:]_]+]] = "onnx.Where"(
 // CHECK-SAME: -> tensor<1x1x1x257xf32>
-// CHECK: "onnx.Attention"(%[[ROPE_Q]], %[[ROPE_K]], %[[SPLIT]]#2, %[[MASK]], %[[PAST_K]], %[[PAST_V]])
+// CHECK: "onnx.Attention"(%[[ROPE_Q]], %[[ROPE_K]], %[[SPLIT]]#2, %[[MASK]], %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}})
 // CHECK-SAME: {is_causal = 0 : si64
 
 // -----
@@ -103,7 +103,7 @@ func.func @gqa_unsliced_cache_prefill_batched(
 // CHECK-SAME: tensor<4096x48xf32>, tensor<4096x48xf32>, tensor<2x4xi64>
 // CHECK: %[[MASK:[[:alnum:]_]+]] = "onnx.Where"(
 // CHECK-SAME: -> tensor<2x1x4x12xf32>
-// CHECK: "onnx.Attention"(%[[ROPE_Q]], %[[ROPE_K]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]])
+// CHECK: "onnx.Attention"(%[[ROPE_Q]], %[[ROPE_K]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}})
 // CHECK-SAME: {is_causal = 0 : si64
 
 // -----
@@ -149,5 +149,5 @@ func.func @gqa_unsliced_cache_with_user_position_ids(
 // CHECK-SAME: tensor<4096x48xf32>, tensor<4096x48xf32>, tensor<1x4xi64>
 // CHECK: %[[MASK:[[:alnum:]_]+]] = "onnx.Where"(
 // CHECK-SAME: -> tensor<1x1x4x12xf32>
-// CHECK: "onnx.Attention"(%[[ROPE_Q]], %[[ROPE_K]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]])
+// CHECK: "onnx.Attention"(%[[ROPE_Q]], %[[ROPE_K]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}})
 // CHECK-SAME: {is_causal = 0 : si64

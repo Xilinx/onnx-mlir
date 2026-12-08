@@ -123,7 +123,7 @@ version_dict = {
         "Asinh": [22],
         "Atan": [22],
         "Atanh": [22],
-        "Attention": [23],
+        "Attention": [25],
         "AveragePool": [22],
         "BatchNormalization": [15, 9],
         "Bernoulli": [22],

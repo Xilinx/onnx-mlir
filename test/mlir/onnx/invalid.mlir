@@ -1014,7 +1014,7 @@ func.func @test_rotary_embedding_2d_caches_no_num_heads(%data: tensor<1x128x3072
 func.func @test_attention_bad_q_rank(%q: tensor<1x2x32x128x96xf32>, %k: tensor<1x16x128x96xf32>, %v: tensor<1x16x128x48xf32>) -> tensor<*xf32> {
   %none = "onnx.NoValue"() {value} : () -> none
   // expected-error @+1 {{onnx.Attention: operand '<block argument> of type 'tensor<1x2x32x128x96xf32>' at index: 0' has rank 5, rank should be 3 or 4}}
-  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none) : (tensor<1x2x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, none, none) -> (tensor<*xf32>, none, none, none)
+  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) : (tensor<1x2x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, none, none, none) -> (tensor<*xf32>, none, none, none)
   return %out : tensor<*xf32>
 }
 
@@ -1023,7 +1023,7 @@ func.func @test_attention_bad_q_rank(%q: tensor<1x2x32x128x96xf32>, %k: tensor<1
 func.func @test_attention_missing_q_num_heads(%q: tensor<1x128x3072xf32>, %k: tensor<1x128x1536xf32>, %v: tensor<1x128x768xf32>) -> tensor<*xf32> {
   %none = "onnx.NoValue"() {value} : () -> none
   // expected-error @+1 {{'onnx.Attention' op attribute 'q_num_heads' must be provided when input 'q' is a 3D tensor.}}
-  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none) {kv_num_heads = 16: si64} : (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, none, none) -> (tensor<*xf32>, none, none, none)
+  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) {kv_num_heads = 16: si64} : (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, none, none, none) -> (tensor<*xf32>, none, none, none)
   return %out : tensor<*xf32>
 }
 
@@ -1032,7 +1032,7 @@ func.func @test_attention_missing_q_num_heads(%q: tensor<1x128x3072xf32>, %k: te
 func.func @test_attention_missing_kv_num_heads(%q: tensor<1x128x3072xf32>, %k: tensor<1x128x1536xf32>, %v: tensor<1x128x768xf32>) -> tensor<*xf32> {
   %none = "onnx.NoValue"() {value} : () -> none
   // expected-error @+1 {{'onnx.Attention' op attribute 'kv_num_heads' must be provided when inputs 'k' or 'v' are 3D tensors.}}
-  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none) {q_num_heads = 32: si64} : (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, none, none) -> (tensor<*xf32>, none, none, none)
+  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) {q_num_heads = 32: si64} : (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, none, none, none) -> (tensor<*xf32>, none, none, none)
   return %out : tensor<*xf32>
 }
 
@@ -1041,7 +1041,7 @@ func.func @test_attention_missing_kv_num_heads(%q: tensor<1x128x3072xf32>, %k: t
 func.func @test_attention_bad_q_num_heads(%q: tensor<1x128x3072xf32>, %k: tensor<1x128x1536xf32>, %v: tensor<1x128x768xf32>) -> tensor<*xf32> {
   %none = "onnx.NoValue"() {value} : () -> none
   // expected-error @+1 {{onnx.Attention: operand '<block argument> of type 'tensor<1x128x3072xf32>' at index: 0' has dimension at index 2 with value 3072, value should be divisible by 31}}
-  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none) {q_num_heads = 31: si64, kv_num_heads = 16: si64} : (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, none, none) -> (tensor<*xf32>, none, none, none)
+  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) {q_num_heads = 31: si64, kv_num_heads = 16: si64} : (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, none, none, none) -> (tensor<*xf32>, none, none, none)
   return %out : tensor<*xf32>
 }
 
@@ -1050,10 +1050,263 @@ func.func @test_attention_bad_q_num_heads(%q: tensor<1x128x3072xf32>, %k: tensor
 func.func @test_attention_bad_kv_num_heads(%q: tensor<1x128x3072xf32>, %k: tensor<1x128x1536xf32>, %v: tensor<1x128x768xf32>) -> tensor<*xf32> {
   %none = "onnx.NoValue"() {value} : () -> none
   // expected-error @+1 {{onnx.Attention: operand '<block argument> of type 'tensor<1x128x1536xf32>' at index: 1' has dimension at index 2 with value 1536, value should be divisible by 15}}
-  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none) {q_num_heads = 32: si64, kv_num_heads = 15: si64} : (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, none, none) -> (tensor<*xf32>, none, none, none)
+  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) {q_num_heads = 32: si64, kv_num_heads = 15: si64} : (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, none, none, none) -> (tensor<*xf32>, none, none, none)
   return %out : tensor<*xf32>
 }
 
+
+// -----
+
+func.func @test_attention_left_window(%q: tensor<2x4x3x8xf32>, %k: tensor<2x4x5x8xf32>, %v: tensor<2x4x5x6xf32>, %lengths: tensor<2xi64>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{window sizes must be -1 or nonnegative}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) {left_window_size = -2 : si64} : (tensor<2x4x3x8xf32>, tensor<2x4x5x8xf32>, tensor<2x4x5x6xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_right_window(%q: tensor<2x4x3x8xf32>, %k: tensor<2x4x5x8xf32>, %v: tensor<2x4x5x6xf32>, %lengths: tensor<2xi64>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{window sizes must be -1 or nonnegative}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) {right_window_size = -2 : si64} : (tensor<2x4x3x8xf32>, tensor<2x4x5x8xf32>, tensor<2x4x5x6xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_length_rank(%q: tensor<2x4x3x8xf32>, %k: tensor<2x4x5x8xf32>, %v: tensor<2x4x5x6xf32>, %lengths: tensor<2x1xi64>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{input 'nonpad_kv_seqlen' must have rank 1}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %lengths) {} : (tensor<2x4x3x8xf32>, tensor<2x4x5x8xf32>, tensor<2x4x5x6xf32>, none, none, none, tensor<2x1xi64>) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_length_batch(%q: tensor<2x4x3x8xf32>, %k: tensor<2x4x5x8xf32>, %v: tensor<2x4x5x6xf32>, %lengths: tensor<3xi64>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{input 'nonpad_kv_seqlen' must match the batch size}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %lengths) {} : (tensor<2x4x3x8xf32>, tensor<2x4x5x8xf32>, tensor<2x4x5x6xf32>, none, none, none, tensor<3xi64>) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_length_cache(%q: tensor<2x4x3x8xf32>, %k: tensor<2x4x5x8xf32>, %v: tensor<2x4x5x6xf32>, %lengths: tensor<2xi64>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{input 'nonpad_kv_seqlen' cannot be used with past or present key/value caches}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %k, %v, %lengths) {} : (tensor<2x4x3x8xf32>, tensor<2x4x5x8xf32>, tensor<2x4x5x6xf32>, none, tensor<2x4x5x8xf32>, tensor<2x4x5x6xf32>, tensor<2xi64>) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+
+// -----
+
+func.func @test_attention_past_key_only(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>, %past_k: tensor<2x2x7x8xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{inputs 'past_key' and 'past_value' must be used together}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %none, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, tensor<2x2x7x8xf32>, none, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_past_value_only(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>, %past_v: tensor<2x2x7x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{inputs 'past_key' and 'past_value' must be used together}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, none, tensor<2x2x7x6xf32>, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_present_key_only(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{outputs 'present_key' and 'present_value' must be used together}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, tensor<2x2x5x8xf32>, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_present_value_only(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{outputs 'present_key' and 'present_value' must be used together}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, tensor<2x2x5x6xf32>, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_lengths_with_present(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>, %lengths: tensor<2xi64>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{input 'nonpad_kv_seqlen' cannot be used with past or present key/value caches}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %lengths)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, none, none, tensor<2xi64>) -> (tensor<2x4x3x6xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_past_key_rank(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>, %past_k: tensor<2x7x16xf32>, %past_v: tensor<2x2x7x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{past key/value caches must have rank 4}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, tensor<2x7x16xf32>, tensor<2x2x7x6xf32>, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_past_value_rank(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>, %past_k: tensor<2x2x7x8xf32>, %past_v: tensor<2x7x12xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{past key/value caches must have rank 4}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, tensor<2x2x7x8xf32>, tensor<2x7x12xf32>, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_past_lengths_mismatch(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>, %past_k: tensor<2x2x7x8xf32>, %past_v: tensor<2x2x6x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{past key/value sequence lengths must match}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, tensor<2x2x7x8xf32>, tensor<2x2x6x6xf32>, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_past_batch_mismatch(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>, %past_k: tensor<3x2x7x8xf32>, %past_v: tensor<2x2x7x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{past cache batch size, head count, and head size must match the current key/value}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, tensor<3x2x7x8xf32>, tensor<2x2x7x6xf32>, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_past_heads_mismatch(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>, %past_k: tensor<2x1x7x8xf32>, %past_v: tensor<2x2x7x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{past cache batch size, head count, and head size must match the current key/value}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, tensor<2x1x7x8xf32>, tensor<2x2x7x6xf32>, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_past_head_size_mismatch(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>, %past_k: tensor<2x2x7x9xf32>, %past_v: tensor<2x2x7x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{past cache batch size, head count, and head size must match the current key/value}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, tensor<2x2x7x9xf32>, tensor<2x2x7x6xf32>, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_past_value_head_size_mismatch(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>, %past_k: tensor<2x2x7x8xf32>, %past_v: tensor<2x2x7x8xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{past cache batch size, head count, and head size must match the current key/value}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, tensor<2x2x7x8xf32>, tensor<2x2x7x8xf32>, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_kv_lengths_mismatch(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x6x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{K and V sequence lengths must match}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x6x6xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_kv_heads_mismatch(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x1x5x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{K and V head counts must match}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x1x5x6xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_qk_head_sizes_mismatch(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x9xf32>, %v: tensor<2x2x5x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{Q and K head sizes must match}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x9xf32>, tensor<2x2x5x6xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_qk_batch_mismatch(%q: tensor<2x4x3x8xf32>, %k: tensor<3x2x5x8xf32>, %v: tensor<2x2x5x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{Q, K, and V batch sizes must match}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none)  : (tensor<2x4x3x8xf32>, tensor<3x2x5x8xf32>, tensor<2x2x5x6xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_qv_batch_mismatch(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<3x2x5x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{Q, K, and V batch sizes must match}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<3x2x5x6xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_gqa_head_ratio(%q: tensor<2x3x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{query head count must be a positive multiple of KV head count}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none)  : (tensor<2x3x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_zero_kv_heads_4d(%q: tensor<2x4x3x8xf32>, %k: tensor<2x0x5x8xf32>, %v: tensor<2x0x5x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{query head count must be a positive multiple of KV head count}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none)  : (tensor<2x4x3x8xf32>, tensor<2x0x5x8xf32>, tensor<2x0x5x6xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_zero_q_heads(%q: tensor<2x3x32xf32>, %k: tensor<2x5x16xf32>, %v: tensor<2x5x12xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{q_num_heads and kv_num_heads must be positive}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) {q_num_heads = 0 : si64, kv_num_heads = 2 : si64} : (tensor<2x3x32xf32>, tensor<2x5x16xf32>, tensor<2x5x12xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_negative_kv_heads(%q: tensor<2x3x32xf32>, %k: tensor<2x5x16xf32>, %v: tensor<2x5x12xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{q_num_heads and kv_num_heads must be positive}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) {q_num_heads = 4 : si64, kv_num_heads = -1 : si64} : (tensor<2x3x32xf32>, tensor<2x5x16xf32>, tensor<2x5x12xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_dynamic_batch_bad_hidden_size(%q: tensor<?x3x33xf32>, %k: tensor<?x5x16xf32>, %v: tensor<?x5x12xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{value should be divisible by 4}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) {q_num_heads = 4 : si64, kv_num_heads = 2 : si64} : (tensor<?x3x33xf32>, tensor<?x5x16xf32>, tensor<?x5x12xf32>, none, none, none, none) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
+
+// -----
+
+func.func @test_attention_scalar_lengths(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf32>, %lengths: tensor<i64>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{input 'nonpad_kv_seqlen' must have rank 1}}
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %lengths)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf32>, none, none, none, tensor<i64>) -> (tensor<2x4x3x6xf32>, none, none, none)
+  return
+}
 
 // -----
 
