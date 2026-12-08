@@ -181,6 +181,20 @@ int64_t ArrayAttrIntVal(mlir::ArrayAttr a, int i);
 int64_t ArrayAttrIntVal(std::optional<mlir::ArrayAttr> a, int i);
 void ArrayAttrIntVals(mlir::ArrayAttr a, mlir::SmallVectorImpl<int64_t> &i);
 
+/// Resolve channel-first pool padding into [begins..., ends...]. SAME padding
+/// requires static spatial dimensions; absent NOTSET pads and VALID use zeros.
+mlir::FailureOr<llvm::SmallVector<int64_t>> getPoolExplicitPads(mlir::Value X,
+    llvm::StringRef autoPad, std::optional<mlir::ArrayAttr> kernelShape,
+    std::optional<mlir::ArrayAttr> pads, std::optional<mlir::ArrayAttr> strides,
+    std::optional<mlir::ArrayAttr> dilations);
+
+template <typename PoolOp>
+mlir::FailureOr<llvm::SmallVector<int64_t>> getPoolExplicitPads(PoolOp poolOp) {
+  return getPoolExplicitPads(poolOp.getX(), poolOp.getAutoPad(),
+      poolOp.getKernelShape(), poolOp.getPads(), poolOp.getStrides(),
+      poolOp.getDilations());
+}
+
 /// Explicit convolution geometry. `strides` and `dilations` hold one entry per
 /// spatial dim; `pads` holds two, laid out as
 /// [x1_begin, ..., xN_begin, x1_end, ..., xN_end].
