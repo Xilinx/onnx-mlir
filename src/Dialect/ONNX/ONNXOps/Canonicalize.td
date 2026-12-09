@@ -314,8 +314,6 @@ def CastVariadicInput: NativeCodeCall<
 // Check whether two variables are equal.
 def Equal: Constraint<CPred<"$0 == $1">, "are equal">;
 
-class EqualString<string s> : Constraint<CPred<"$0 == \"" # s # "\"">>;
-
 def AxisIsTheLastDim: Constraint<
   CPred<"($1.getValue().getSExtValue() == -1) ||"
         "(onnx_mlir::hasShapeAndRank($0) &&"
@@ -1131,24 +1129,22 @@ def GlobalMaxPoolPattern: Pat<
 // Canonicalization for ONNXDepthToSpaceOp
 //===----------------------------------------------------------------------===//
 
-// Combine DepthToSpace and SpaceToDepth.
-// DepthToSpace (SpaceToDepth (%X)) = %X
+// Eliminate inverse DepthToSpace and SpaceToDepth pairs with matching modes.
 def RemoveDepthToSpaceSpaceToDepthPattern : Pat<
-        (ONNXDepthToSpaceOp (ONNXSpaceToDepthOp $v, $bs1), $bs2, $mode),
+        (ONNXDepthToSpaceOp (ONNXSpaceToDepthOp $v, $bs1, $s2dMode), $bs2, $d2sMode),
         (replaceWithValue $v),
-        [(Equal $bs1, $bs2), (EqualString<"CRD"> $mode)]
+        [(Equal $bs1, $bs2), (Equal $s2dMode, $d2sMode)]
 >;
 
 //===----------------------------------------------------------------------===//
 // Canonicalization for ONNXSpaceToDepthOp
 //===----------------------------------------------------------------------===//
 
-// Combine SpaceToDepth and DepthToSpace.
-// DepthToSpace (SpaceToDepth (%X)) = %X
+// Eliminate inverse SpaceToDepth and DepthToSpace pairs with matching modes.
 def RemoveSpaceToDepthDepthToSpacePattern : Pat<
-        (ONNXSpaceToDepthOp (ONNXDepthToSpaceOp $v, $bs1, $mode), $bs2),
+        (ONNXSpaceToDepthOp (ONNXDepthToSpaceOp $v, $bs1, $d2sMode), $bs2, $s2dMode),
         (replaceWithValue $v),
-        [(Equal $bs1, $bs2), (EqualString<"CRD"> $mode)]
+        [(Equal $bs1, $bs2), (Equal $s2dMode, $d2sMode)]
 >;
 
 //===----------------------------------------------------------------------===//

@@ -1228,12 +1228,12 @@ func.func @test_should_not_remove_null_axes_squeezev11_unsqueezev11(%arg0 : tens
 
 // -----
 
-// COM: Test removing DepthToSpace/SpaceToDepth pairs when blocksize of the two operators are the same.
+// COM: Test removing DepthToSpace/SpaceToDepth pairs when blocksize and mode match.
 
 func.func @test_remove_depth_to_space_space_to_depth(%arg0 : tensor<1x16x32x64xf32>) -> tensor<1x16x32x64xf32> {
   %cst = "onnx.NoValue"() {value} : () -> none
   %0 = "onnx.SpaceToDepth"(%arg0) {blocksize = 4 : si64} : (tensor<1x16x32x64xf32>) -> tensor<1x256x8x16xf32>
-  %1 = "onnx.DepthToSpace"(%0) {blocksize = 4 : si64, mode = "CRD"} : (tensor<1x256x8x16xf32>) -> tensor<1x16x32x64xf32>
+  %1 = "onnx.DepthToSpace"(%0) {blocksize = 4 : si64, mode = "DCR"} : (tensor<1x256x8x16xf32>) -> tensor<1x16x32x64xf32>
   "onnx.Return"(%1) : (tensor<1x16x32x64xf32>) -> ()
 
   // CHECK-LABEL: test_remove_depth_to_space_space_to_depth
@@ -1245,11 +1245,24 @@ func.func @test_remove_depth_to_space_space_to_depth(%arg0 : tensor<1x16x32x64xf
 func.func @test_remove_space_to_depth_depth_to_space(%arg0 : tensor<1x256x8x16xf32>) -> tensor<1x256x8x16xf32> {
   %cst = "onnx.NoValue"() {value} : () -> none
   %0 = "onnx.DepthToSpace"(%arg0) {blocksize = 4 : si64, mode = "CRD"} : (tensor<1x256x8x16xf32>) -> tensor<1x16x32x64xf32>
-  %1 = "onnx.SpaceToDepth"(%0) {blocksize = 4 : si64} : (tensor<1x16x32x64xf32>) -> tensor<1x256x8x16xf32>
+  %1 = "onnx.SpaceToDepth"(%0) {blocksize = 4 : si64, mode = "CRD"} : (tensor<1x16x32x64xf32>) -> tensor<1x256x8x16xf32>
   "onnx.Return"(%1) : (tensor<1x256x8x16xf32>) -> ()
 
   // CHECK-LABEL: test_remove_space_to_depth_depth_to_space
   // CHECK: onnx.Return %arg0 : tensor<1x256x8x16xf32>
+}
+
+// -----
+
+func.func @test_keep_mismatched_space_depth_modes(%arg0 : tensor<1x2x4x4xf32>) -> tensor<1x2x4x4xf32> {
+  %0 = "onnx.SpaceToDepth"(%arg0) {blocksize = 2 : si64} : (tensor<1x2x4x4xf32>) -> tensor<1x8x2x2xf32>
+  %1 = "onnx.DepthToSpace"(%0) {blocksize = 2 : si64, mode = "CRD"} : (tensor<1x8x2x2xf32>) -> tensor<1x2x4x4xf32>
+  onnx.Return %1 : tensor<1x2x4x4xf32>
+
+  // CHECK-LABEL: func.func @test_keep_mismatched_space_depth_modes
+  // CHECK-DAG: [[S2D:%.+]] = "onnx.SpaceToDepth"(%arg0)
+  // CHECK-DAG: [[D2S:%.+]] = "onnx.DepthToSpace"([[S2D]])
+  // CHECK: onnx.Return [[D2S]] : tensor<1x2x4x4xf32>
 }
 
 // -----

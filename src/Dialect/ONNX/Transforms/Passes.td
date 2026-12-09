@@ -89,6 +89,10 @@ def ONNXDecomposePatternOptions {
                               /*default=*/"false",
                               "Enable decomposition of ConvTranspose.">,
 
+      Option<"enableSpaceToDepthDecompose", "enable-spacetodepth-decompose",
+          "bool", /*default=*/"false",
+          "Decompose onnx.SpaceToDepth into Reshape/Transpose/Reshape.">,
+
       Option<"enableConvTransposeDecomposeToPhasedConv",
           "enable-convtranspose-phased", "bool", /*default=*/"false",
           "Enable decomposition of ONNX ConvTranspose operator to "
