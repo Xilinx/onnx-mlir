@@ -152,6 +152,10 @@ def ONNXDecomposePatternOptions {
           "Enable decomposition of Gather with scalar index to "
           "Slice+Reshape.">,
 
+      Option<"enableSeluDecompose", "enable-selu-decompose", "bool",
+          /*default=*/"false",
+          "Enable decomposition of Selu into Exp, arithmetic, Greater and Where.">,
+
       Option<"enableHardSwishDecompose", "enable-hardswish-decompose", "bool",
           /*default=*/"true",
           "Enable decomposition of HardSwish into "
