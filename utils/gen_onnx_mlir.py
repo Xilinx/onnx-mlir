@@ -214,7 +214,7 @@ version_dict = {
         "MelWeightMatrix": [17],
         "Min": [13],
         "Mish": [22],
-        "Mod": [13],
+        "Mod": [28],
         "Mul": [14],
         "Multinomial": [22],
         "Neg": [13],

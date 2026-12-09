@@ -285,7 +285,9 @@ def CreatePowOfTwoConst :
    NativeCodeCall<"ConstPropElementwiseBinary<mlir::ONNXPowOp>($_builder, $0, $1, $2)">;
 
 def CreateModOfTwoConst :
-   NativeCodeCall<"ConstPropElementwiseBinary<mlir::ONNXModOp>($_builder, $0, $1, $2)">;
+   NativeCodeCall<"constPropMod($_builder, $0, $1, $2)">;
+
+def CanFoldMod : Constraint<CPred<"canFoldMod($_self)">>;
 
 def CreateWhereOfThreeConst :
    NativeCodeCall<"ConstPropWhere($_builder, $0, $1, $2, $3)">;
@@ -1026,7 +1028,7 @@ def ModConstPropPattern : NamedPat<"ModConstPropPattern",
     (CreateModOfTwoConst  $modOp, $A, $B),
     [(IsFromDenseConstLike:$A), (IsFromDenseConstLike:$B),
     (IsIntOrFloatType:$A), (IsIntOrFloatType:$B),
-    (SatisfiesExpansionBound:$modOp), (HasStaticShape:$modOp)]>;
+    (SatisfiesExpansionBound:$modOp), (HasStaticShape:$modOp), (CanFoldMod:$B)]>;
 
 //===----------------------------------------------------------------------===//
 // Pattern for Clip.
