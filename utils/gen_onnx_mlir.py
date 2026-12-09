@@ -238,7 +238,7 @@ version_dict = {
         "RandomNormalLike": [22],
         "RandomUniform": [22],
         "RandomUniformLike": [22],
-        "Range": [11],
+        "Range": [27],
         "Reciprocal": [13],
         "ReduceL1": [18, 13],
         "ReduceL2": [18, 13],

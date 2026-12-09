@@ -1466,11 +1466,19 @@ ElementsAttr ElementsAttrBuilder::range(
     wideZeroDispatchNonBool(resultType.getElementType(), [&](auto wideZero) {
       using cpptype = decltype(wideZero);
       constexpr BType TAG = toBType<cpptype>;
-      // Traverse and populate each element d in dstNums.
-      cpptype x = start.narrow<TAG>();
-      for (auto &d : dstNums) {
-        d = WideNum::widen<TAG>(x);
-        x += delta.narrow<TAG>();
+      const cpptype first = start.narrow<TAG>();
+      const cpptype step = delta.narrow<TAG>();
+      if constexpr (TAG == BType::DOUBLE) {
+        // Evaluate the documented Range formula in double for each element.
+        // This avoids accumulating rounding errors across successive values.
+        for (auto [i, value] : llvm::enumerate(dstNums))
+          value = WideNum::widen<TAG>(first + static_cast<double>(i) * step);
+      } else {
+        cpptype current = first;
+        for (WideNum &value : dstNums) {
+          value = WideNum::widen<TAG>(current);
+          current += step;
+        }
       }
     });
   });
