@@ -423,6 +423,23 @@ func.func @test_quantized_mod_no_activation(
 }
 
 // -----
+
+func.func @test_quantized_mod_truncation(
+    %arg0: tensor<1x4x8x8x!quant.uniform<u8:f32, 0.1:128>>,
+    %arg1: tensor<1x4x8x8x!quant.uniform<u8:f32, 0.1:128>>)
+    -> tensor<1x4x8x8x!quant.uniform<u8:f32, 0.1:128>> {
+  %mod = "onnx.Mod"(%arg0, %arg1) {fmod = 1 : si64} :
+      (tensor<1x4x8x8x!quant.uniform<u8:f32, 0.1:128>>,
+       tensor<1x4x8x8x!quant.uniform<u8:f32, 0.1:128>>)
+      -> tensor<1x4x8x8x!quant.uniform<u8:f32, 0.1:128>>
+  return %mod : tensor<1x4x8x8x!quant.uniform<u8:f32, 0.1:128>>
+}
+
+// CHECK-LABEL: func.func @test_quantized_mod_truncation
+// CHECK: %[[MOD:.*]] = "onnx.Mod"(%arg0, %arg1) {fmod = 1 : si64}
+// CHECK: return %[[MOD]]
+
+// -----
 // Test Pattern 1: Standalone Relu (u8, zp!=0) -> fused RELU
 // CHECK-LABEL: func.func @test_quantized_relu_standalone
 func.func @test_quantized_relu_standalone(

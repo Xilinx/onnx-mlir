@@ -493,6 +493,10 @@ struct FuseQuantizedEltwiseWithoutActivation
       return rewriter.notifyMatchFailure(
           eltwiseOp, "operands/result are not quantized");
 
+    if constexpr (std::is_same_v<EltwiseOp, ONNXModOp>)
+      if (eltwiseOp.getFmod() != 0)
+        return rewriter.notifyMatchFailure(eltwiseOp, "MOD requires fmod=0");
+
     // Standalone Relu/LeakyRelu: do not fuse here if input is from an eltwise
     // that Pattern 2 can fuse with us (Add/Sub/Mul/Div/Tanh/Sqrt+Activation).
     if (isUnary &&

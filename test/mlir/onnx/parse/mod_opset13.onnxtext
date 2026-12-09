@@ -1,0 +1,15 @@
+// RUN: onnx-mlir --EmitONNXBasic --printIR %s | onnx-mlir-opt | FileCheck %s
+
+<ir_version: 7, opset_import: ["" : 13]>
+graph (int64[2, 1] A, int64[3] B, float[2, 1] C, float[3] D)
+    => (int64[2, 3] Y, float[2, 3] Z) {
+  Y = Mod(A, B)
+  Z = Mod<fmod = 1>(C, D)
+}
+
+// CHECK: "onnx.Mod"(%arg0, %arg1)
+// CHECK-SAME: fmod = 0 : si64
+// CHECK-SAME: -> tensor<2x3xi64>
+// CHECK: "onnx.Mod"(%arg2, %arg3)
+// CHECK-SAME: fmod = 1 : si64
+// CHECK-SAME: -> tensor<2x3xf32>
