@@ -1,0 +1,11 @@
+// RUN: onnx-mlir --EmitONNXIR --useOnnxModelTypes=false --printIR %s | FileCheck %s
+
+<ir_version: 12, opset_import: [ "" : 26 ]>
+agraph (int32[2, 3] X, int32 axis) => (int32[2, 3] Y)
+{
+    Y = CumProd<reverse=1>(X, axis)
+}
+
+// CHECK-LABEL: func.func @main_graph
+// CHECK: %[[PROD:[0-9]+]] = "onnx.CumProd"(%arg0, %arg1) {exclusive = 0 : si64, onnx_node_name = "{{[^"]+}}", reverse = 1 : si64{{[^}]*}}} : (tensor<2x3xi32>, tensor<i32>) -> tensor<2x3xi32>
+// CHECK: return %[[PROD]]

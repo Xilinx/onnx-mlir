@@ -949,7 +949,7 @@ struct ONNXAxisOperandSpec {
 
 static ONNXAxisOperandSpec getONNXAxisOperandSpec(Operation *op) {
   const StringRef name = op->getName().getStringRef();
-  if (name == "onnx.CumSum")
+  if (name == "onnx.CumSum" || name == "onnx.CumProd")
     return {ONNXAxisOperandKind::Scalar, 1, ONNXAxisRankKind::FirstOperand};
   if (name == "onnx.DFT")
     return {

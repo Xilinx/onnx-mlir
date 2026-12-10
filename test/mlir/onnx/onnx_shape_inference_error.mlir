@@ -126,6 +126,23 @@ func.func @bitcast_invalid_target(%arg0: tensor<*xi32>) -> tensor<*xi32> {
 
 // -----
 
+func.func @cumprod_bad_axis_rank(%arg0: tensor<*xf32>, %arg1: tensor<1xi64>) -> tensor<*xf32> {
+  // expected-error @+1 {{axis must be a scalar tensor}}
+  %0 = "onnx.CumProd"(%arg0, %arg1) : (tensor<*xf32>, tensor<1xi64>) -> tensor<*xf32>
+  onnx.Return %0 : tensor<*xf32>
+}
+
+// -----
+
+func.func @cumprod_bad_axis(%arg0: tensor<2x3xf32>) -> tensor<*xf32> {
+  %axis = onnx.Constant dense<-3> : tensor<i32>
+  // expected-error @+1 {{axis is out of range for the input rank}}
+  %0 = "onnx.CumProd"(%arg0, %axis) : (tensor<2x3xf32>, tensor<i32>) -> tensor<*xf32>
+  onnx.Return %0 : tensor<*xf32>
+}
+
+// -----
+
 func.func @causal_conv_bad_state_length(%arg0: tensor<2x3x5xf32>, %arg1: tensor<3x1x4xf32>, %arg2: tensor<2x3x2xf32>) -> (tensor<*xf32>, tensor<*xf32>) {
   %none = "onnx.NoValue"() {value} : () -> none
   // expected-error @+1 {{past_state length must be kernel size minus one}}
@@ -147,6 +164,14 @@ func.func @causal_conv_checks_shared_result_batch(%input: tensor<?x4x5xf32>, %we
   %none = "onnx.NoValue"() {value} : () -> none
   // expected-error @+1 {{present_state dimension 0 is incompatible with other tensors}}
   %0:2 = "onnx.CausalConvWithState"(%input, %weight, %none, %none) : (tensor<?x4x5xf32>, tensor<4x1x3xf32>, none, none) -> (tensor<2x4x5xf32>, tensor<3x4x2xf32>)
+  return
+}
+
+// -----
+
+func.func @cumprod_invalid_reverse(%input: tensor<2x3xf32>, %axis: tensor<i32>) {
+  // expected-error @+1 {{exclusive and reverse must be 0 or 1}}
+  %0 = "onnx.CumProd"(%input, %axis) {reverse = 2 : si64} : (tensor<2x3xf32>, tensor<i32>) -> tensor<*xf32>
   return
 }
 

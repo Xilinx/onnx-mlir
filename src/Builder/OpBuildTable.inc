@@ -51,6 +51,7 @@ dialect_op_version_map_[""]["ConvTranspose"] = {22};
 dialect_op_version_map_[""]["Cos"] = {22};
 dialect_op_version_map_[""]["Cosh"] = {22};
 dialect_op_version_map_[""]["Col2Im"] = {18};
+dialect_op_version_map_[""]["CumProd"] = {26};
 dialect_op_version_map_[""]["CumSum"] = {14};
 dialect_op_version_map_[""]["DeformConv"] = {22};
 dialect_op_version_map_[""]["DepthToSpace"] = {28};
@@ -359,6 +360,8 @@ import_handler_map_[""]["Cos"] =
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCosOp>;
 import_handler_map_[""]["Cosh"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCoshOp>;
+import_handler_map_[""]["CumProd"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCumProdOp>;
 import_handler_map_[""]["CumSum"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCumSumOp>;
 import_handler_map_[""]["DFT"] = 

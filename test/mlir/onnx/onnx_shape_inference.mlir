@@ -5721,6 +5721,19 @@ func.func @bitcast_bool(%arg0: tensor<2x?xi8>) -> tensor<*xi1> {
 
 // -----
 
+func.func @cumprod_negative_axis(%arg0: tensor<?x3x2xi64>) -> tensor<*xi64> {
+  %axis = onnx.Constant dense<-3> : tensor<i32>
+  %0 = "onnx.CumProd"(%arg0, %axis) {exclusive = 1 : si64} : (tensor<?x3x2xi64>, tensor<i32>) -> tensor<*xi64>
+  onnx.Return %0 : tensor<*xi64>
+}
+
+// CHECK-LABEL: func.func @cumprod_negative_axis
+// CHECK-DAG: %[[AXIS:[0-9a-z]+]] = onnx.Constant dense<-3> : tensor<i32>
+// CHECK-DAG: %[[RESULT:[0-9]+]] = "onnx.CumProd"(%arg0, %[[AXIS]]) {exclusive = 1 : si64, reverse = 0 : si64} : (tensor<?x3x2xi64>, tensor<i32>) -> tensor<?x3x2xi64>
+// CHECK: onnx.Return %[[RESULT]] : tensor<?x3x2xi64>
+
+// -----
+
 func.func @causal_conv_unit_kernel(%arg0: tensor<?x?x?xf32>, %arg1: tensor<4x1x1xf32>, %arg2: tensor<4xf32>) -> (tensor<*xf32>, tensor<*xf32>) {
   %none = "onnx.NoValue"() {value} : () -> none
   %0:2 = "onnx.CausalConvWithState"(%arg0, %arg1, %arg2, %none) : (tensor<?x?x?xf32>, tensor<4x1x1xf32>, tensor<4xf32>, none) -> (tensor<*xf32>, tensor<*xf32>)
