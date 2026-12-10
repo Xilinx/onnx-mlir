@@ -1,0 +1,13 @@
+// RUN: onnx-mlir --EmitONNXIR --useOnnxModelTypes=false --printIR %s | FileCheck %s
+
+<ir_version: 13, opset_import: [ "" : 27 ]>
+agraph (float16[2, 3, 5] X, float16[3, 1, 3] W, float16[2, 3, 2] C)
+    => (float16[2, 3, 5] Y, float16[2, 3, 2] YState)
+{
+    Y, YState = CausalConvWithState<activation="silu">(X, W, , C)
+}
+
+// CHECK-LABEL: func.func @main_graph
+// CHECK: %[[NONE:[0-9]+]] = "onnx.NoValue"() {onnx_node_name = "{{[^"]+}}", value} : () -> none
+// CHECK: %[[CONV:[a-zA-Z0-9_]+]], %[[CONV_STATE:[a-zA-Z0-9_]+]] = "onnx.CausalConvWithState"(%arg0, %arg1, %[[NONE]], %arg2) {activation = "silu", onnx_node_name = "onnx.CausalConvWithState_{{[0-9]+}}"} : (tensor<2x3x5xf16>, tensor<3x1x3xf16>, none, tensor<2x3x2xf16>) -> (tensor<2x3x5xf16>, tensor<2x3x2xf16>)
+// CHECK: return %[[CONV]], %[[CONV_STATE]]

@@ -126,8 +126,35 @@ func.func @bitcast_invalid_target(%arg0: tensor<*xi32>) -> tensor<*xi32> {
 
 // -----
 
+func.func @causal_conv_bad_state_length(%arg0: tensor<2x3x5xf32>, %arg1: tensor<3x1x4xf32>, %arg2: tensor<2x3x2xf32>) -> (tensor<*xf32>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{past_state length must be kernel size minus one}}
+  %0:2 = "onnx.CausalConvWithState"(%arg0, %arg1, %none, %arg2) : (tensor<2x3x5xf32>, tensor<3x1x4xf32>, none, tensor<2x3x2xf32>) -> (tensor<*xf32>, tensor<*xf32>)
+  onnx.Return %0#0, %0#1 : tensor<*xf32>, tensor<*xf32>
+}
+
+// -----
+
 func.func @bitcast_rejects_float6(%arg0: tensor<*xi32>) {
   // expected-error @+1 {{'to' must name a supported non-string ONNX tensor element type}}
   %0 = "onnx.BitCast"(%arg0) {to = 27 : si64} : (tensor<*xi32>) -> tensor<*xi32>
+  return
+}
+
+// -----
+
+func.func @causal_conv_checks_shared_result_batch(%input: tensor<?x4x5xf32>, %weight: tensor<4x1x3xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{present_state dimension 0 is incompatible with other tensors}}
+  %0:2 = "onnx.CausalConvWithState"(%input, %weight, %none, %none) : (tensor<?x4x5xf32>, tensor<4x1x3xf32>, none, none) -> (tensor<2x4x5xf32>, tensor<3x4x2xf32>)
+  return
+}
+
+// -----
+
+func.func @causal_conv_rejects_empty_kernel(%input: tensor<2x3x5xf32>, %weight: tensor<3x1x0xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{kernel size must be positive}}
+  %0:2 = "onnx.CausalConvWithState"(%input, %weight, %none, %none) : (tensor<2x3x5xf32>, tensor<3x1x0xf32>, none, none) -> (tensor<*xf32>, tensor<*xf32>)
   return
 }

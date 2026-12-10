@@ -35,6 +35,7 @@ dialect_op_version_map_[""]["BitwiseXor"] = {18};
 dialect_op_version_map_[""]["BlackmanWindow"] = {17};
 dialect_op_version_map_[""]["Cast"] = {21};
 dialect_op_version_map_[""]["CastLike"] = {21};
+dialect_op_version_map_[""]["CausalConvWithState"] = {27};
 dialect_op_version_map_[""]["Ceil"] = {13};
 dialect_op_version_map_[""]["Celu"] = {28};
 dialect_op_version_map_[""]["CenterCropPad"] = {18};
@@ -320,6 +321,8 @@ import_handler_map_[""]["Cast"] =
    &onnx_mlir::detail::FrontendGenImpl::ImportNodeCast<mlir::ONNXCastOp>;
 import_handler_map_[""]["CastLike"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCastLikeOp>;
+import_handler_map_[""]["CausalConvWithState"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCausalConvWithStateOp>;
 import_handler_map_[""]["Ceil"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCeilOp>;
 import_handler_map_[""]["Celu"] = 

@@ -890,6 +890,7 @@ using ONNXAttentionOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXAttent
 using ONNXBatchNormalizationOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXBatchNormalizationOp>;
 using ONNXBatchNormalizationV9OpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXBatchNormalizationV9Op>;
 using ONNXBatchNormalizationInferenceModeOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXBatchNormalizationInferenceModeOp>;
+using ONNXCausalConvWithStateOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXCausalConvWithStateOp>;
 using ONNXCategoryMapperOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXCategoryMapperOp>;
 using ONNXCenterCropPadOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXCenterCropPadOp>;
 using ONNXCol2ImOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXCol2ImOp>;

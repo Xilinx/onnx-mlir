@@ -5718,3 +5718,39 @@ func.func @bitcast_bool(%arg0: tensor<2x?xi8>) -> tensor<*xi1> {
 // CHECK-LABEL: func.func @bitcast_bool
 // CHECK: %[[RESULT:[0-9]+]] = "onnx.BitCast"(%arg0) {to = 9 : si64} : (tensor<2x?xi8>) -> tensor<2x?xi1>
 // CHECK: onnx.Return %[[RESULT]] : tensor<2x?xi1>
+
+// -----
+
+func.func @causal_conv_unit_kernel(%arg0: tensor<?x?x?xf32>, %arg1: tensor<4x1x1xf32>, %arg2: tensor<4xf32>) -> (tensor<*xf32>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %0:2 = "onnx.CausalConvWithState"(%arg0, %arg1, %arg2, %none) : (tensor<?x?x?xf32>, tensor<4x1x1xf32>, tensor<4xf32>, none) -> (tensor<*xf32>, tensor<*xf32>)
+  onnx.Return %0#0, %0#1 : tensor<*xf32>, tensor<*xf32>
+}
+
+// CHECK-LABEL: func.func @causal_conv_unit_kernel
+// CHECK: %[[RESULT:[a-zA-Z0-9_]+]], %[[STATE:[a-zA-Z0-9_]+]] = "onnx.CausalConvWithState"(%arg0, %arg1, %arg2, %{{[0-9]+}}) {activation = "none"} : (tensor<?x?x?xf32>, tensor<4x1x1xf32>, tensor<4xf32>, none) -> (tensor<?x4x?xf32>, tensor<?x4x0xf32>)
+// CHECK: onnx.Return %[[RESULT]], %[[STATE]] : tensor<?x4x?xf32>, tensor<?x4x0xf32>
+
+// -----
+
+func.func @causal_conv_infers_static_results(%input: tensor<2x3x5xf32>, %weight: tensor<3x1x4xf32>, %bias: tensor<3xf32>, %past: tensor<2x3x3xf32>) -> (tensor<?x?x?xf32>, tensor<?x?x?xf32>) {
+  %0:2 = "onnx.CausalConvWithState"(%input, %weight, %bias, %past) : (tensor<2x3x5xf32>, tensor<3x1x4xf32>, tensor<3xf32>, tensor<2x3x3xf32>) -> (tensor<?x?x?xf32>, tensor<?x?x?xf32>)
+  onnx.Return %0#0, %0#1 : tensor<?x?x?xf32>, tensor<?x?x?xf32>
+}
+
+// CHECK-LABEL: func.func @causal_conv_infers_static_results
+// CHECK: %[[RESULT:[a-zA-Z0-9_]+]], %[[STATE:[a-zA-Z0-9_]+]] = "onnx.CausalConvWithState"(%arg0, %arg1, %arg2, %arg3)
+// CHECK-SAME: -> (tensor<2x3x5xf32>, tensor<2x3x3xf32>)
+// CHECK: onnx.Return %[[RESULT]], %[[STATE]] : tensor<2x3x5xf32>, tensor<2x3x3xf32>
+
+// -----
+
+func.func @causal_conv_infers_shape_from_past_state(%input: tensor<?x?x5xf32>, %weight: tensor<?x1x?xf32>, %past: tensor<2x3x4xf32>) -> (tensor<*xf32>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %0:2 = "onnx.CausalConvWithState"(%input, %weight, %none, %past) : (tensor<?x?x5xf32>, tensor<?x1x?xf32>, none, tensor<2x3x4xf32>) -> (tensor<*xf32>, tensor<*xf32>)
+  onnx.Return %0#0, %0#1 : tensor<*xf32>, tensor<*xf32>
+}
+
+// CHECK-LABEL: func.func @causal_conv_infers_shape_from_past_state
+// CHECK: %[[RESULT:[a-zA-Z0-9_]+]], %[[STATE:[a-zA-Z0-9_]+]] = "onnx.CausalConvWithState"(%arg0, %arg1, %{{[0-9]+}}, %arg2) {activation = "none"} : (tensor<?x?x5xf32>, tensor<?x1x?xf32>, none, tensor<2x3x4xf32>) -> (tensor<2x3x5xf32>, tensor<2x3x4xf32>)
+// CHECK: onnx.Return %[[RESULT]], %[[STATE]] : tensor<2x3x5xf32>, tensor<2x3x4xf32>

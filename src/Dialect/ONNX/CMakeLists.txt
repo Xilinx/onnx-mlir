@@ -79,6 +79,7 @@ add_onnx_mlir_library(
   ONNXOps/NN/Pooling.cpp
   ONNXOps/NN/RoiAlign.cpp
   ONNXOps/NN/RotaryEmbedding.cpp
+  ONNXOps/NN/Stateful.cpp
   ONNXOps/ObjectDetection/NonMaxSuppression.cpp
   ONNXOps/Quantize/DequantizeLinear.cpp
   ONNXOps/Quantize/DynamicQuantizeLinear.cpp

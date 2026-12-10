@@ -1636,6 +1636,59 @@ Effects: `MemoryEffects::Effect{}`
 | `Y` | tensor of string type values or tensor of 64-bit signless integer values |
 
 
+### `onnx.CausalConvWithState` (ONNXCausalConvWithStateOp)
+
+_ONNX CausalConvWithState operation_
+
+Stateful causal 1D depthwise convolution.
+
+Used by Gated DeltaNet (Qwen3.5) and Mamba (Jamba, FalconMamba) as a preprocessing step.
+Replaces the 3-op pattern (Concat + Conv + Slice) with a single fused operation.
+
+The convolution is causal (looks only at current and past positions) and depthwise
+(each channel is convolved independently with its own kernel).
+
+The input, weight, past_state, output, and present_state tensors are rank-3 with
+shape (batch_size, channels, length). The optional bias input is rank-1 with
+shape (channels). For higher-dimensional data, use Reshape nodes before and
+after this operator to pack extra dimensions into the batch or channel axis.
+
+Weight layout: (channels, 1, k) for depthwise convolution.
+The carry state stores the last (k-1) positions for incremental decode.
+
+The optional activation attribute supports fused SiLU/Swish activation.
+
+
+Traits: `AlwaysSpeculatableImplTrait`, `OpVersionTrait<27>`
+
+Interfaces: `ConditionallySpeculatable`, `NoMemoryEffect (MemoryEffectOpInterface)`, `ShapeHelperOpInterface`, `ShapeInferenceOpInterface`
+
+Effects: `MemoryEffects::Effect{}`
+
+#### Attributes:
+
+<table>
+<tr><th>Attribute</th><th>MLIR Type</th><th>Description</th></tr>
+<tr><td><code>activation</code></td><td>::mlir::StringAttr</td><td>string attribute</td></tr>
+</table>
+
+#### Operands:
+
+| Operand | Description |
+| :-----: | ----------- |
+| `input` | tensor of 32-bit float values or tensor of 16-bit float values or tensor of bfloat16 type values or tensor of quantized type values |
+| `weight` | tensor of 32-bit float values or tensor of 16-bit float values or tensor of bfloat16 type values or tensor of quantized type values |
+| `bias` | tensor of 32-bit float values or tensor of 16-bit float values or tensor of bfloat16 type values or tensor of quantized type values or none type |
+| `past_state` | tensor of 32-bit float values or tensor of 16-bit float values or tensor of bfloat16 type values or tensor of quantized type values or none type |
+
+#### Results:
+
+| Result | Description |
+| :----: | ----------- |
+| `output` | tensor of 32-bit float values or tensor of 16-bit float values or tensor of bfloat16 type values or tensor of quantized type values |
+| `present_state` | tensor of 32-bit float values or tensor of 16-bit float values or tensor of bfloat16 type values or tensor of quantized type values |
+
+
 ### `onnx.Ceil` (ONNXCeilOp)
 
 _ONNX Ceil operation_
