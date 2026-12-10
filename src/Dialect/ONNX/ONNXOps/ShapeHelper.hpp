@@ -927,6 +927,7 @@ using ONNXRotaryEmbeddingOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNX
 using ONNXShapeTransformOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXShapeTransformOp>;
 using ONNXSizeOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXSizeOp>;
 using ONNXSpaceToDepthOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXSpaceToDepthOp>;
+using ONNXSwiGLUOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXSwiGLUOp>;
 using ONNXStringSplitOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXStringSplitOp>;
 using ONNXTileOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXTileOp>;
 using ONNXTopKOpShapeHelper = ONNXNonSpecificOpShapeHelper<mlir::ONNXTopKOp>;

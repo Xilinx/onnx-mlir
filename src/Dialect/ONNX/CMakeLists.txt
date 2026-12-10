@@ -71,6 +71,7 @@ add_onnx_mlir_library(
   ONNXOps/Math/RandomUniformLike.cpp
   ONNXOps/Math/Reduction.cpp
   ONNXOps/Math/Scatter.cpp
+  ONNXOps/Math/SwiGLU.cpp
   ONNXOps/Math/TopK.cpp
   ONNXOps/NN/Attention.cpp
   ONNXOps/NN/Conv.cpp

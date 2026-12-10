@@ -1,0 +1,11 @@
+// RUN: onnx-mlir --EmitONNXIR --useOnnxModelTypes=false --printIR %s | FileCheck %s
+
+<ir_version: 13, opset_import: [ "" : 28 ]>
+agraph (bfloat16[2, 3] A, bfloat16[2, 3] B) => (bfloat16[2, 3] Y)
+{
+    Y = SwiGLU<alpha=0.5>(A, B)
+}
+
+// CHECK-LABEL: func.func @main_graph
+// CHECK: %[[RESULT:[0-9]+]] = "onnx.SwiGLU"(%arg0, %arg1) {alpha = 5.000000e-01 : f32{{[^}]*}}} : (tensor<2x3xbf16>, tensor<2x3xbf16>) -> tensor<2x3xbf16>
+// CHECK: return %[[RESULT]]

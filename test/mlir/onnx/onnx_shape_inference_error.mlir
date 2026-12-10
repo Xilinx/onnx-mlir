@@ -170,6 +170,14 @@ func.func @linear_attention_bad_key_packing(%arg0: tensor<2x3x16xf32>, %arg1: te
 
 // -----
 
+func.func @swiglu_no_broadcast(%arg0: tensor<2x3xf32>, %arg1: tensor<1x3xf32>) -> tensor<*xf32> {
+  // expected-error @+1 {{requires the same shape for all operands and results}}
+  %0 = "onnx.SwiGLU"(%arg0, %arg1) : (tensor<2x3xf32>, tensor<1x3xf32>) -> tensor<*xf32>
+  onnx.Return %0 : tensor<*xf32>
+}
+
+// -----
+
 func.func @bitcast_rejects_float6(%arg0: tensor<*xi32>) {
   // expected-error @+1 {{'to' must name a supported non-string ONNX tensor element type}}
   %0 = "onnx.BitCast"(%arg0) {to = 27 : si64} : (tensor<*xi32>) -> tensor<*xi32>

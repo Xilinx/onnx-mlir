@@ -5783,6 +5783,28 @@ func.func @linear_attention_infers_static_results(%q: tensor<2x5x16xf16>, %k: te
 
 // -----
 
+func.func @swiglu_infers_shape_from_both_inputs(%arg0: tensor<?x4xf64>, %arg1: tensor<3x?xf64>) -> tensor<*xf64> {
+  %0 = "onnx.SwiGLU"(%arg0, %arg1) : (tensor<?x4xf64>, tensor<3x?xf64>) -> tensor<*xf64>
+  onnx.Return %0 : tensor<*xf64>
+}
+
+// CHECK-LABEL: func.func @swiglu_infers_shape_from_both_inputs
+// CHECK: %[[SWIGLU:[0-9]+]] = "onnx.SwiGLU"(%arg0, %arg1) {alpha = 1.000000e+00 : f32} : (tensor<?x4xf64>, tensor<3x?xf64>) -> tensor<3x4xf64>
+// CHECK: onnx.Return %[[SWIGLU]] : tensor<3x4xf64>
+
+// -----
+
+func.func @swiglu_infers_shape_from_ranked_value(%gate: tensor<*xf32>, %value: tensor<2x?xf32>) -> tensor<*xf32> {
+  %0 = "onnx.SwiGLU"(%gate, %value) : (tensor<*xf32>, tensor<2x?xf32>) -> tensor<*xf32>
+  onnx.Return %0 : tensor<*xf32>
+}
+
+// CHECK-LABEL: func.func @swiglu_infers_shape_from_ranked_value
+// CHECK: %[[RESULT:[0-9]+]] = "onnx.SwiGLU"(%arg0, %arg1) {alpha = 1.000000e+00 : f32} : (tensor<*xf32>, tensor<2x?xf32>) -> tensor<2x?xf32>
+// CHECK: onnx.Return %[[RESULT]] : tensor<2x?xf32>
+
+// -----
+
 func.func @causal_conv_infers_shape_from_past_state(%input: tensor<?x?x5xf32>, %weight: tensor<?x1x?xf32>, %past: tensor<2x3x4xf32>) -> (tensor<*xf32>, tensor<*xf32>) {
   %none = "onnx.NoValue"() {value} : () -> none
   %0:2 = "onnx.CausalConvWithState"(%input, %weight, %none, %past) : (tensor<?x?x5xf32>, tensor<?x1x?xf32>, none, tensor<2x3x4xf32>) -> (tensor<*xf32>, tensor<*xf32>)

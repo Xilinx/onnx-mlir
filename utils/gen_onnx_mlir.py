@@ -297,6 +297,7 @@ version_dict = {
         "STFT": [17],
         "Sub": [14],
         "Sum": [13],
+        "SwiGLU": [28],
         "Tan": [22],
         "Tanh": [13],
         "TfIdfVectorizer": [9],
@@ -1058,6 +1059,7 @@ OpsWithSameOperandsAndResultShape = [
     "Sin",
     "Sinh",
     "Sqrt",
+    "SwiGLU",
     "Swish",
     "Tan",
     "Tanh",
@@ -1130,6 +1132,7 @@ OpsWithONNXElementwiseBinary = [
     "PRelu",
     "StringConcat",
     "Sub",
+    "SwiGLU",
     "Xor",
 ]
 
