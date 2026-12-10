@@ -5794,6 +5794,17 @@ func.func @swiglu_infers_shape_from_both_inputs(%arg0: tensor<?x4xf64>, %arg1: t
 
 // -----
 
+func.func @swish_preserves_input_shape(%arg0: tensor<3x4xf64>) -> tensor<*xf64> {
+  %0 = "onnx.Swish"(%arg0) {alpha = 2.0 : f32} : (tensor<3x4xf64>) -> tensor<*xf64>
+  onnx.Return %0 : tensor<*xf64>
+}
+
+// CHECK-LABEL: func.func @swish_preserves_input_shape
+// CHECK: %[[SWISH:[0-9]+]] = "onnx.Swish"(%arg0) {alpha = 2.000000e+00 : f32} : (tensor<3x4xf64>) -> tensor<3x4xf64>
+// CHECK: onnx.Return %[[SWISH]] : tensor<3x4xf64>
+
+// -----
+
 func.func @swiglu_infers_shape_from_ranked_value(%gate: tensor<*xf32>, %value: tensor<2x?xf32>) -> tensor<*xf32> {
   %0 = "onnx.SwiGLU"(%gate, %value) : (tensor<*xf32>, tensor<2x?xf32>) -> tensor<*xf32>
   onnx.Return %0 : tensor<*xf32>

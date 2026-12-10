@@ -11715,6 +11715,39 @@ Effects: `MemoryEffects::Effect{}`
 | `Y` | tensor of bfloat16 type values or tensor of 16-bit float values or tensor of 32-bit float values or tensor of 64-bit float values or tensor of quantized type values |
 
 
+### `onnx.Swish` (ONNXSwishOp)
+
+_ONNX Swish operation_
+
+Swish function takes one input data (Tensor<T>) and produces one output data (Tensor<T>) of the same shape,
+where $Swish(x) = x * sigmoid(alpha * x)$.
+
+Traits: `AlwaysSpeculatableImplTrait`, `ONNXElementwiseTrait`, `OpVersionTrait<24>`, `SameOperandsAndResultShape`
+
+Interfaces: `ConditionallySpeculatable`, `NoMemoryEffect (MemoryEffectOpInterface)`, `ShapeHelperOpInterface`, `ShapeInferenceOpInterface`
+
+Effects: `MemoryEffects::Effect{}`
+
+#### Attributes:
+
+<table>
+<tr><th>Attribute</th><th>MLIR Type</th><th>Description</th></tr>
+<tr><td><code>alpha</code></td><td>::mlir::FloatAttr</td><td>32-bit float attribute</td></tr>
+</table>
+
+#### Operands:
+
+| Operand | Description |
+| :-----: | ----------- |
+| `X` | tensor of 16-bit float values or tensor of 32-bit float values or tensor of bfloat16 type values or tensor of 64-bit float values or tensor of quantized type values |
+
+#### Results:
+
+| Result | Description |
+| :----: | ----------- |
+| `Y` | tensor of 16-bit float values or tensor of 32-bit float values or tensor of bfloat16 type values or tensor of 64-bit float values or tensor of quantized type values |
+
+
 ### `onnx.Tan` (ONNXTanOp)
 
 _ONNX Tan operation_

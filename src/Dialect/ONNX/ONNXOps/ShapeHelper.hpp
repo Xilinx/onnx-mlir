@@ -412,6 +412,7 @@ using ONNXSoftmaxV11OpShapeHelper = ONNXUnaryOpShapeHelper;
 using ONNXSoftplusOpShapeHelper = ONNXUnaryOpShapeHelper;
 using ONNXSoftsignOpShapeHelper = ONNXUnaryOpShapeHelper;
 using ONNXSqrtOpShapeHelper = ONNXUnaryOpShapeHelper;
+using ONNXSwishOpShapeHelper = ONNXUnaryOpShapeHelper;
 using ONNXTanOpShapeHelper = ONNXUnaryOpShapeHelper;
 using ONNXTanhOpShapeHelper = ONNXUnaryOpShapeHelper;
 using ONNXThresholdedReluOpShapeHelper = ONNXUnaryOpShapeHelper;

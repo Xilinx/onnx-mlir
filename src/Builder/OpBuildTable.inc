@@ -197,6 +197,7 @@ dialect_op_version_map_[""]["STFT"] = {17};
 dialect_op_version_map_[""]["Sub"] = {14};
 dialect_op_version_map_[""]["Sum"] = {13};
 dialect_op_version_map_[""]["SwiGLU"] = {28};
+dialect_op_version_map_[""]["Swish"] = {24};
 dialect_op_version_map_[""]["Tan"] = {22};
 dialect_op_version_map_[""]["Tanh"] = {13};
 dialect_op_version_map_[""]["TfIdfVectorizer"] = {9};
@@ -714,6 +715,8 @@ import_handler_map_[""]["Sum"] =
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXSumOp>;
 import_handler_map_[""]["SwiGLU"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXSwiGLUOp>;
+import_handler_map_[""]["Swish"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXSwishOp>;
 import_handler_map_[""]["Tan"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXTanOp>;
 import_handler_map_[""]["Tanh"] = 
