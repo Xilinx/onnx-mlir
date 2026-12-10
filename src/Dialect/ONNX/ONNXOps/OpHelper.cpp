@@ -1726,6 +1726,10 @@ Type convertONNXTypeToMLIRType(
     Builder &builder, onnx::TensorProto_DataType onnxType) {
   if (onnxType == onnx::TensorProto::STRING)
     return ONNXStringType::get(builder.getContext());
+  if (onnxType == onnx::TensorProto::COMPLEX64)
+    return ComplexType::get(builder.getF32Type());
+  if (onnxType == onnx::TensorProto::COMPLEX128)
+    return ComplexType::get(builder.getF64Type());
   if (Type type =
           mlirTypeOfBType(btypeOfOnnxDataType(onnxType), builder.getContext()))
     return type;

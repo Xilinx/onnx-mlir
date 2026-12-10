@@ -5707,3 +5707,14 @@ func.func @test_attention_q4_kv3(%q: tensor<2x4x3x8xf32>, %k: tensor<2x5x16xf32>
 // CHECK-LABEL: func.func @test_attention_q4_kv3(
 // CHECK: "onnx.Attention"
 // CHECK-SAME: -> (tensor<2x4x3x6xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, tensor<2x4x3x5xf32>)
+
+// -----
+
+func.func @bitcast_bool(%arg0: tensor<2x?xi8>) -> tensor<*xi1> {
+  %0 = "onnx.BitCast"(%arg0) {to = 9 : si64} : (tensor<2x?xi8>) -> tensor<*xi1>
+  onnx.Return %0 : tensor<*xi1>
+}
+
+// CHECK-LABEL: func.func @bitcast_bool
+// CHECK: %[[RESULT:[0-9]+]] = "onnx.BitCast"(%arg0) {to = 9 : si64} : (tensor<2x?xi8>) -> tensor<2x?xi1>
+// CHECK: onnx.Return %[[RESULT]] : tensor<2x?xi1>

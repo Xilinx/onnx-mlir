@@ -1,0 +1,16 @@
+// RUN: onnx-mlir --EmitONNXIR --useOnnxModelTypes=false --printIR %s | FileCheck %s
+
+<ir_version: 12, opset_import: [ "" : 26 ]>
+agraph (float[2, 3] X, complex64[2] C)
+    => (int32[2, 3] Y, int64[2] bits, complex64[2] roundtrip)
+{
+    Y = BitCast<to=6>(X)
+    bits = BitCast<to=7>(C)
+    roundtrip = BitCast<to=14>(bits)
+}
+
+// CHECK-LABEL: func.func @main_graph
+// CHECK-DAG: %[[CAST:[0-9]+]] = "onnx.BitCast"(%arg0) {onnx_node_name = "{{[^"]+}}", to = 6 : si64{{[^}]*}}} : (tensor<2x3xf32>) -> tensor<2x3xi32>
+// CHECK-DAG: %[[BITS:[0-9]+]] = "onnx.BitCast"(%arg1) {onnx_node_name = "{{[^"]+}}", to = 7 : si64{{[^}]*}}} : (tensor<2xcomplex<f32>>) -> tensor<2xi64>
+// CHECK-DAG: %[[ROUNDTRIP:[0-9]+]] = "onnx.BitCast"(%[[BITS]]) {onnx_node_name = "{{[^"]+}}", to = 14 : si64{{[^}]*}}} : (tensor<2xi64>) -> tensor<2xcomplex<f32>>
+// CHECK: return %[[CAST]], %[[BITS]], %[[ROUNDTRIP]]

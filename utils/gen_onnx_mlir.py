@@ -127,6 +127,7 @@ version_dict = {
         "AveragePool": [22],
         "BatchNormalization": [15, 9],
         "Bernoulli": [22],
+        "BitCast": [26],
         "BitShift": [28],
         "BitwiseAnd": [18],
         "BitwiseNot": [18],
@@ -914,6 +915,7 @@ OpsWithVerifier = [
     "Attention",
     "AveragePool",
     "Bernoulli",
+    "BitCast",
     "BitShift",
     "BitwiseAnd",
     "BitwiseOr",
@@ -1022,6 +1024,7 @@ OpsWithSameOperandsAndResultShape = [
     "Asinh",
     "Atan",
     "Atanh",
+    "BitCast",
     "Cast",
     "Ceil",
     "Celu",
@@ -1182,6 +1185,7 @@ OpsWithHelpers = {
 # The type inference is used only in Builder before constant canonicalization.
 OpsWithResultTypeInference = [
     "Bernoulli",
+    "BitCast",
     "Constant",
     "Cast",
     "CastLike",

@@ -107,3 +107,27 @@ func.func @test_category_mapper_diff_size_attrs (%arg0: tensor<20x1xi32>) -> ten
   %0 = "onnx.CategoryMapper"(%arg0) {cats_int64s = [1], cats_strings = ["cat"]} : (tensor<20x1xi32>) -> tensor<*x!onnx.String>
   "onnx.Return"(%0) : (tensor<*x!onnx.String>) -> ()
 }
+
+// -----
+
+func.func @bitcast_bad_width(%arg0: tensor<*xf32>) -> tensor<*xi16> {
+  // expected-error @+1 {{input and target must have the same bit-width}}
+  %0 = "onnx.BitCast"(%arg0) {to = 5 : si64} : (tensor<*xf32>) -> tensor<*xi16>
+  onnx.Return %0 : tensor<*xi16>
+}
+
+// -----
+
+func.func @bitcast_invalid_target(%arg0: tensor<*xi32>) -> tensor<*xi32> {
+  // expected-error @+1 {{'to' must name a supported non-string ONNX tensor element type}}
+  %0 = "onnx.BitCast"(%arg0) {to = 8 : si64} : (tensor<*xi32>) -> tensor<*xi32>
+  onnx.Return %0 : tensor<*xi32>
+}
+
+// -----
+
+func.func @bitcast_rejects_float6(%arg0: tensor<*xi32>) {
+  // expected-error @+1 {{'to' must name a supported non-string ONNX tensor element type}}
+  %0 = "onnx.BitCast"(%arg0) {to = 27 : si64} : (tensor<*xi32>) -> tensor<*xi32>
+  return
+}

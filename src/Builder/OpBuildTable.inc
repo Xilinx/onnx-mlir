@@ -26,6 +26,7 @@ dialect_op_version_map_[""]["Attention"] = {25};
 dialect_op_version_map_[""]["AveragePool"] = {22};
 dialect_op_version_map_[""]["BatchNormalization"] = {15, 9};
 dialect_op_version_map_[""]["Bernoulli"] = {22};
+dialect_op_version_map_[""]["BitCast"] = {26};
 dialect_op_version_map_[""]["BitShift"] = {28};
 dialect_op_version_map_[""]["BitwiseAnd"] = {18};
 dialect_op_version_map_[""]["BitwiseNot"] = {18};
@@ -301,6 +302,8 @@ import_handler_map_[""]["BatchNormalizationV9"] =
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXBatchNormalizationV9Op>;
 import_handler_map_[""]["Bernoulli"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXBernoulliOp>;
+import_handler_map_[""]["BitCast"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXBitCastOp>;
 import_handler_map_[""]["BitShift"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXBitShiftOp>;
 import_handler_map_[""]["BitwiseAnd"] = 
