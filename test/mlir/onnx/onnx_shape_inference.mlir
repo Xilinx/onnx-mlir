@@ -5805,6 +5805,17 @@ func.func @swish_preserves_input_shape(%arg0: tensor<3x4xf64>) -> tensor<*xf64> 
 
 // -----
 
+func.func @tensor_scatter_preserves_capacity(%arg0: tensor<?x2x8x4xf32>, %arg1: tensor<?x2x?x4xf32>, %arg2: tensor<?xi64>) -> tensor<*xf32> {
+  %0 = "onnx.TensorScatter"(%arg0, %arg1, %arg2) : (tensor<?x2x8x4xf32>, tensor<?x2x?x4xf32>, tensor<?xi64>) -> tensor<*xf32>
+  onnx.Return %0 : tensor<*xf32>
+}
+
+// CHECK-LABEL: func.func @tensor_scatter_preserves_capacity
+// CHECK: %[[RESULT:[0-9]+]] = "onnx.TensorScatter"(%arg0, %arg1, %arg2) {axis = -2 : si64, mode = "linear"} : (tensor<?x2x8x4xf32>, tensor<?x2x?x4xf32>, tensor<?xi64>) -> tensor<?x2x8x4xf32>
+// CHECK: onnx.Return %[[RESULT]] : tensor<?x2x8x4xf32>
+
+// -----
+
 func.func @swiglu_infers_shape_from_ranked_value(%gate: tensor<*xf32>, %value: tensor<2x?xf32>) -> tensor<*xf32> {
   %0 = "onnx.SwiGLU"(%gate, %value) : (tensor<*xf32>, tensor<2x?xf32>) -> tensor<*xf32>
   onnx.Return %0 : tensor<*xf32>

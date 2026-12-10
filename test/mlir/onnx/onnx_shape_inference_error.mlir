@@ -178,9 +178,36 @@ func.func @swiglu_no_broadcast(%arg0: tensor<2x3xf32>, %arg1: tensor<1x3xf32>) -
 
 // -----
 
+func.func @tensor_scatter_batch_axis(%arg0: tensor<2x4x5xf32>, %arg1: tensor<2x4x5xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{axis must select a non-batch dimension}}
+  %0 = "onnx.TensorScatter"(%arg0, %arg1, %none) {axis = -3 : si64} : (tensor<2x4x5xf32>, tensor<2x4x5xf32>, none) -> tensor<*xf32>
+  onnx.Return %0 : tensor<*xf32>
+}
+
+// -----
+
+func.func @tensor_scatter_linear_bounds(%arg0: tensor<2x4x5xf32>, %arg1: tensor<2x4x2xf32>) -> tensor<*xf32> {
+  %indices = onnx.Constant dense<[0, 4]> : tensor<2xi64>
+  // expected-error @+1 {{write index and update length exceed linear cache bounds}}
+  %0 = "onnx.TensorScatter"(%arg0, %arg1, %indices) {axis = 2 : si64} : (tensor<2x4x5xf32>, tensor<2x4x2xf32>, tensor<2xi64>) -> tensor<*xf32>
+  onnx.Return %0 : tensor<*xf32>
+}
+
+// -----
+
 func.func @bitcast_rejects_float6(%arg0: tensor<*xi32>) {
   // expected-error @+1 {{'to' must name a supported non-string ONNX tensor element type}}
   %0 = "onnx.BitCast"(%arg0) {to = 27 : si64} : (tensor<*xi32>) -> tensor<*xi32>
+  return
+}
+
+// -----
+
+func.func @tensor_scatter_checks_present_cache(%cache: tensor<?x8xf32>, %update: tensor<2x1xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{cache and update must match outside axis}}
+  %0 = "onnx.TensorScatter"(%cache, %update, %none) {axis = 1 : si64} : (tensor<?x8xf32>, tensor<2x1xf32>, none) -> tensor<3x8xf32>
   return
 }
 
@@ -225,5 +252,22 @@ func.func @linear_attention_rejects_invalid_decay_width(%q: tensor<2x3x16xf32>, 
   %none = "onnx.NoValue"() {value} : () -> none
   // expected-error @+1 {{decay last dimension must be kv_num_heads or kv_num_heads times the key head size}}
   %0:2 = "onnx.LinearAttention"(%q, %k, %v, %none, %decay, %none) {kv_num_heads = 2 : si64, q_num_heads = 4 : si64, update_rule = "gated"} : (tensor<2x3x16xf32>, tensor<2x3x8xf32>, tensor<2x3x12xf32>, none, tensor<2x3x6xf32>, none) -> (tensor<*xf32>, tensor<*xf32>)
+  return
+}
+
+// -----
+
+func.func @tensor_scatter_rejects_oversized_circular_update(%cache: tensor<2x5xf32>, %update: tensor<2x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{update length must not exceed cache capacity}}
+  %0 = "onnx.TensorScatter"(%cache, %update, %none) {axis = 1 : si64, mode = "circular"} : (tensor<2x5xf32>, tensor<2x6xf32>, none) -> tensor<*xf32>
+  return
+}
+
+// -----
+
+func.func @tensor_scatter_rejects_wrong_indices_batch(%cache: tensor<2x5xf32>, %update: tensor<2x1xf32>, %indices: tensor<3xi64>) {
+  // expected-error @+1 {{write_indices length must match the batch size}}
+  %0 = "onnx.TensorScatter"(%cache, %update, %indices) {axis = 1 : si64} : (tensor<2x5xf32>, tensor<2x1xf32>, tensor<3xi64>) -> tensor<*xf32>
   return
 }

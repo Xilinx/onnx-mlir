@@ -200,6 +200,7 @@ dialect_op_version_map_[""]["SwiGLU"] = {28};
 dialect_op_version_map_[""]["Swish"] = {24};
 dialect_op_version_map_[""]["Tan"] = {22};
 dialect_op_version_map_[""]["Tanh"] = {13};
+dialect_op_version_map_[""]["TensorScatter"] = {24};
 dialect_op_version_map_[""]["TfIdfVectorizer"] = {9};
 dialect_op_version_map_[""]["ThresholdedRelu"] = {22};
 dialect_op_version_map_[""]["Tile"] = {13};
@@ -721,6 +722,8 @@ import_handler_map_[""]["Tan"] =
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXTanOp>;
 import_handler_map_[""]["Tanh"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXTanhOp>;
+import_handler_map_[""]["TensorScatter"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXTensorScatterOp>;
 import_handler_map_[""]["TfIdfVectorizer"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXTfIdfVectorizerOp>;
 import_handler_map_[""]["ThresholdedRelu"] = 

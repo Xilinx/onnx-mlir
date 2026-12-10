@@ -123,6 +123,7 @@ add_onnx_mlir_library(
   ONNXOps/Tensor/Split.cpp
   ONNXOps/Tensor/StringSplit.cpp
   ONNXOps/Tensor/Squeeze.cpp
+  ONNXOps/Tensor/TensorScatter.cpp
   ONNXOps/Tensor/Tile.cpp
   ONNXOps/Tensor/Transpose.cpp
   ONNXOps/Tensor/Unique.cpp

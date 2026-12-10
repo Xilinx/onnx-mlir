@@ -1,0 +1,15 @@
+// RUN: onnx-mlir --EmitONNXIR --useOnnxModelTypes=false --printIR %s | FileCheck %s
+
+<ir_version: 11, opset_import: [ "" : 24 ]>
+agraph (float16[2, 3, 8, 4] cache, float16[2, 3, 1, 4] update, int64[2] indices)
+    => (float16[2, 3, 8, 4] prefill, float16[2, 3, 8, 4] decode)
+{
+    prefill = TensorScatter(cache, update)
+    decode = TensorScatter<axis=2, mode="circular">(cache, update, indices)
+}
+
+// CHECK-LABEL: func.func @main_graph
+// CHECK-DAG: %[[NONE:[0-9]+]] = "onnx.NoValue"() {onnx_node_name = "{{[^"]+}}", value} : () -> none
+// CHECK-DAG: %[[PREFILL:[0-9]+]] = "onnx.TensorScatter"(%arg0, %arg1, %[[NONE]]) {axis = 2 : si64, mode = "linear"{{[^}]*}}} : (tensor<2x3x8x4xf16>, tensor<2x3x1x4xf16>, none) -> tensor<2x3x8x4xf16>
+// CHECK-DAG: %[[DECODE:[0-9]+]] = "onnx.TensorScatter"(%arg0, %arg1, %arg2) {axis = 2 : si64, mode = "circular"{{[^}]*}}} : (tensor<2x3x8x4xf16>, tensor<2x3x1x4xf16>, tensor<2xi64>) -> tensor<2x3x8x4xf16>
+// CHECK: return %[[PREFILL]], %[[DECODE]]
