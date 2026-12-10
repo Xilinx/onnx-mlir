@@ -152,6 +152,24 @@ func.func @causal_conv_bad_state_length(%arg0: tensor<2x3x5xf32>, %arg1: tensor<
 
 // -----
 
+func.func @linear_attention_missing_beta(%arg0: tensor<*xf32>, %arg1: tensor<*xf32>) -> (tensor<*xf32>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{update_rule 'gated_delta' requires beta}}
+  %0:2 = "onnx.LinearAttention"(%arg0, %arg0, %arg0, %none, %arg1, %none) {kv_num_heads = 1 : si64, q_num_heads = 2 : si64} : (tensor<*xf32>, tensor<*xf32>, tensor<*xf32>, none, tensor<*xf32>, none) -> (tensor<*xf32>, tensor<*xf32>)
+  onnx.Return %0#0, %0#1 : tensor<*xf32>, tensor<*xf32>
+}
+
+// -----
+
+func.func @linear_attention_bad_key_packing(%arg0: tensor<2x3x16xf32>, %arg1: tensor<2x3x10xf32>, %arg2: tensor<2x3x12xf32>) -> (tensor<*xf32>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{packed key per-head size is incompatible with other tensors}}
+  %0:2 = "onnx.LinearAttention"(%arg0, %arg1, %arg2, %none, %none, %none) {kv_num_heads = 2 : si64, q_num_heads = 4 : si64, update_rule = "linear"} : (tensor<2x3x16xf32>, tensor<2x3x10xf32>, tensor<2x3x12xf32>, none, none, none) -> (tensor<*xf32>, tensor<*xf32>)
+  onnx.Return %0#0, %0#1 : tensor<*xf32>, tensor<*xf32>
+}
+
+// -----
+
 func.func @bitcast_rejects_float6(%arg0: tensor<*xi32>) {
   // expected-error @+1 {{'to' must name a supported non-string ONNX tensor element type}}
   %0 = "onnx.BitCast"(%arg0) {to = 27 : si64} : (tensor<*xi32>) -> tensor<*xi32>
@@ -181,5 +199,23 @@ func.func @causal_conv_rejects_empty_kernel(%input: tensor<2x3x5xf32>, %weight: 
   %none = "onnx.NoValue"() {value} : () -> none
   // expected-error @+1 {{kernel size must be positive}}
   %0:2 = "onnx.CausalConvWithState"(%input, %weight, %none, %none) : (tensor<2x3x5xf32>, tensor<3x1x0xf32>, none, none) -> (tensor<*xf32>, tensor<*xf32>)
+  return
+}
+
+// -----
+
+func.func @linear_attention_rejects_incompatible_head_counts(%input: tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{q_num_heads must be a positive multiple of positive kv_num_heads}}
+  %0:2 = "onnx.LinearAttention"(%input, %input, %input, %none, %none, %none) {kv_num_heads = 2 : si64, q_num_heads = 3 : si64, update_rule = "linear"} : (tensor<*xf32>, tensor<*xf32>, tensor<*xf32>, none, none, none) -> (tensor<*xf32>, tensor<*xf32>)
+  return
+}
+
+// -----
+
+func.func @linear_attention_rejects_invalid_decay_width(%q: tensor<2x3x16xf32>, %k: tensor<2x3x8xf32>, %v: tensor<2x3x12xf32>, %decay: tensor<2x3x6xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error @+1 {{decay last dimension must be kv_num_heads or kv_num_heads times the key head size}}
+  %0:2 = "onnx.LinearAttention"(%q, %k, %v, %none, %decay, %none) {kv_num_heads = 2 : si64, q_num_heads = 4 : si64, update_rule = "gated"} : (tensor<2x3x16xf32>, tensor<2x3x8xf32>, tensor<2x3x12xf32>, none, tensor<2x3x6xf32>, none) -> (tensor<*xf32>, tensor<*xf32>)
   return
 }

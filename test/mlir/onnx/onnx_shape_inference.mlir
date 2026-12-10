@@ -5758,6 +5758,31 @@ func.func @causal_conv_infers_static_results(%input: tensor<2x3x5xf32>, %weight:
 
 // -----
 
+func.func @linear_attention_state_refines_packing(%arg0: tensor<?x?x?xbf16>, %arg1: tensor<?x5x?xbf16>, %arg2: tensor<?x?x?xbf16>, %arg3: tensor<2x2x4x6xf32>, %arg4: tensor<2x5x2xbf16>) -> (tensor<*xbf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %0:2 = "onnx.LinearAttention"(%arg0, %arg1, %arg2, %arg3, %none, %arg4) {kv_num_heads = 2 : si64, q_num_heads = 4 : si64, update_rule = "delta"} : (tensor<?x?x?xbf16>, tensor<?x5x?xbf16>, tensor<?x?x?xbf16>, tensor<2x2x4x6xf32>, none, tensor<2x5x2xbf16>) -> (tensor<*xbf16>, tensor<*xf32>)
+  onnx.Return %0#0, %0#1 : tensor<*xbf16>, tensor<*xf32>
+}
+
+// CHECK-LABEL: func.func @linear_attention_state_refines_packing
+// CHECK: %[[RESULT:[a-zA-Z0-9_]+]], %[[STATE:[a-zA-Z0-9_]+]] = "onnx.LinearAttention"(%arg0, %arg1, %arg2, %arg3, %{{[0-9]+}}, %arg4)
+// CHECK-SAME: -> (tensor<2x5x24xbf16>, tensor<2x2x4x6xf32>)
+// CHECK: onnx.Return %[[RESULT]], %[[STATE]] : tensor<2x5x24xbf16>, tensor<2x2x4x6xf32>
+
+// -----
+
+func.func @linear_attention_infers_static_results(%q: tensor<2x5x16xf16>, %k: tensor<2x5x8xf16>, %v: tensor<2x5x12xf16>, %past: tensor<2x2x4x6xf32>, %decay: tensor<2x5x8xf16>, %beta: tensor<2x5x1xf16>) -> (tensor<?x?x?xf16>, tensor<?x?x?x?xf32>) {
+  %0:2 = "onnx.LinearAttention"(%q, %k, %v, %past, %decay, %beta) {kv_num_heads = 2 : si64, q_num_heads = 4 : si64} : (tensor<2x5x16xf16>, tensor<2x5x8xf16>, tensor<2x5x12xf16>, tensor<2x2x4x6xf32>, tensor<2x5x8xf16>, tensor<2x5x1xf16>) -> (tensor<?x?x?xf16>, tensor<?x?x?x?xf32>)
+  onnx.Return %0#0, %0#1 : tensor<?x?x?xf16>, tensor<?x?x?x?xf32>
+}
+
+// CHECK-LABEL: func.func @linear_attention_infers_static_results
+// CHECK: %[[RESULT:[a-zA-Z0-9_]+]], %[[STATE:[a-zA-Z0-9_]+]] = "onnx.LinearAttention"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5)
+// CHECK-SAME: -> (tensor<2x5x24xf16>, tensor<2x2x4x6xf32>)
+// CHECK: onnx.Return %[[RESULT]], %[[STATE]] : tensor<2x5x24xf16>, tensor<2x2x4x6xf32>
+
+// -----
+
 func.func @causal_conv_infers_shape_from_past_state(%input: tensor<?x?x5xf32>, %weight: tensor<?x1x?xf32>, %past: tensor<2x3x4xf32>) -> (tensor<*xf32>, tensor<*xf32>) {
   %none = "onnx.NoValue"() {value} : () -> none
   %0:2 = "onnx.CausalConvWithState"(%input, %weight, %none, %past) : (tensor<?x?x5xf32>, tensor<?x1x?xf32>, none, tensor<2x3x4xf32>) -> (tensor<*xf32>, tensor<*xf32>)

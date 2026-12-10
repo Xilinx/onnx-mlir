@@ -1,0 +1,17 @@
+// RUN: onnx-mlir --EmitONNXIR --useOnnxModelTypes=false --printIR %s | FileCheck %s
+
+<ir_version: 13, opset_import: [ "" : 27 ]>
+agraph (float16[2, 5, 16] Q, float16[2, 5, 8] K, float16[2, 5, 12] V,
+        float[2, 2, 4, 6] S, float16[2, 5, 8] D, float16[2, 5, 1] B)
+    => (float16[2, 5, 24] G, float[2, 2, 4, 6] GState,
+        float16[2, 5, 24] L, float16[2, 2, 4, 6] LState)
+{
+    G, GState = LinearAttention<q_num_heads=4, kv_num_heads=2>(Q, K, V, S, D, B)
+    L, LState = LinearAttention<q_num_heads=4, kv_num_heads=2, update_rule="linear">(Q, K, V)
+}
+
+// CHECK-LABEL: func.func @main_graph
+// CHECK-DAG: %[[NONE:[0-9]+]] = "onnx.NoValue"() {onnx_node_name = "{{[^"]+}}", value} : () -> none
+// CHECK-DAG: %[[GATED:[a-zA-Z0-9_]+]], %[[GATED_STATE:[a-zA-Z0-9_]+]] = "onnx.LinearAttention"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5) {chunk_size = 64 : si64, kv_num_heads = 2 : si64, onnx_node_name = "{{[^"]+}}", q_num_heads = 4 : si64, scale = 0.000000e+00 : f32, update_rule = "gated_delta"} : (tensor<2x5x16xf16>, tensor<2x5x8xf16>, tensor<2x5x12xf16>, tensor<2x2x4x6xf32>, tensor<2x5x8xf16>, tensor<2x5x1xf16>) -> (tensor<2x5x24xf16>, tensor<2x2x4x6xf32>)
+// CHECK-DAG: %[[LINEAR:[a-zA-Z0-9_]+]], %[[LINEAR_STATE:[a-zA-Z0-9_]+]] = "onnx.LinearAttention"(%arg0, %arg1, %arg2, %[[NONE]], %[[NONE]], %[[NONE]]) {chunk_size = 64 : si64, kv_num_heads = 2 : si64, onnx_node_name = "{{[^"]+}}", q_num_heads = 4 : si64, scale = 0.000000e+00 : f32, update_rule = "linear"} : (tensor<2x5x16xf16>, tensor<2x5x8xf16>, tensor<2x5x12xf16>, none, none, none) -> (tensor<2x5x24xf16>, tensor<2x2x4x6xf16>)
+// CHECK: return %[[GATED]], %[[GATED_STATE]], %[[LINEAR]], %[[LINEAR_STATE]]

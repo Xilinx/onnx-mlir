@@ -5386,6 +5386,71 @@ Effects: `MemoryEffects::Effect{}`
 | `C` | tensor of 1-bit signless integer values |
 
 
+### `onnx.LinearAttention` (ONNXLinearAttentionOp)
+
+_ONNX LinearAttention operation_
+
+Unified linear attention operator for autoregressive decoding (T=1) and prefill (T>1).
+
+The query, key, value, and (where applicable) decay/beta inputs use 3D packed format
+[B, T, H*D], where heads are flattened into the last dimension; q_num_heads and
+kv_num_heads are always required and are used to unpack to 4D internally for computation.
+The optional past_state and present_state are 4D with shape (B, H_kv, d_k, d_v).
+
+Group-query attention (GQA) is supported: q_num_heads must be a positive multiple of
+kv_num_heads. When q_num_heads == kv_num_heads this reduces to multi-headed linear
+attention; when q_num_heads > kv_num_heads each KV head (and its recurrent state) is
+shared by `q_num_heads / kv_num_heads` query heads (multi-query attention is the
+special case kv_num_heads == 1).
+
+The update_rule attribute selects the recurrence type:
+- \"linear\": S_t = S_{t-1} + k_t ⊗ v_t; o_t = scale * q_t^T S_t
+- \"gated\": S_t = exp(g_t) * S_{t-1} + k_t ⊗ v_t; o_t = scale * q_t^T S_t
+- \"delta\": S_t = S_{t-1} + β_t * k_t ⊗ (v_t - S_{t-1}^T k_t); o_t = scale * q_t^T S_t
+- \"gated_delta\": S_t = exp(g_t) * S_{t-1} + β_t * k_t ⊗ (v_t - exp(g_t) * S_{t-1}^T k_t); o_t = scale * q_t^T S_t
+
+where g_t is the decay (in log-space), β_t is the update rate, and ⊗ denotes outer product.
+
+Semantics: Equivalent to running the recurrent update sequentially for each token,
+but may be implemented using chunk-parallel algorithms for GPU efficiency.
+
+
+Traits: `AlwaysSpeculatableImplTrait`, `OpVersionTrait<27>`
+
+Interfaces: `ConditionallySpeculatable`, `NoMemoryEffect (MemoryEffectOpInterface)`, `ResultTypeInferenceOpInterface`, `ShapeHelperOpInterface`, `ShapeInferenceOpInterface`
+
+Effects: `MemoryEffects::Effect{}`
+
+#### Attributes:
+
+<table>
+<tr><th>Attribute</th><th>MLIR Type</th><th>Description</th></tr>
+<tr><td><code>chunk_size</code></td><td>::mlir::IntegerAttr</td><td>64-bit signed integer attribute</td></tr>
+<tr><td><code>kv_num_heads</code></td><td>::mlir::IntegerAttr</td><td>64-bit signed integer attribute</td></tr>
+<tr><td><code>q_num_heads</code></td><td>::mlir::IntegerAttr</td><td>64-bit signed integer attribute</td></tr>
+<tr><td><code>scale</code></td><td>::mlir::FloatAttr</td><td>32-bit float attribute</td></tr>
+<tr><td><code>update_rule</code></td><td>::mlir::StringAttr</td><td>string attribute</td></tr>
+</table>
+
+#### Operands:
+
+| Operand | Description |
+| :-----: | ----------- |
+| `query` | tensor of 16-bit float values or tensor of bfloat16 type values or tensor of 32-bit float values or tensor of quantized type values |
+| `key` | tensor of 16-bit float values or tensor of bfloat16 type values or tensor of 32-bit float values or tensor of quantized type values |
+| `value` | tensor of 16-bit float values or tensor of bfloat16 type values or tensor of 32-bit float values or tensor of quantized type values |
+| `past_state` | tensor of 16-bit float values or tensor of bfloat16 type values or tensor of 32-bit float values or tensor of quantized type values or none type |
+| `decay` | tensor of 16-bit float values or tensor of bfloat16 type values or tensor of 32-bit float values or tensor of quantized type values or none type |
+| `beta` | tensor of 16-bit float values or tensor of bfloat16 type values or tensor of 32-bit float values or tensor of quantized type values or none type |
+
+#### Results:
+
+| Result | Description |
+| :----: | ----------- |
+| `output` | tensor of 16-bit float values or tensor of bfloat16 type values or tensor of 32-bit float values or tensor of quantized type values |
+| `present_state` | tensor of 16-bit float values or tensor of bfloat16 type values or tensor of 32-bit float values or tensor of quantized type values |
+
+
 ### `onnx.LinearClassifier` (ONNXLinearClassifierOp)
 
 _ONNX LinearClassifier operation_

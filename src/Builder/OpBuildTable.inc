@@ -100,6 +100,7 @@ dialect_op_version_map_[""]["LSTM"] = {22};
 dialect_op_version_map_[""]["LeakyRelu"] = {16};
 dialect_op_version_map_[""]["Less"] = {13};
 dialect_op_version_map_[""]["LessOrEqual"] = {16};
+dialect_op_version_map_[""]["LinearAttention"] = {27};
 dialect_op_version_map_[""]["Log"] = {13};
 dialect_op_version_map_[""]["LogSoftmax"] = {13};
 dialect_op_version_map_[""]["Loop"] = {25};
@@ -466,6 +467,8 @@ import_handler_map_[""]["Less"] =
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXLessOp>;
 import_handler_map_[""]["LessOrEqual"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXLessOrEqualOp>;
+import_handler_map_[""]["LinearAttention"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXLinearAttentionOp>;
 import_handler_map_[""]["Log"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXLogOp>;
 import_handler_map_[""]["LogSoftmax"] = 
