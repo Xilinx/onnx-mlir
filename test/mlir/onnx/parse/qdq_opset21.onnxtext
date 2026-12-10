@@ -1,0 +1,12 @@
+// RUN: onnx-mlir --useOnnxModelTypes=false --EmitONNXBasic --printIR %s | onnx-mlir-opt --shape-inference | FileCheck %s
+
+<ir_version: 10, opset_import: ["" : 21]>
+qdq (float[2, 4] x, float[4] scale, int8[4] zero) => (float[2, 4] y) {
+  q = QuantizeLinear<axis = -1>(x, scale, zero)
+  y = DequantizeLinear<axis = -1>(q, scale, zero)
+}
+// CHECK-LABEL: func.func @main_graph
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %arg1, %arg2) {axis = -1 : si64}
+// CHECK-SAME: : (tensor<2x4xf32>, tensor<4xf32>, tensor<4xi8>) -> tensor<2x4xi8>
+// CHECK: onnx.DequantizeLinear(%[[Q]], %arg1, %arg2) {axis = -1 : si64}
+// CHECK-SAME: : (tensor<2x4xi8>, tensor<4xf32>, tensor<4xi8>) -> tensor<2x4xf32>

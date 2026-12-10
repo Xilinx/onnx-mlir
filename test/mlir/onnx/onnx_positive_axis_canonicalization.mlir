@@ -122,11 +122,11 @@ func.func @positive_axis_concat_from_sequence(%arg0: !onnx.Seq<tensor<2x3xf32>>)
 
 // -----
 
-func.func @positive_axis_dequantize_linear(%arg0: tensor<2x3xui8>, %scale: tensor<f32>, %zero: tensor<ui8>) -> tensor<2x3xf32> {
-  %0 = "onnx.DequantizeLinear"(%arg0, %scale, %zero) {axis = -1 : si64, block_size = 0 : si64} : (tensor<2x3xui8>, tensor<f32>, tensor<ui8>) -> tensor<2x3xf32>
-  return %0 : tensor<2x3xf32>
+func.func @positive_axis_dequantize_linear(%arg0: tensor<2x2x3xui8>, %scale: tensor<3xf32>, %zero: tensor<3xui8>) -> tensor<2x2x3xf32> {
+  %0 = "onnx.DequantizeLinear"(%arg0, %scale, %zero) {axis = -1 : si64, block_size = 0 : si64} : (tensor<2x2x3xui8>, tensor<3xf32>, tensor<3xui8>) -> tensor<2x2x3xf32>
+  return %0 : tensor<2x2x3xf32>
 // CHECK-LABEL: func.func @positive_axis_dequantize_linear
-// CHECK: "onnx.DequantizeLinear"{{.*}}axis = 1 : si64
+// CHECK: onnx.DequantizeLinear{{.*}}axis = 2 : si64
 }
 
 // -----
@@ -231,11 +231,11 @@ func.func @positive_axis_lp_normalization(%arg0: tensor<2x3x4xf32>) -> tensor<2x
 
 // -----
 
-func.func @positive_axis_quantize_linear(%arg0: tensor<2x3xf32>, %scale: tensor<f32>, %zero: tensor<ui8>) -> tensor<2x3xui8> {
-  %0 = "onnx.QuantizeLinear"(%arg0, %scale, %zero) {axis = -1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<2x3xf32>, tensor<f32>, tensor<ui8>) -> tensor<2x3xui8>
-  return %0 : tensor<2x3xui8>
+func.func @positive_axis_quantize_linear(%arg0: tensor<2x2x3xf32>, %scale: tensor<3xf32>, %zero: tensor<3xui8>) -> tensor<2x2x3xui8> {
+  %0 = "onnx.QuantizeLinear"(%arg0, %scale, %zero) {axis = -1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<2x2x3xf32>, tensor<3xf32>, tensor<3xui8>) -> tensor<2x2x3xui8>
+  return %0 : tensor<2x2x3xui8>
 // CHECK-LABEL: func.func @positive_axis_quantize_linear
-// CHECK: "onnx.QuantizeLinear"{{.*}}axis = 1 : si64
+// CHECK: onnx.QuantizeLinear{{.*}}axis = 2 : si64
 }
 
 // -----

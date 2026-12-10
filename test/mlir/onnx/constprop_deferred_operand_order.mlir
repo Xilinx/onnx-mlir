@@ -120,7 +120,7 @@ func.func @explicit_dequantized_operand_order(%runtime: tensor<2xf32>) -> (tenso
 
 // CHECK-LABEL: func.func @explicit_dequantized_operand_order(
 // CHECK-SAME: %[[RUNTIME:[^: ]+]]:
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear
 // CHECK: %[[ADD:.*]] = "onnx.Add"(%[[DQ]], %[[RUNTIME]])
 // CHECK: %[[MUL:.*]] = "onnx.Mul"(%[[DQ]], %[[RUNTIME]])
 // CHECK: return %[[ADD]], %[[MUL]]

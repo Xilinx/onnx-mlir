@@ -40,7 +40,7 @@ namespace {
 /// Extract per-tensor / per-axis scale (float) and zero_point (int64) vectors
 /// from ONNX constant operands. Returns nullopt if either value is not a
 /// constant, the element kind is unsupported, or the vector lengths mismatch.
-static std::optional<std::pair<SmallVector<float>, SmallVector<int64_t>>>
+std::optional<std::pair<SmallVector<float>, SmallVector<int64_t>>>
 getConstantScaleAndZp(Value scaleVal, Value zpVal) {
   auto getScaleFloats = [](Value v) -> std::optional<SmallVector<float>> {
     auto *def = v.getDefiningOp();
@@ -50,7 +50,7 @@ getConstantScaleAndZp(Value scaleVal, Value zpVal) {
     if (!constOp || !constOp.getValueAttr())
       return std::nullopt;
     auto elements = dyn_cast<ElementsAttr>(constOp.getValueAttr());
-    if (!elements)
+    if (!elements || !isa<FloatType>(elements.getElementType()))
       return std::nullopt;
     SmallVector<float> out;
     for (auto apFloat : elements.getValues<APFloat>())
@@ -65,7 +65,7 @@ getConstantScaleAndZp(Value scaleVal, Value zpVal) {
     if (!constOp || !constOp.getValueAttr())
       return std::nullopt;
     auto elements = dyn_cast<ElementsAttr>(constOp.getValueAttr());
-    if (!elements)
+    if (!elements || !isa<IntegerType>(elements.getElementType()))
       return std::nullopt;
     SmallVector<int64_t> out;
     bool isUnsigned = elements.getElementType().isUnsignedInteger() ||
@@ -122,6 +122,11 @@ struct InsertRequantizeBetweenQDQPattern
       ONNXQuantizeLinearOp qOp, PatternRewriter &rewriter) const override {
     auto dqOp = qOp.getX().getDefiningOp<ONNXDequantizeLinearOp>();
     if (!dqOp)
+      return failure();
+
+    if (qOp.getPrecision() != onnx::TensorProto::UNDEFINED ||
+        dqOp.getOutputDtype() != onnx::TensorProto::UNDEFINED ||
+        qOp.getBlockSize() != 0 || dqOp.getBlockSize() != 0)
       return failure();
 
     // Pattern A handles the equal-parameters case; bail out here.

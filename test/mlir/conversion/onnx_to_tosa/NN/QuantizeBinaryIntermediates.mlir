@@ -10,14 +10,15 @@ func.func @quantize(%input: tensor<2x3xf32>, %scale: tensor<f32>, %zero: tensor<
 
 // CHECK-LABEL: func.func @quantize(
 // CHECK-SAME: %[[INPUT:.*]]: tensor<2x3xf32>
-// CHECK: %[[REC:.*]] = tosa.reciprocal
-// CHECK: %[[SCALED:.*]] = "onnx.Mul"(%[[INPUT]], %[[REC]])
-// CHECK: %[[FLOOR:.*]] = tosa.floor %[[SCALED]]
-// CHECK: %[[REMAINDER:.*]] = "onnx.Sub"(%[[SCALED]], %[[FLOOR]])
+// CHECK: %[[RECIPROCAL:.*]] = tosa.reciprocal
+// CHECK: %[[SCALED:.*]] = "onnx.Mul"(%[[INPUT]], %[[RECIPROCAL]])
+// CHECK: %[[BOUNDED:.*]] = tosa.clamp %[[SCALED]]
+// CHECK: %[[FLOOR:.*]] = tosa.floor %[[BOUNDED]]
+// CHECK: %[[REMAINDER:.*]] = "onnx.Sub"(%[[BOUNDED]], %[[FLOOR]])
 // CHECK-DAG: %[[UP:.*]] = "onnx.Add"(%[[FLOOR]],
 // CHECK-DAG: %[[ABOVE_HALF:.*]] = "onnx.Greater"(%[[REMAINDER]],
 // CHECK: %[[NEAREST:.*]] = tosa.select %[[ABOVE_HALF]], %[[UP]], %[[FLOOR]]
-// CHECK: %[[HALF_INPUT:.*]] = "onnx.Mul"(%[[SCALED]],
+// CHECK: %[[HALF_INPUT:.*]] = "onnx.Mul"(%[[BOUNDED]],
 // CHECK: %[[SHIFTED:.*]] = "onnx.Add"(%[[HALF_INPUT]],
 // CHECK: %[[HALF_FLOOR:.*]] = tosa.floor %[[SHIFTED]]
 // CHECK: %[[EVEN:.*]] = "onnx.Mul"(%[[HALF_FLOOR]],

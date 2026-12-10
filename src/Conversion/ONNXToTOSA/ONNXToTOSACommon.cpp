@@ -19,11 +19,22 @@
 
 #include "src/Conversion/ONNXToTOSA/ONNXToTOSACommon.hpp"
 #include "src/Conversion/ONNXToTOSA/ONNXToTOSALegalizeUtils.hpp"
+#include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 
 using namespace mlir;
 
 namespace onnx_mlir {
 namespace tosa {
+
+std::optional<int64_t> getLinearQuantizationAxis(
+    int64_t axis, int64_t rank, ShapedType scaleType) {
+  if (scaleType.getNumElements() == 1 || rank == 0)
+    return 0;
+  // See https://github.com/onnx/onnx/issues/6067
+  if (rank == 1 && axis == 1)
+    return 0;
+  return normalizeONNXAxisValue(axis, rank);
+}
 
 LogicalResult checkStaticTensorShapes(
     Operation *op, PatternRewriter &rewriter) {

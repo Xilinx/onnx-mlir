@@ -13,7 +13,7 @@
     // CHECK-DAG: %[[INPUT_SCALE:.*]] = onnx.Constant dense<5.000000e-01> : tensor<f32>
     // CHECK-DAG: %[[INPUT_ZP:.*]] = onnx.Constant dense<5> : tensor<i8>
 
-    // CHECK: %[[QUANT_INPUT:.*]] = "onnx.QuantizeLinear"(%arg0, %[[INPUT_SCALE]], %[[INPUT_ZP]])
+    // CHECK: %[[QUANT_INPUT:.*]] = onnx.QuantizeLinear(%arg0, %[[INPUT_SCALE]], %[[INPUT_ZP]])
     // CHECK-SAME: tensor<1x3x512x512x!quant.uniform<u8:f32, 5.000000e-01:5>>
 
     // CHECK: %[[CONV:.*]] = "onnx.Conv"(%[[QUANT_INPUT]], %[[WEIGHT_CONST]], %[[BIAS_CONST]])
@@ -23,7 +23,7 @@
     // CHECK-SAME: strides = [4, 4]
     // CHECK-SAME: -> tensor<1x48x128x128x!quant.uniform<u8:f32, 5.000000e-01:5>>
 
-    // CHECK: %[[DEQUANT_OUT:.*]] = "onnx.DequantizeLinear"(%[[CONV]], %[[INPUT_SCALE]], %[[INPUT_ZP]])
+    // CHECK: %[[DEQUANT_OUT:.*]] = onnx.DequantizeLinear(%[[CONV]], %[[INPUT_SCALE]], %[[INPUT_ZP]])
     // CHECK-SAME: tensor<1x48x128x128xf32>
 
     // CHECK: return %[[DEQUANT_OUT]]

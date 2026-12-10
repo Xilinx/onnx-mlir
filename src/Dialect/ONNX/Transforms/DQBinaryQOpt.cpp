@@ -291,7 +291,8 @@ static mlir::LogicalResult tryRemoveQThenDQChain(
 
   // Match direct Q -> DQ
   auto qOp = dqOp.getX().template getDefiningOp<ONNXQuantizeLinearOp>();
-  if (!qOp)
+  if (!qOp || qOp.getPrecision() != onnx::TensorProto::UNDEFINED ||
+      dqOp.getOutputDtype() != onnx::TensorProto::UNDEFINED)
     return failure();
 
   // 1) Axis / block_size must match

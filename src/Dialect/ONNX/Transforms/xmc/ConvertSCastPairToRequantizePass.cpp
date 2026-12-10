@@ -415,7 +415,8 @@ struct ConvertScastAndDQToRequantizePattern
     auto dqResultType = cast<RankedTensorType>(dqOp.getResult().getType());
     auto newDQOp = ONNXDequantizeLinearOp::create(rewriter, dqOp.getLoc(),
         dqResultType, storageScast.getResult(), dqOp.getXScale(),
-        dqOp.getXZeroPoint(), dqOp.getAxisAttr(), dqOp.getBlockSizeAttr());
+        dqOp.getXZeroPoint(), dqOp.getAxisAttr(), dqOp.getBlockSizeAttr(),
+        dqOp.getOutputDtypeAttr());
 
     rewriter.replaceOp(dqOp, newDQOp.getResult());
     if (scast->use_empty())

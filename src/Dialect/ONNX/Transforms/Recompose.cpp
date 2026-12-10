@@ -797,7 +797,7 @@ static bool matchQuantAwareScalarConstant(Value v, double &out) {
   if (matchScalarConstant(v, out))
     return true;
   auto dq = v.getDefiningOp<ONNXDequantizeLinearOp>();
-  if (!dq)
+  if (!dq || dq.getOutputDtype() != onnx::TensorProto::UNDEFINED)
     return false;
   double raw, scale;
   if (!matchScalarConstant(dq.getX(), raw) ||
@@ -822,7 +822,9 @@ struct QuantInfo {
 
 static std::optional<QuantInfo> extractQuantInfo(ONNXQuantizeLinearOp q) {
   double scale;
-  if (!matchScalarConstant(q.getYScale(), scale))
+  if (q.getPrecision() != onnx::TensorProto::UNDEFINED ||
+      !getElementTypeOrSelf(q.getYScale()).isF32() ||
+      !matchScalarConstant(q.getYScale(), scale))
     return std::nullopt;
   double zeroPoint = 0.0;
   Value zp = q.getYZeroPoint();
@@ -2134,9 +2136,23 @@ struct RecomposeQLinearMatMulFromQuantizeLinearPattern
   static bool matchQLinearMatMulPattern(ONNXQuantizeLinearOp op, Value &a,
       Value &aScale, Value &aZeroPoint, Value &b, Value &bScale,
       Value &bZeroPoint, Value &outScale, Value &outZeroPoint) {
+    auto hasSupportedScale = [](Value scale) {
+      Type type = getElementTypeOrSelf(scale);
+      return type.isF32() || type.isF16() || type.isBF16();
+    };
+    auto hasSupportedZeroPoint = [](Value zeroPoint) {
+      Type type = getElementTypeOrSelf(zeroPoint);
+      return type.isInteger(8) || type.isInteger(16) ||
+             isa<Float8E4M3FNType, Float8E4M3FNUZType, Float8E5M2Type,
+                 Float8E5M2FNUZType>(type);
+    };
     Operation *quantizeOp = op.getOperation();
     outScale = op.getYScale();
     outZeroPoint = op.getYZeroPoint();
+    if (op.getPrecision() != onnx::TensorProto::UNDEFINED ||
+        op.getBlockSize() != 0 || !hasSupportedScale(outScale) ||
+        !hasSupportedZeroPoint(outZeroPoint))
+      return false;
     // Matching MatMul.
     Value qlX, matA, matB;
     Operation *matmulOp;
@@ -2148,14 +2164,18 @@ struct RecomposeQLinearMatMulFromQuantizeLinearPattern
     matB = mlir::cast<ONNXMatMulOp>(matmulOp).getB();
     // Matching input A of MatMul.
     auto dlOpA = matA.getDefiningOp<ONNXDequantizeLinearOp>();
-    if (!dlOpA)
+    if (!dlOpA || dlOpA.getOutputDtype() != onnx::TensorProto::UNDEFINED ||
+        dlOpA.getBlockSize() != 0 || !hasSupportedScale(dlOpA.getXScale()) ||
+        !hasSupportedZeroPoint(dlOpA.getXZeroPoint()))
       return false;
     a = dlOpA.getX();
     aScale = dlOpA.getXScale();
     aZeroPoint = dlOpA.getXZeroPoint();
     // Matching input B of MatMul.
     auto dlOpB = matB.getDefiningOp<ONNXDequantizeLinearOp>();
-    if (!dlOpB)
+    if (!dlOpB || dlOpB.getOutputDtype() != onnx::TensorProto::UNDEFINED ||
+        dlOpB.getBlockSize() != 0 || !hasSupportedScale(dlOpB.getXScale()) ||
+        !hasSupportedZeroPoint(dlOpB.getXZeroPoint()))
       return false;
     b = dlOpB.getX();
     bScale = dlOpB.getXScale();

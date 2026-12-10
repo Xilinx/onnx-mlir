@@ -36,7 +36,7 @@ public:
 
     Location loc = op->getLoc();
     MultiDialectBuilder<TosaBuilder, OnnxBuilder> create(rewriter, loc);
-    Value x = op.getX();
+    Value x = adaptor.getX();
 
     auto resultType = dyn_cast_if_present<ShapedType>(
         getTypeConverter()->convertType(op.getResult().getType()));
@@ -47,7 +47,8 @@ public:
 
     auto zeroPoint = adaptor.getXZeroPoint();
     auto zpTy = zeroPoint.getType();
-    if (isa<NoneType>(zpTy)) {
+    if (cast<ShapedType>(x.getType()).getElementType().isInteger(32) ||
+        isa<NoneType>(zpTy)) {
       zeroPoint = {};
     } else if (auto shapedTy = dyn_cast<ShapedType>(zpTy)) {
       if (!shapedTy.hasStaticShape()) {
@@ -64,44 +65,34 @@ public:
           loc, "expected scale to have static shape");
     }
 
-    if (scaleTy.getRank() > 1) {
+    if (op.getBlockSize() != 0 || scaleTy.getRank() > 1) {
       return rewriter.notifyMatchFailure(
           loc, "block quantization is not yet supported");
     }
 
-    int64_t axis = op.getAxis();
-    // See https://github.com/onnx/onnx/issues/6067
-    if (axis == 1 && (resultType.getRank() == 1 || resultType.getRank() == 0))
-      axis = 0;
-    if (resultType.getRank() != 0 &&
-        (axis < -resultType.getRank() || axis >= resultType.getRank())) {
+    auto axis = tosa::getLinearQuantizationAxis(
+        op.getAxis(), resultType.getRank(), scaleTy);
+    if (!axis)
       return rewriter.notifyMatchFailure(loc, "axis is invalid");
-    }
-    if (axis < 0)
-      axis += resultType.getRank();
 
-    // Dequantization formula is (x - zero_point) * scale
-    // Cast into the destination type first
-
-    // Cast the operands of (x - zero_point) to float32 to avoid underflows
+    // Compute (x - zero_point) * scale in f32 before casting to the result
+    // type. A narrow cast before multiplication can overflow before scaling.
     Type arithType = rewriter.getF32Type();
     Value casted = create.onnx.castToNewTensorElementType(x, arithType);
     if (zeroPoint) {
       auto zpConst = tosa::expandShape(
-          rewriter, loc, zeroPoint, axis, resultType.getRank());
+          rewriter, loc, zeroPoint, *axis, resultType.getRank());
       Value zpConstCast =
           create.onnx.castToNewTensorElementType(zpConst, arithType);
       casted = create.onnx.sub(casted, zpConstCast);
     }
     auto scaleFactorConst = tosa::expandShape(
-        rewriter, loc, adaptor.getXScale(), axis, resultType.getRank());
+        rewriter, loc, adaptor.getXScale(), *axis, resultType.getRank());
     Value scaleFactorCast =
         create.onnx.castToNewTensorElementType(scaleFactorConst, arithType);
-    Value mulOp = create.onnx.mul(casted, scaleFactorCast);
-    Value castOp = create.onnx.castToNewTensorElementType(
-        mulOp, resultType.getElementType());
-
-    rewriter.replaceOp(op, castOp);
+    Value mul = create.onnx.mul(casted, scaleFactorCast);
+    rewriter.replaceOp(op, create.onnx.castToNewTensorElementType(
+                               mul, resultType.getElementType()));
     return success();
   }
 };

@@ -46,4 +46,4 @@ module {
 // CONV-LABEL: func.func @test_split_group_conv
 // CONV-NOT: ResultNames
 // CONV: %[[COMBINED:.*]] = "onnx.Concat"{{.*}}ResultNames = ["convolved"]
-// CONV: "onnx.DequantizeLinear"(%[[COMBINED]],
+// CONV: onnx.DequantizeLinear(%[[COMBINED]],

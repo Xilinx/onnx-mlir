@@ -16,6 +16,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "mlir/IR/BuiltinTypeInterfaces.h"
+#include "mlir/IR/OpImplementation.h"
+#include "src/Dialect/ONNX/ElementsAttr/BType.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 #include "llvm/Support/Debug.h"
 
@@ -28,20 +30,6 @@ using namespace onnx_mlir;
 //===----------------------------------------------------------------------===//
 // Support
 //===----------------------------------------------------------------------===//
-
-namespace {
-
-// Returns known length if ty is a non-scalar 1-D vector, otherwise
-// ShapedType::kDynamic.
-int64_t nonScalar1DLen(ShapedType ty) {
-  if (!ty.hasRank() || ty.getRank() != 1 || ty.isDynamicDim(0))
-    return ShapedType::kDynamic;
-  int64_t d = ty.getDimSize(0);
-  return d == 1 ? ShapedType::kDynamic
-                : d; // If dim size is 1 then it's considered a scalar.
-}
-
-} // namespace
 
 namespace onnx_mlir {
 
@@ -66,10 +54,10 @@ LogicalResult ONNXDequantizeLinearOpShapeHelper::computeShape() {
   }
 
   // Get d.
-  int64_t d = nonScalar1DLen(scaleTy);
+  int64_t d = getPerAxisQuantizationParamLength(scaleTy);
   if (d == ShapedType::kDynamic &&
       !isNoneValue(operandAdaptor.getXZeroPoint())) {
-    d = nonScalar1DLen(
+    d = getPerAxisQuantizationParamLength(
         mlir::cast<ShapedType>(operandAdaptor.getXZeroPoint().getType()));
   }
 
@@ -99,26 +87,55 @@ LogicalResult ONNXDequantizeLinearOpShapeHelper::computeShape() {
 
 } // namespace onnx_mlir
 
+void ONNXDequantizeLinearOp::print(OpAsmPrinter &printer) {
+  printLinearQuantizationOp(getOperation(), printer);
+}
+
+ParseResult ONNXDequantizeLinearOp::parse(
+    OpAsmParser &parser, OperationState &result) {
+  return parser.parseGenericOperationAfterOpName(result);
+}
+
 //===----------------------------------------------------------------------===//
 // Verify
 //===----------------------------------------------------------------------===//
+
+static Type inferElementType(ONNXDequantizeLinearOp op) {
+  using DType = onnx::TensorProto;
+  int64_t outputDtype = op.getOutputDtype();
+  if (outputDtype == DType::UNDEFINED) {
+    Type scaleType = getElementTypeOrSelf(op.getXScale());
+    if (isa<Float8E8M0FNUType>(scaleType))
+      return {};
+    return scaleType;
+  }
+  return mlirTypeOfBType(btypeOfOnnxDataType(outputDtype), op.getContext());
+}
 
 LogicalResult ONNXDequantizeLinearOp::verify() {
   if (failed(verifyLinearQuantizationParameterShapes(getOperation(), getX(),
           getXScale(), getXZeroPoint(), getAxis(), getBlockSize())))
     return failure();
 
+  if (getOutputDtype() == onnx::TensorProto::UNDEFINED &&
+      isa<Float8E8M0FNUType>(getElementTypeOrSelf(getXScale())))
+    return emitOpError("E8M0 scales require an explicit output_dtype");
+  if (failed(verifyLinearQuantizationResultElementType(getOperation(),
+          inferElementType(*this), getOutputDtype(),
+          "y must have the same element type as x_scale when output_dtype is "
+          "omitted")))
+    return failure();
+
   Value zero = getXZeroPoint();
   if (!isNoneValue(zero)) {
-    const auto zeroTy = mlir::cast<ShapedType>(zero.getType());
-    // TODO: Add verification of "x_zero_point and x must have same type"
-    // However, some models come with x : i8 and x_zero_point : ui8.
-    //
-    // if (getElementType(getX().getType()) != getElementType(zero.getType()))
-    //   return emitOpError("x and x_zero_point must have the same data type");
+    Type inputType = getElementTypeOrSelf(getX());
+    Type zeroType = getElementTypeOrSelf(zero);
+    // Some imported models use signless i8 for x and ui8 for x_zero_point.
+    if (inputType != zeroType && !isa<quant::QuantizedType>(inputType) &&
+        !(inputType.isInteger(8) && zeroType.isInteger(8)))
+      return emitOpError("x_zero_point must have the same element type as x");
 
-    if (getElementType(zero.getType()).isInteger(32) && zeroTy.hasRank() &&
-        zeroTy.getRank() != 0) {
+    if (getElementType(zero.getType()).isInteger(32)) {
       if (auto values = getElementAttributeFromONNXValue(zero)) {
         WideNum zero = WideNum::widen<BType::INT32>(0);
         if (!ElementsAttrBuilder::allEqual(values, zero))
@@ -134,11 +151,19 @@ LogicalResult ONNXDequantizeLinearOp::verify() {
 // Shape Inference
 //===----------------------------------------------------------------------===//
 
+std::vector<Type> ONNXDequantizeLinearOp::resultTypeInference() {
+  Type elementType = inferElementType(*this);
+  return {elementType ? Type(UnrankedTensorType::get(elementType))
+                      : Type(NoneType::get(getContext()))};
+}
+
 LogicalResult ONNXDequantizeLinearOp::inferShapes(
     std::function<void(Region &)> doShapeInference) {
-  if (!mlir::dyn_cast<RankedTensorType>(getX().getType()))
+  Type elementType = inferElementType(*this);
+  if (!elementType)
+    return emitOpError("cannot infer result element type");
+  if (!isa<RankedTensorType>(getX().getType()))
     return success();
-  Type elementType = mlir::cast<ShapedType>(getY().getType()).getElementType();
   ONNXDequantizeLinearOpShapeHelper shapeHelper(getOperation(), {});
   return shapeHelper.computeShapeAndUpdateType(elementType);
 }

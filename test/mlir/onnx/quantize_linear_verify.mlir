@@ -102,41 +102,41 @@ func.func @DequantizeLinear_unranked(%x: tensor<2x3xi8>, %scale: tensor<*xf32>, 
 
 // -----
 
-func.func @QuantizeLinear_axis(%x: tensor<2x3xf32>, %scale: tensor<3xf32>) -> tensor<2x3xi8> {
+func.func @QuantizeLinear_axis(%x: tensor<2x3xf32>, %scale: tensor<3xf32>) -> tensor<2x3xui8> {
   %none = "onnx.NoValue"() {value} : () -> none
 
   // expected-error @+1 {{'axis' value is 2, accepted range is [-2, 1]}}
-  %y = "onnx.QuantizeLinear"(%x, %scale, %none) {axis = 2 : si64} : (tensor<2x3xf32>, tensor<3xf32>, none) -> tensor<2x3xi8>
-  return %y : tensor<2x3xi8>
+  %y = "onnx.QuantizeLinear"(%x, %scale, %none) {axis = 2 : si64} : (tensor<2x3xf32>, tensor<3xf32>, none) -> tensor<2x3xui8>
+  return %y : tensor<2x3xui8>
 }
 
 // -----
 
-func.func @QuantizeLinear_length(%x: tensor<2x3xf32>, %scale: tensor<4xf32>) -> tensor<2x3xi8> {
+func.func @QuantizeLinear_length(%x: tensor<2x3xf32>, %scale: tensor<4xf32>) -> tensor<2x3xui8> {
   %none = "onnx.NoValue"() {value} : () -> none
 
   // expected-error @+1 {{y_scale and y_zero_point 1-D tensor length must match the input axis dim size}}
-  %y = "onnx.QuantizeLinear"(%x, %scale, %none) {axis = 1 : si64} : (tensor<2x3xf32>, tensor<4xf32>, none) -> tensor<2x3xi8>
-  return %y : tensor<2x3xi8>
+  %y = "onnx.QuantizeLinear"(%x, %scale, %none) {axis = 1 : si64} : (tensor<2x3xf32>, tensor<4xf32>, none) -> tensor<2x3xui8>
+  return %y : tensor<2x3xui8>
 }
 
 // -----
 
-func.func @QuantizeLinear_rank(%x: tensor<2x3xf32>, %scale: tensor<1x2x3xf32>) -> tensor<2x3xi8> {
+func.func @QuantizeLinear_rank(%x: tensor<2x3xf32>, %scale: tensor<1x2x3xf32>) -> tensor<2x3xui8> {
   %none = "onnx.NoValue"() {value} : () -> none
 
   // expected-error @+1 {{y_scale rank needs to be 0, 1 or match x rank}}
-  %y = "onnx.QuantizeLinear"(%x, %scale, %none) {axis = 1 : si64} : (tensor<2x3xf32>, tensor<1x2x3xf32>, none) -> tensor<2x3xi8>
-  return %y : tensor<2x3xi8>
+  %y = "onnx.QuantizeLinear"(%x, %scale, %none) {axis = 1 : si64} : (tensor<2x3xf32>, tensor<1x2x3xf32>, none) -> tensor<2x3xui8>
+  return %y : tensor<2x3xui8>
 }
 
 // -----
 
-func.func @QuantizeLinear_negative_axis(%x: tensor<2x3xf32>, %scale: tensor<3xf32>) -> tensor<2x3xi8> {
+func.func @QuantizeLinear_negative_axis(%x: tensor<2x3xf32>, %scale: tensor<3xf32>) -> tensor<2x3xui8> {
   %none = "onnx.NoValue"() {value} : () -> none
 
-  %y = "onnx.QuantizeLinear"(%x, %scale, %none) {axis = -1 : si64} : (tensor<2x3xf32>, tensor<3xf32>, none) -> tensor<2x3xi8>
-  return %y : tensor<2x3xi8>
+  %y = "onnx.QuantizeLinear"(%x, %scale, %none) {axis = -1 : si64} : (tensor<2x3xf32>, tensor<3xf32>, none) -> tensor<2x3xui8>
+  return %y : tensor<2x3xui8>
 }
 
 // -----
@@ -654,4 +654,54 @@ func.func @QuantizeLinear_partially_dynamic_block_axis_invalid(%x: tensor<5x7xf3
   // expected-error @+1 {{y_scale axis dim size must equal ceil(input axis dim size / block_size)}}
   %y = "onnx.QuantizeLinear"(%x, %scale, %none) {axis = 1 : si64, block_size = 2 : si64} : (tensor<5x7xf32>, tensor<?x3xf32>, none) -> tensor<5x7xui8>
   return %y : tensor<5x7xui8>
+}
+
+// -----
+
+func.func @quantize_output_dtype(%x : tensor<4xf32>, %scale : tensor<f32>, %zp : tensor<ui2>) -> tensor<4xui2> {
+  // expected-error@+1 {{output_dtype must match the result element type}}
+  %q = onnx.QuantizeLinear(%x, %scale, %zp) {output_dtype = 26 : si64} : (tensor<4xf32>, tensor<f32>, tensor<ui2>) -> tensor<4xui2>
+  return %q : tensor<4xui2>
+}
+
+// -----
+
+func.func @quantize_precision(%x : tensor<4xf32>, %scale : tensor<f32>, %zp : tensor<ui2>) -> tensor<4xui2> {
+  %q = onnx.QuantizeLinear(%x, %scale, %zp) {precision = 6 : si64} : (tensor<4xf32>, tensor<f32>, tensor<ui2>) -> tensor<4xui2>
+  return %q : tensor<4xui2>
+}
+
+// -----
+
+func.func @dequantize_e8m0_requires_output_dtype(%x : tensor<4xui2>, %scale : tensor<f8E8M0FNU>) -> tensor<4xf16> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error@+1 {{E8M0 scales require an explicit output_dtype}}
+  %dq = onnx.DequantizeLinear(%x, %scale, %none) : (tensor<4xui2>, tensor<f8E8M0FNU>, none) -> tensor<4xf16>
+  return %dq : tensor<4xf16>
+}
+
+// -----
+
+func.func @dequantize_zero_type(%x : tensor<4xui2>, %scale : tensor<f32>, %zp : tensor<ui4>) -> tensor<4xf32> {
+  // expected-error@+1 {{x_zero_point must have the same element type as x}}
+  %dq = onnx.DequantizeLinear(%x, %scale, %zp) : (tensor<4xui2>, tensor<f32>, tensor<ui4>) -> tensor<4xf32>
+  return %dq : tensor<4xf32>
+}
+
+// -----
+
+func.func @quantize_default_output_dtype(%x: tensor<4xf32>, %scale: tensor<f32>) -> tensor<4xi8> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error@+1 {{y must be uint8 when both output_dtype and y_zero_point are omitted}}
+  %q = onnx.QuantizeLinear(%x, %scale, %none) : (tensor<4xf32>, tensor<f32>, none) -> tensor<4xi8>
+  return %q : tensor<4xi8>
+}
+
+// -----
+
+func.func @dequantize_default_output_dtype(%x: tensor<4xi8>, %scale: tensor<f32>) -> tensor<4xf16> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error@+1 {{y must have the same element type as x_scale when output_dtype is omitted}}
+  %dq = onnx.DequantizeLinear(%x, %scale, %none) : (tensor<4xi8>, tensor<f32>, none) -> tensor<4xf16>
+  return %dq : tensor<4xf16>
 }

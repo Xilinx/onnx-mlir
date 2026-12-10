@@ -190,7 +190,7 @@ func.func @preserve_deferred_dequantized_operand(%runtime: tensor<4xf32>) -> (te
 // CHECK: [[ABSOLUTE:%.+]] = "onnx.Abs"(%[[VALUE]])
 // CHECK: [[SCALE:%.+]] = onnx.Constant dense<1.562500e-02> : tensor<f32>
 // CHECK: [[ZERO:%.+]] = onnx.Constant dense<0> : tensor<i8>
-// CHECK: [[DQ:%.+]] = "onnx.DequantizeLinear"(%[[STORAGE]], [[SCALE]], [[ZERO]]) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4xi8>, tensor<f32>, tensor<i8>) -> tensor<4xf32>
+// CHECK: [[DQ:%.+]] = onnx.DequantizeLinear(%[[STORAGE]], [[SCALE]], [[ZERO]]) : (tensor<4xi8>, tensor<f32>, tensor<i8>) -> tensor<4xf32>
 // CHECK: onnx.Yield [[ABSOLUTE]], [[DQ]] : tensor<4xf32>, tensor<4xf32>
 // CHECK: }) : (tensor<4xi8>, tensor<4xf32>) -> (tensor<4xf32>, tensor<4xf32>)
 // CHECK-NOT: "onnx.Neg"

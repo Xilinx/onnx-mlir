@@ -24,7 +24,7 @@ func.func @mul_q(%arg0: tensor<1x4xf32>) -> tensor<1x4xui8> {
 // Q scale updated from 0.5 to 0.25
 // CHECK-DAG: %[[NEW_S:.*]] = onnx.Constant dense<2.500000e-01> : tensor<f32>
 // CHECK-DAG: %[[ZP:.*]] = onnx.Constant dense<0> : tensor<ui8>
-// CHECK: %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[NEW_S]], %[[ZP]])
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[NEW_S]], %[[ZP]])
 // CHECK-NOT: onnx.Mul
 
 // -----
@@ -43,7 +43,7 @@ func.func @mul_q_const_first(%arg0: tensor<1x4xf32>) -> tensor<1x4xui8> {
   return %q : tensor<1x4xui8>
 }
 // CHECK-DAG: %[[NEW_S:.*]] = onnx.Constant dense<2.500000e-01> : tensor<f32>
-// CHECK: "onnx.QuantizeLinear"(%arg0, %[[NEW_S]],
+// CHECK: onnx.QuantizeLinear(%arg0, %[[NEW_S]],
 // CHECK-NOT: onnx.Mul
 
 // -----
@@ -68,7 +68,7 @@ func.func @dq_mul(%arg0: tensor<1x4xui8>) -> tensor<1x4xf32> {
 // DQ scale updated from 0.5 to 1.0
 // CHECK-DAG: %[[NEW_S:.*]] = onnx.Constant dense<1.000000e+00> : tensor<f32>
 // CHECK-DAG: %[[ZP:.*]] = onnx.Constant dense<0> : tensor<ui8>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%arg0, %[[NEW_S]], %[[ZP]])
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%arg0, %[[NEW_S]], %[[ZP]])
 // CHECK: %[[RELU:.*]] = "onnx.Relu"(%[[DQ]])
 // CHECK: return %[[RELU]]
 // CHECK-NOT: onnx.Mul
@@ -90,7 +90,7 @@ func.func @neg_mul_no_constant(%arg0: tensor<1x4xf32>, %arg1: tensor<1x4xf32>) -
   return %q : tensor<1x4xui8>
 }
 // CHECK: "onnx.Mul"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // -----
 
@@ -106,7 +106,7 @@ func.func @neg_mul_multiple_uses(%arg0: tensor<1x4xf32>) -> (tensor<1x4xui8>, te
   return %q, %mul : tensor<1x4xui8>, tensor<1x4xf32>
 }
 // CHECK: "onnx.Mul"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // -----
 
@@ -122,7 +122,7 @@ func.func @neg_dq_mul_multi_use_dq(%arg0: tensor<1x4xui8>) -> (tensor<1x4xf32>, 
   return %mul, %dq : tensor<1x4xf32>, tensor<1x4xf32>
 }
 // DQ has two users (mul and return), so FoldBinaryIntoDQ should not fire
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Mul"
 
 // -----
@@ -139,7 +139,7 @@ func.func @neg_mul_k_zero_into_q(%arg0: tensor<1x4xf32>) -> tensor<1x4xui8> {
   return %q : tensor<1x4xui8>
 }
 // CHECK: "onnx.Mul"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // DISABLED: tests below require patterns not currently registered in
 // DQBinaryQOptPass (FoldBinaryThroughQDQ, FoldBinaryIntoQ/DQ for Add/Sub/Div).

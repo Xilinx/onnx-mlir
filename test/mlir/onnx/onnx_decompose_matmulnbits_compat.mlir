@@ -11,7 +11,7 @@ func.func @default_midpoint(%arg0: tensor<1x2x16xf32>) -> tensor<1x2x2xf32> {
 }
 // CHECK-LABEL: func.func @default_midpoint(
 // CHECK: onnx.Constant dense<8> : tensor<1x2x1xui8>
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.MatMul"
 // CHECK: return
 
@@ -26,7 +26,7 @@ func.func @none_midpoint(%arg0: tensor<1x2x16xf32>) -> tensor<1x2x2xf32> {
 }
 // CHECK-LABEL: func.func @none_midpoint(
 // CHECK: onnx.Constant dense<8> : tensor<1x2x1xui8>
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.MatMul"
 // CHECK: return
 
@@ -56,7 +56,7 @@ func.func @explicit_midpoint(%arg0: tensor<1x2x16xf32>) -> tensor<1x2x2xf32> {
   return %4 : tensor<1x2x2xf32>
 }
 // CHECK-LABEL: func.func @explicit_midpoint(
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.MatMul"
 // CHECK: return
 
@@ -69,10 +69,10 @@ func.func @prepacked_sm80(%arg0: tensor<1x2x16xf32>) -> tensor<1x2x2xf32> {
   return %2 : tensor<1x2x2xf32>
 }
 // CHECK-LABEL: func.func @prepacked_sm80(
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK-NOT: "onnx.MatMul"
 // CHECK: "onnx.Custom"
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK-NOT: "onnx.MatMul"
 // CHECK: return
 
@@ -84,10 +84,10 @@ func.func @nonconstant_B(%arg0: tensor<1x2x16xf32>, %arg1: tensor<2x1x8xui8>) ->
   return %1 : tensor<1x2x2xf32>
 }
 // CHECK-LABEL: func.func @nonconstant_B(
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK-NOT: "onnx.MatMul"
 // CHECK: "onnx.Custom"
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK-NOT: "onnx.MatMul"
 // CHECK: return
 
@@ -100,10 +100,10 @@ func.func @empty_B(%arg0: tensor<1x2x16xf32>) -> tensor<1x2x2xf32> {
   return %2 : tensor<1x2x2xf32>
 }
 // CHECK-LABEL: func.func @empty_B(
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK-NOT: "onnx.MatMul"
 // CHECK: "onnx.Custom"
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK-NOT: "onnx.MatMul"
 // CHECK: return
 
@@ -118,10 +118,10 @@ func.func @float_zp(%arg0: tensor<1x2x16xf32>) -> tensor<1x2x2xf32> {
   return %4 : tensor<1x2x2xf32>
 }
 // CHECK-LABEL: func.func @float_zp(
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK-NOT: "onnx.MatMul"
 // CHECK: "onnx.Custom"
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK-NOT: "onnx.MatMul"
 // CHECK: return
 
@@ -135,10 +135,10 @@ func.func @dynamic_zp(%arg0: tensor<1x2x16xf32>, %arg1: tensor<2x1xui8>) -> tens
   return %3 : tensor<1x2x2xf32>
 }
 // CHECK-LABEL: func.func @dynamic_zp(
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK-NOT: "onnx.MatMul"
 // CHECK: "onnx.Custom"
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK-NOT: "onnx.MatMul"
 // CHECK: return
 
@@ -151,10 +151,10 @@ func.func @bad_B_shape(%arg0: tensor<1x2x16xf32>) -> tensor<1x2x2xf32> {
   return %2 : tensor<1x2x2xf32>
 }
 // CHECK-LABEL: func.func @bad_B_shape(
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK-NOT: "onnx.MatMul"
 // CHECK: "onnx.Custom"
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK-NOT: "onnx.MatMul"
 // CHECK: return
 

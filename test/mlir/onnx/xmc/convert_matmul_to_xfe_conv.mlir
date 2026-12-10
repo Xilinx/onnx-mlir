@@ -29,7 +29,7 @@ func.func @matmul_to_xfe_conv_quantized(%arg0: tensor<1x64xf32> {onnx.name = "in
 // CHECK-DAG: %[[WEIGHT_SHAPE:.*]] = onnx.Constant dense<[32, 1, 1, 64]>
 // CHECK-DAG: %[[RESHAPE2_SHAPE:.*]] = onnx.Constant dense<[1, 32]>
 
-// CHECK: %[[QUANT_INPUT:.*]] = "onnx.QuantizeLinear"
+// CHECK: %[[QUANT_INPUT:.*]] = onnx.QuantizeLinear
 // CHECK-SAME: tensor<1x64x!quant.uniform<u8:f32, 2.500000e-01>>
 
 // CHECK: %[[RESHAPE1_OUT:.*]] = "onnx.Reshape"(%[[QUANT_INPUT]], %[[RESHAPE1_SHAPE]])
@@ -43,7 +43,7 @@ func.func @matmul_to_xfe_conv_quantized(%arg0: tensor<1x64xf32> {onnx.name = "in
 // CHECK: %[[RESHAPE2_OUT:.*]] = "onnx.Reshape"(%[[XFE_CONV]], %[[RESHAPE2_SHAPE]])
 // CHECK-SAME: tensor<1x32x!quant.uniform<u8:f32, 2.500000e-01>>
 
-// CHECK: %[[DEQUANT_OUT:.*]] = "onnx.DequantizeLinear"(%[[RESHAPE2_OUT]]
+// CHECK: %[[DEQUANT_OUT:.*]] = onnx.DequantizeLinear(%[[RESHAPE2_OUT]]
 // CHECK-SAME: tensor<1x32xf32>
 
 // CHECK-NOT: "onnx.MatMul"

@@ -22,6 +22,7 @@
 #include "mlir/IR/Diagnostics.h"
 #include "mlir/IR/DialectResourceBlobManager.h"
 #include "mlir/IR/IRMapping.h"
+#include "mlir/IR/OpImplementation.h"
 #include "mlir/IR/TypeUtilities.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "llvm/ADT/APFloat.h"
@@ -1620,16 +1621,102 @@ bool isBlockedLinearQuantization(
          hasRankAboveOne(zeroPointType);
 }
 
+SmallVector<StringRef, 5> getIrrelevantLinearQuantizationAttrs(Operation *op) {
+  auto q = dyn_cast<ONNXQuantizeLinearOp>(op);
+  auto dq = dyn_cast<ONNXDequantizeLinearOp>(op);
+  Value scale = q ? q.getYScale() : dq.getXScale();
+  Value zeroPoint = q ? q.getYZeroPoint() : dq.getXZeroPoint();
+  int64_t blockSize = q ? q.getBlockSize() : dq.getBlockSize();
+  auto scaleType = cast<ShapedType>(scale.getType());
+  ShapedType zeroType;
+  if (!isNoneValue(zeroPoint))
+    zeroType = cast<ShapedType>(zeroPoint.getType());
+
+  auto isSingleton = [](ShapedType type) {
+    return type.hasStaticShape() && type.getNumElements() == 1;
+  };
+  auto hasRankAtMostOne = [](ShapedType type) {
+    return type.hasRank() && type.getRank() <= 1;
+  };
+
+  SmallVector<StringRef, 5> attrs;
+  const bool perTensor =
+      isSingleton(scaleType) && (!zeroType || isSingleton(zeroType));
+  const bool scalarOrPerAxis = blockSize == 0 && hasRankAtMostOne(scaleType) &&
+                               (!zeroType || hasRankAtMostOne(zeroType));
+  if (perTensor)
+    attrs.push_back("axis");
+  if (perTensor || scalarOrPerAxis)
+    attrs.push_back("block_size");
+
+  Type resultType = getElementTypeOrSelf(op->getResult(0));
+  Type scaleElementType = scaleType.getElementType();
+  if (q) {
+    auto floatResult = dyn_cast<FloatType>(resultType);
+    if (!floatResult || floatResult.getWidth() != 8)
+      attrs.push_back("saturate");
+    if (q.getPrecision() == mlirTypeToOnnxType(scaleElementType))
+      attrs.push_back("precision");
+  }
+
+  Type defaultResultType =
+      q ? getDefaultQuantizeLinearElementType(zeroPoint) : scaleElementType;
+  int64_t outputDtype = q ? q.getOutputDtype() : dq.getOutputDtype();
+  if (resultType == defaultResultType &&
+      outputDtype == mlirTypeToOnnxType(defaultResultType))
+    attrs.push_back("output_dtype");
+  return attrs;
+}
+
+Type getDefaultQuantizeLinearElementType(Value zeroPoint) {
+  if (!isNoneValue(zeroPoint))
+    return getElementTypeOrSelf(zeroPoint);
+  return IntegerType::get(zeroPoint.getContext(), 8, IntegerType::Unsigned);
+}
+
+LogicalResult verifyLinearQuantizationResultElementType(Operation *op,
+    Type expected, int64_t outputDtype, StringRef defaultTypeDiagnostic) {
+  if (getElementTypeOrSelf(op->getResult(0)) == expected)
+    return success();
+  return op->emitOpError(outputDtype != onnx::TensorProto::UNDEFINED
+                             ? "output_dtype must match the result element type"
+                             : defaultTypeDiagnostic);
+}
+
+void printLinearQuantizationOp(Operation *op, OpAsmPrinter &printer) {
+  auto elided = getIrrelevantLinearQuantizationAttrs(op);
+  auto elideDefault = [&](StringRef name, int64_t value) {
+    auto attr = op->getAttrOfType<IntegerAttr>(name);
+    if (attr && attr.getValue().getSExtValue() == value &&
+        !llvm::is_contained(elided, name))
+      elided.push_back(name);
+  };
+  elideDefault("output_dtype", onnx::TensorProto::UNDEFINED);
+  if (isa<ONNXQuantizeLinearOp>(op)) {
+    elideDefault("precision", onnx::TensorProto::UNDEFINED);
+    elideDefault("saturate", 1);
+  }
+  printer << "(";
+  printer.printOperands(op->getOperands());
+  printer << ")";
+  printer.printOptionalAttrDict(op->getAttrs(), elided);
+  printer << " : ";
+  printer.printFunctionalType(op);
+}
+
+int64_t getPerAxisQuantizationParamLength(ShapedType type) {
+  if (!type.hasRank() || type.getRank() != 1 || type.isDynamicDim(0) ||
+      type.getDimSize(0) == 1)
+    return ShapedType::kDynamic;
+  return type.getDimSize(0);
+}
+
 LogicalResult verifyLinearQuantizationParameterShapes(Operation *op,
     Value input, Value scale, Value zeroPoint, int64_t axis,
     int64_t blockSize) {
-  // Known length if t is a non-scalar 1-D vector, otherwise kDynamic.
-  auto nonScalar1DLen = [](ShapedType t) -> int64_t {
-    if (!t.hasRank() || t.getRank() != 1 || t.isDynamicDim(0) ||
-        t.getDimSize(0) == 1)
-      return ShapedType::kDynamic;
-    return t.getDimSize(0);
-  };
+  if (blockSize < 0)
+    return op->emitOpError(
+        "block_size must be positive for blocked quantization");
   // Use each op's operand names in diagnostics.
   bool isQuantize = isa<ONNXQuantizeLinearOp>(op);
   StringRef scaleName = isQuantize ? "y_scale" : "x_scale";
@@ -1643,10 +1730,12 @@ LogicalResult verifyLinearQuantizationParameterShapes(Operation *op,
            << scaleName << " rank needs to be 0, 1 or match x rank";
 
   ShapedType zeroTy;
-  int64_t len = nonScalar1DLen(scaleTy);
+  int64_t len = getPerAxisQuantizationParamLength(scaleTy);
   if (!isNoneValue(zeroPoint)) {
     zeroTy = mlir::cast<ShapedType>(zeroPoint.getType());
-    // A scalar cannot pair with a non-scalar quantization parameter.
+    // ONNX requires matching shapes. For compatibility with exported models,
+    // allow scalar-like pairs, such as a rank-0 scale and a length-one zero
+    // point.
     if (zeroTy.hasRank() && scaleTy.hasRank() &&
         !(mayBeScalarQuantizationParameter(zeroTy) &&
             mayBeScalarQuantizationParameter(scaleTy)) &&
@@ -1654,7 +1743,7 @@ LogicalResult verifyLinearQuantizationParameterShapes(Operation *op,
       return op->emitOpError()
              << zeroPointName << " must have the same shape as " << scaleName;
     if (len == ShapedType::kDynamic)
-      len = nonScalar1DLen(zeroTy);
+      len = getPerAxisQuantizationParamLength(zeroTy);
   }
 
   if (isBlockedLinearQuantization(scaleTy, blockSize, zeroTy)) {
@@ -2037,6 +2126,11 @@ static bool isQDQWithinRoundTripTolerance(mlir::Type storageElemType,
 
 bool isDequantQuantSame(mlir::ONNXDequantizeLinearOp dqOp,
     mlir::ONNXQuantizeLinearOp qOp, int64_t maxRoundTripDiff) {
+  if (qOp.getPrecision() != onnx::TensorProto::UNDEFINED ||
+      dqOp.getOutputDtype() != onnx::TensorProto::UNDEFINED ||
+      !getElementTypeOrSelf(qOp.getYScale()).isF32() ||
+      !getElementTypeOrSelf(dqOp.getXScale()).isF32())
+    return false;
   // Helper lambda to check if a value is a scalar (rank 0 or shape [1]).
   auto isScalar = [](Value v) -> bool {
     if (!v)

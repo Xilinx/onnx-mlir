@@ -38,14 +38,14 @@ func.func @insert_requantize_different_scale(%arg0: tensor<1x4x4xui8>) -> tensor
   %1   = "onnx.QuantizeLinear"(%0, %s2, %zp2) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4x4xf32>, tensor<f32>, tensor<ui8>) -> tensor<1x4x4xui8>
   return %1 : tensor<1x4x4xui8>
 }
-// CHECK: %[[DQ:.+]] = "onnx.DequantizeLinear"
+// CHECK: %[[DQ:.+]] = onnx.DequantizeLinear
 // CHECK: %[[RQ:.+]] = "onnx.XCOMPILERRequantize"(%[[DQ]])
 // CHECK-SAME: a_scale = [5.000000e-01 : f32]
 // CHECK-SAME: a_zero_point = [10]
 // CHECK-SAME: y_scale = [2.500000e-01 : f32]
 // CHECK-SAME: y_zero_point = [10]
 // CHECK-SAME: (tensor<1x4x4xf32>) -> tensor<1x4x4xf32>
-// CHECK: %[[Q:.+]] = "onnx.QuantizeLinear"(%[[RQ]],
+// CHECK: %[[Q:.+]] = onnx.QuantizeLinear(%[[RQ]],
 
 // -----
 

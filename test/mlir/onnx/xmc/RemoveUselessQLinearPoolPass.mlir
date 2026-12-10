@@ -55,7 +55,7 @@ func.func @noop_quantized_linear_pool(%arg0: tensor<1x3x4x4xf32>) -> (tensor<1x3
   }
 
 // CHECK-NOT: "onnx.MaxPoolSingleOut"
-// CHECK: "onnx.DequantizeLinear"(%2
+// CHECK: onnx.DequantizeLinear(%2
 
 
 // Test quantized MaxPool with different scales in in/out tensors is not removed
@@ -74,5 +74,5 @@ func.func @qscale_qlinear_pool(%arg0: tensor<1x3x4x4xf32>) -> (tensor<1x3x4x4xf3
 
 // CHECK: %[[POOL:.*]] = "onnx.MaxPoolSingleOut"(%2)
 // CHECK-SAME: tensor<1x3x4x4x!quant.uniform<u8:f32, 0.10000000298023223:1>>) -> tensor<1x3x4x4x!quant.uniform<u8:f32, 0.20000000298023224:1>>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[POOL]]
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[POOL]]
 // CHECK: return %[[DQ]] : tensor<1x3x4x4xf32>

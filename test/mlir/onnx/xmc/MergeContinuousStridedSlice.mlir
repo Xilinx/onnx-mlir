@@ -37,14 +37,14 @@
 // CHECK-DAG: %[[SCALE:.*]] = onnx.Constant dense<2.000000e-01> : tensor<f32>
 // CHECK-DAG: %[[ZEROPOINT:.*]] = onnx.Constant dense<1> : tensor<i8>
 // Verify QuantizeLinear produces quantized tensor with scale = %[[SCALE]] and zeropoint = %[[ZEROPOINT]]
-// CHECK: %[[QUANTIZED:.*]] = "onnx.QuantizeLinear"(%arg0, %[[SCALE]], %[[ZEROPOINT]])
+// CHECK: %[[QUANTIZED:.*]] = onnx.QuantizeLinear(%arg0, %[[SCALE]], %[[ZEROPOINT]])
 // CHECK-SAME: tensor<3x4x!quant.uniform<u8:f32, 0.20000000298023224:1>>
 // Verify the merged slice node with inputs: <input to first slice node>, [0,2], [1,3], [0, 1], [1,1]
 // Verify the input and output tensors are quantized types with scale = %[[SCALE]] and zeropoint = %[[ZEROPOINT]]
 // CHECK: %[[MERGED_SLICE:.*]] = "onnx.Slice"(%[[QUANTIZED]], %[[STARTS]], %[[ENDS]], %[[AXES]], %[[STEPS]])
 // CHECK-SAME: (tensor<3x4x!quant.uniform<u8:f32, 0.20000000298023224:1>>, tensor<2xi32>, tensor<2xi32>, tensor<2xi32>, tensor<2xi32>) -> tensor<1x1x!quant.uniform<u8:f32, 0.20000000298023224:1>>
 // Verify DequantizeLinear uses the merged slice output with scale = %[[SCALE]] and zeropoint = %[[ZEROPOINT]]
-// CHECK: "onnx.DequantizeLinear"(%[[MERGED_SLICE]], %[[SCALE]], %[[ZEROPOINT]])
+// CHECK: onnx.DequantizeLinear(%[[MERGED_SLICE]], %[[SCALE]], %[[ZEROPOINT]])
 
 // -----
 
@@ -114,7 +114,7 @@ func.func @merge_slice_chain_with_reshape_branch(%arg0: tensor<4x8xf32>) -> (ten
 // CHECK-DAG: %[[SHAPE:.*]] = onnx.Constant dense<32> : tensor<1xi64>
 
 // Verify QuantizeLinear
-// CHECK: %[[QUANT2:.*]] = "onnx.QuantizeLinear"(%arg0, %[[SCALE2]], %[[ZP2]])
+// CHECK: %[[QUANT2:.*]] = onnx.QuantizeLinear(%arg0, %[[SCALE2]], %[[ZP2]])
 
 // Verify merged slice replaces the chain
 // CHECK: %[[MERGED:.*]] = "onnx.Slice"(%[[QUANT2]], %[[STARTS2]], %[[ENDS2]], %[[AXES2]], %[[STEPS2]])
@@ -125,8 +125,8 @@ func.func @merge_slice_chain_with_reshape_branch(%arg0: tensor<4x8xf32>) -> (ten
 // CHECK-SAME: -> tensor<32x!quant.uniform<u8:f32, 0.10000000149011612>>
 
 // Verify both dequantize operations
-// CHECK: "onnx.DequantizeLinear"(%[[MERGED]], %[[SCALE2]], %[[ZP2]])
-// CHECK: "onnx.DequantizeLinear"(%[[RESHAPED]], %[[SCALE2]], %[[ZP2]])
+// CHECK: onnx.DequantizeLinear(%[[MERGED]], %[[SCALE2]], %[[ZP2]])
+// CHECK: onnx.DequantizeLinear(%[[RESHAPED]], %[[SCALE2]], %[[ZP2]])
 
 // -----
 
@@ -208,7 +208,7 @@ func.func @merge_slice_chain_with_intermediate_branch(%arg0: tensor<16x16xf32>) 
 // CHECK-DAG: %[[SHAPE3:.*]] = onnx.Constant dense<16> : tensor<1xi64>
 
 // Verify QuantizeLinear
-// CHECK: %[[QUANT3:.*]] = "onnx.QuantizeLinear"(%arg0, %[[SCALE3]], %[[ZP3]])
+// CHECK: %[[QUANT3:.*]] = onnx.QuantizeLinear(%arg0, %[[SCALE3]], %[[ZP3]])
 
 // Verify first merged slice (slice0 + slice1 + slice2) produces 4x4 tensor
 // CHECK: %[[MERGED_FIRST:.*]] = "onnx.Slice"(%[[QUANT3]]
@@ -223,8 +223,8 @@ func.func @merge_slice_chain_with_intermediate_branch(%arg0: tensor<16x16xf32>) 
 // CHECK-SAME: -> tensor<16x!quant.uniform<u8:f32, 0.05000000074505806:64>>
 
 // Verify dequantize operations
-// CHECK-DAG: "onnx.DequantizeLinear"(%[[MERGED_SECOND]], %[[SCALE3]], %[[ZP3]])
-// CHECK-DAG: "onnx.DequantizeLinear"(%[[RESHAPED3]], %[[SCALE3]], %[[ZP3]])
+// CHECK-DAG: onnx.DequantizeLinear(%[[MERGED_SECOND]], %[[SCALE3]], %[[ZP3]])
+// CHECK-DAG: onnx.DequantizeLinear(%[[RESHAPED3]], %[[SCALE3]], %[[ZP3]])
 
 // -----
 
@@ -298,7 +298,7 @@ func.func @merge_slice_chain_with_reshape_and_transpose(%arg0: tensor<8x8xf32>) 
 // CHECK-DAG: %[[SHAPE4:.*]] = onnx.Constant dense<4> : tensor<1xi64>
 
 // Verify QuantizeLinear
-// CHECK: %[[QUANT4:.*]] = "onnx.QuantizeLinear"(%arg0, %[[SCALE4]], %[[ZP4]])
+// CHECK: %[[QUANT4:.*]] = onnx.QuantizeLinear(%arg0, %[[SCALE4]], %[[ZP4]])
 
 // Verify merged slice replaces the chain
 // CHECK: %[[MERGED4:.*]] = "onnx.Slice"(%[[QUANT4]], %[[STARTS4]], %[[ENDS4]], %[[AXES4]], %[[STEPS4]])
@@ -313,5 +313,5 @@ func.func @merge_slice_chain_with_reshape_and_transpose(%arg0: tensor<8x8xf32>) 
 // CHECK-SAME: -> tensor<2x2x!quant.uniform<u8:f32, 2.500000e-01:128>>
 
 // Verify dequantize operations
-// CHECK-DAG: "onnx.DequantizeLinear"(%[[RESHAPED4]], %[[SCALE4]], %[[ZP4]])
-// CHECK-DAG: "onnx.DequantizeLinear"(%[[TRANSPOSED4]], %[[SCALE4]], %[[ZP4]])
+// CHECK-DAG: onnx.DequantizeLinear(%[[RESHAPED4]], %[[SCALE4]], %[[ZP4]])
+// CHECK-DAG: onnx.DequantizeLinear(%[[TRANSPOSED4]], %[[SCALE4]], %[[ZP4]])

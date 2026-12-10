@@ -126,7 +126,7 @@ func.func @dynamic(%arg0 : tensor<?xi8>, %arg1 : tensor<f32>, %arg2 : tensor<i8>
 }
 
 // CHECK-LABEL: func.func @dynamic(
-// CHECK: %[[RESULT:.*]] = "onnx.DequantizeLinear"
+// CHECK: %[[RESULT:.*]] = onnx.DequantizeLinear
 // CHECK-NOT: tosa.
 // CHECK: return %[[RESULT]]
 
@@ -138,7 +138,7 @@ func.func @dynamic2(%arg0 : tensor<*xi8>, %arg1 : tensor<f32>, %arg2 : tensor<i8
 }
 
 // CHECK-LABEL: func.func @dynamic2(
-// CHECK: %[[RESULT:.*]] = "onnx.DequantizeLinear"
+// CHECK: %[[RESULT:.*]] = onnx.DequantizeLinear
 // CHECK-NOT: tosa.
 // CHECK: return %[[RESULT]]
 
@@ -150,7 +150,7 @@ func.func @dynamic3(%arg0 : tensor<2x?xi8>, %arg1 : tensor<f32>, %arg2 : tensor<
 }
 
 // CHECK-LABEL: func.func @dynamic3(
-// CHECK: %[[RESULT:.*]] = "onnx.DequantizeLinear"
+// CHECK: %[[RESULT:.*]] = onnx.DequantizeLinear
 // CHECK-NOT: tosa.
 // CHECK: return %[[RESULT]]
 
@@ -163,3 +163,17 @@ func.func @dynamic4(%arg0 : tensor<?xi8>, %arg1 : tensor<f32>, %arg2 : tensor<i8
 
 // CHECK-LABEL: dynamic4
 // CHECK: onnx.DequantizeLinear
+
+// -----
+
+func.func @dequantize_with_output_dtype(%x : tensor<4xi4>, %scale : tensor<f8E8M0FNU>) -> tensor<4xf16> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %dq = onnx.DequantizeLinear(%x, %scale, %none) {output_dtype = 10 : si64} : (tensor<4xi4>, tensor<f8E8M0FNU>, none) -> tensor<4xf16>
+  return %dq : tensor<4xf16>
+}
+// CHECK-LABEL: @dequantize_with_output_dtype
+// CHECK-DAG: %[[SCALE:.*]] = tosa.cast {{.*}} : (tensor<1xf8E8M0FNU>) -> tensor<1xf32>
+// CHECK-DAG: %[[X:.*]] = tosa.cast %arg0 : (tensor<4xi4>) -> tensor<4xf32>
+// CHECK: %[[MUL:.*]] = tosa.mul %[[X]], %[[SCALE]], {{.*}} -> tensor<4xf32>
+// CHECK: %[[RESULT:.*]] = tosa.cast %[[MUL]] : (tensor<4xf32>) -> tensor<4xf16>
+// CHECK: return %[[RESULT]] : tensor<4xf16>

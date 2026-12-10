@@ -21,9 +21,9 @@
 // CHECK:        %[[ZP:.*]] = onnx.Constant dense<10> : tensor<ui16>
 // CHECK:        %[[DQ_SCALE:.*]] = onnx.Constant dense<1.000000e-01> : tensor<f32>
 // CHECK:        %[[NEW_SCALE:.*]] = onnx.Constant dense<9.99999931E-4> : tensor<f32>
-// CHECK:        %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[NEW_SCALE]], %[[ZP]])
+// CHECK:        %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[NEW_SCALE]], %[[ZP]])
 // CHECK-SAME:     : (tensor<10x1xf32>, tensor<f32>, tensor<ui16>) -> tensor<10x1xui16>
-// CHECK:        %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[Q]], %[[DQ_SCALE]], %[[ZP]])
+// CHECK:        %[[DQ:.*]] = onnx.DequantizeLinear(%[[Q]], %[[DQ_SCALE]], %[[ZP]])
 // CHECK-SAME:     : (tensor<10x1xui16>, tensor<f32>, tensor<ui16>) -> tensor<10x1xf32>
 // CHECK:        return %[[DQ]]
 // CHECK-NOT:    "onnx.Mul"
@@ -50,7 +50,7 @@ func.func @caseA_lhsDQ_rhsConst_foldIntoQ(%arg0: tensor<1x4xf32>) -> tensor<1x4x
 // CHECK-LABEL: func.func @caseA_lhsDQ_rhsConst_foldIntoQ
 // CHECK: %[[S:.*]] = onnx.Constant dense<1.000000e-01> : tensor<f32>
 // CHECK: %[[ZP:.*]] = onnx.Constant dense<99> : tensor<i8>
-// CHECK: %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[S]], %[[ZP]])
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[S]], %[[ZP]])
 // CHECK-SAME: : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
 // CHECK: return %[[Q]] : tensor<1x4xi8>
 
@@ -76,7 +76,7 @@ func.func @caseA_rev_rhsDQ_lhsConst_foldIntoQ(%arg0: tensor<1x4xf32>) -> tensor<
 // CHECK-LABEL: func.func @caseA_rev_rhsDQ_lhsConst_foldIntoQ
 // CHECK: %[[S:.*]] = onnx.Constant dense<1.000000e-01> : tensor<f32>
 // CHECK: %[[ZP:.*]] = onnx.Constant dense<99> : tensor<i8>
-// CHECK: %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[S]], %[[ZP]])
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[S]], %[[ZP]])
 // CHECK-SAME: : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
 // CHECK: return %[[Q]] : tensor<1x4xi8>
 
@@ -102,7 +102,7 @@ func.func @caseB_bothDQ_constViaDQ1_foldIntoQ(%arg0: tensor<1x4xf32>) -> tensor<
 // CHECK-LABEL: func.func @caseB_bothDQ_constViaDQ1_foldIntoQ
 // CHECK: %[[S:.*]] = onnx.Constant dense<5.000000e-01> : tensor<f32>
 // CHECK: %[[ZP:.*]] = onnx.Constant dense<100> : tensor<i8>
-// CHECK: %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[S]], %[[ZP]])
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[S]], %[[ZP]])
 // CHECK-SAME: : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
 // CHECK: return %[[Q]] : tensor<1x4xi8>
 
@@ -131,7 +131,7 @@ func.func @caseB_bothDQ_constViaDQ1_foldIntoQ(%arg0: tensor<1x4xf32>) -> tensor<
 // CHECK-LABEL: func.func @caseB_constViaReshape_foldIntoQ
 // CHECK:        %[[SCALE:.*]] = onnx.Constant dense<1.000000e+00> : tensor<f32>
 // CHECK:        %[[ZP:.*]]    = onnx.Constant dense<100> : tensor<i8>
-// CHECK:        %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[SCALE]], %[[ZP]])
+// CHECK:        %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[SCALE]], %[[ZP]])
 // CHECK-SAME:     : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
 // CHECK:        return %[[Q]] : tensor<1x4xi8>
 // CHECK-NOT:    onnx.Add
@@ -165,11 +165,11 @@ func.func @caseB_bothDQ_constViaDQ1_foldIntoQ(%arg0: tensor<1x4xf32>) -> tensor<
 // CHECK: %[[S_DQ:.*]] = onnx.Constant dense<1.000000e-01> : tensor<f32>
 // CHECK: %[[S_Q:.*]]  = onnx.Constant dense<5.000000e-01> : tensor<f32>
 // CHECK: %[[ZP:.*]]   = onnx.Constant dense<0> : tensor<i8>
-// CHECK: %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[S_Q]], %[[ZP]])
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[S_Q]], %[[ZP]])
 // CHECK-SAME: : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
 // CHECK: %[[ABS:.*]] = "onnx.Abs"(%[[Q]])
 // CHECK-SAME: : (tensor<1x4xi8>) -> tensor<1x4xi8>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[Q]], %[[S_DQ]], %[[ZP_NEW]])
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[Q]], %[[S_DQ]], %[[ZP_NEW]])
 // CHECK-SAME: : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
 // CHECK: return %[[DQ]], %[[ABS]] : tensor<1x4xf32>, tensor<1x4xi8>
 
@@ -238,17 +238,17 @@ func.func @test_kval_0_dst_q_mul(%arg0: tensor<10x1xf32>) -> tensor<10x1xf32> {
 // CHECK: %[[S_K:.*]] = onnx.Constant dense<0.00152590231> : tensor<f32>
 // CHECK: %[[ZP_OUT:.*]] = onnx.Constant dense<10> : tensor<ui16>
 // CHECK: %[[S_OUT:.*]] = onnx.Constant dense<1.000000e-01> : tensor<f32>
-// CHECK: %[[DQK:.*]] = "onnx.DequantizeLinear"(%[[ZP0]], %[[S_K]], %[[ZP0]])
+// CHECK: %[[DQK:.*]] = onnx.DequantizeLinear(%[[ZP0]], %[[S_K]], %[[ZP0]])
 // CHECK-SAME: : (tensor<ui16>, tensor<f32>, tensor<ui16>) -> tensor<f32>
-// CHECK: %[[QACT:.*]] = "onnx.QuantizeLinear"(%arg0, %[[S_ACT]], %[[ZP0]])
+// CHECK: %[[QACT:.*]] = onnx.QuantizeLinear(%arg0, %[[S_ACT]], %[[ZP0]])
 // CHECK-SAME: : (tensor<10x1xf32>, tensor<f32>, tensor<ui16>) -> tensor<10x1xui16>
-// CHECK: %[[DQACT:.*]] = "onnx.DequantizeLinear"(%[[QACT]], %[[S_ACT]], %[[ZP0]])
+// CHECK: %[[DQACT:.*]] = onnx.DequantizeLinear(%[[QACT]], %[[S_ACT]], %[[ZP0]])
 // CHECK-SAME: : (tensor<10x1xui16>, tensor<f32>, tensor<ui16>) -> tensor<10x1xf32>
 // CHECK: %[[MUL:.*]] = "onnx.Mul"(%[[DQACT]], %[[DQK]])
 // CHECK-SAME: : (tensor<10x1xf32>, tensor<f32>) -> tensor<10x1xf32>
-// CHECK: %[[QOUT:.*]] = "onnx.QuantizeLinear"(%[[MUL]], %[[S_OUT]], %[[ZP_OUT]])
+// CHECK: %[[QOUT:.*]] = onnx.QuantizeLinear(%[[MUL]], %[[S_OUT]], %[[ZP_OUT]])
 // CHECK-SAME: : (tensor<10x1xf32>, tensor<f32>, tensor<ui16>) -> tensor<10x1xui16>
-// CHECK: %[[DQOUT:.*]] = "onnx.DequantizeLinear"(%[[QOUT]], %[[S_OUT]], %[[ZP_OUT]])
+// CHECK: %[[DQOUT:.*]] = onnx.DequantizeLinear(%[[QOUT]], %[[S_OUT]], %[[ZP_OUT]])
 // CHECK-SAME: : (tensor<10x1xui16>, tensor<f32>, tensor<ui16>) -> tensor<10x1xf32>
 // CHECK: return %[[DQOUT]] : tensor<10x1xf32>
 
@@ -289,11 +289,9 @@ func.func @cleanup_qdq_activation_pair_folded_into_q(%arg0: tensor<4xf32>) -> te
 // CHECK: %[[S_DQ:.*]] = onnx.Constant dense<1.250000e-01> : tensor<f32>
 // CHECK: %[[ZP:.*]]   = onnx.Constant dense<0>            : tensor<i8>
 // CHECK: %[[S_Q:.*]]  = onnx.Constant dense<3.125000e-02> : tensor<f32>
-// CHECK: %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[S_Q]], %[[ZP]])
-// CHECK-SAME: {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64}
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[S_Q]], %[[ZP]])
 // CHECK-SAME: : (tensor<4xf32>, tensor<f32>, tensor<i8>) -> tensor<4xi8>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[Q]], %[[S_DQ]], %[[ZP]])
-// CHECK-SAME: {axis = 1 : si64, block_size = 0 : si64}
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[Q]], %[[S_DQ]], %[[ZP]])
 // CHECK-SAME: : (tensor<4xi8>, tensor<f32>, tensor<i8>) -> tensor<4xf32>
 // CHECK-NOT: "onnx.Add"
 // CHECK-NOT: "onnx.Mul"
@@ -326,9 +324,9 @@ func.func @sub_weight_first_operand_no_fold(%arg0: tensor<1x4xf32>) -> tensor<1x
 }
 
 // CHECK-LABEL: func.func @sub_weight_first_operand_no_fold
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Sub"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // -----
 
@@ -355,9 +353,9 @@ func.func @div_weight_first_operand_no_fold(%arg0: tensor<1x4xf32>) -> tensor<1x
 }
 
 // CHECK-LABEL: func.func @div_weight_first_operand_no_fold
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Div"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // -----
 
@@ -384,9 +382,9 @@ func.func @zp_overflow_ui8(%arg0: tensor<1x4xf32>) -> tensor<1x4xui8> {
 }
 
 // CHECK-LABEL: func.func @zp_overflow_ui8
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Add"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // -----
 
@@ -413,9 +411,9 @@ func.func @zp_underflow_i8(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
 }
 
 // CHECK-LABEL: func.func @zp_underflow_i8
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Sub"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // -----
 
@@ -442,9 +440,9 @@ func.func @mul_by_zero_fold_into_q(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
 }
 
 // CHECK-LABEL: func.func @mul_by_zero_fold_into_q
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Mul"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // -----
 
@@ -471,9 +469,9 @@ func.func @zp_overflow_ui4(%arg0: tensor<1x4xf32>) -> tensor<1x4xui4> {
 }
 
 // CHECK-LABEL: func.func @zp_overflow_ui4
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Add"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // -----
 
@@ -507,10 +505,10 @@ func.func @qdq_weight_sub_first_operand(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8
 }
 
 // CHECK-LABEL: func.func @qdq_weight_sub_first_operand
-// CHECK: "onnx.DequantizeLinear"
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Sub"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // -----
 
@@ -537,9 +535,9 @@ func.func @zp_overflow_i8_add(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
 }
 
 // CHECK-LABEL: func.func @zp_overflow_i8_add
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Add"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // -----
 
@@ -566,9 +564,9 @@ func.func @zp_underflow_i8_sub(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
 }
 
 // CHECK-LABEL: func.func @zp_underflow_i8_sub
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Sub"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // -----
 
@@ -595,9 +593,9 @@ func.func @zp_underflow_ui16_sub(%arg0: tensor<1x4xf32>) -> tensor<1x4xui16> {
 }
 
 // CHECK-LABEL: func.func @zp_underflow_ui16_sub
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Sub"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // -----
 
@@ -624,9 +622,9 @@ func.func @zp_overflow_ui16_add(%arg0: tensor<1x4xf32>) -> tensor<1x4xui16> {
 }
 
 // CHECK-LABEL: func.func @zp_overflow_ui16_add
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Add"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 // -----
 
@@ -650,7 +648,7 @@ func.func @zp_overflow_i16_sub_into_dq(%arg0: tensor<1x4xf32>) -> tensor<1x4xf32
 }
 
 // CHECK-LABEL: func.func @zp_overflow_i16_sub_into_dq
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Sub"
 
 // -----
@@ -680,7 +678,7 @@ func.func @valid_add_no_overflow(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
 // CHECK-LABEL: func.func @valid_add_no_overflow
 // CHECK: %[[S:.*]] = onnx.Constant dense<1.000000e+00> : tensor<f32>
 // CHECK: %[[ZP:.*]] = onnx.Constant dense<50> : tensor<i8>
-// CHECK: %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[S]], %[[ZP]])
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[S]], %[[ZP]])
 // CHECK-SAME: : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
 // CHECK: return %[[Q]] : tensor<1x4xi8>
 // CHECK-NOT: "onnx.Add"
@@ -712,7 +710,7 @@ func.func @valid_sub_no_underflow(%arg0: tensor<1x4xf32>) -> tensor<1x4xui8> {
 // CHECK-LABEL: func.func @valid_sub_no_underflow
 // CHECK: %[[ZP:.*]] = onnx.Constant dense<150> : tensor<ui8>
 // CHECK: %[[S:.*]] = onnx.Constant dense<2.000000e+00> : tensor<f32>
-// CHECK: %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[S]], %[[ZP]])
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[S]], %[[ZP]])
 // CHECK-SAME: : (tensor<1x4xf32>, tensor<f32>, tensor<ui8>) -> tensor<1x4xui8>
 // CHECK: return %[[Q]] : tensor<1x4xui8>
 // CHECK-NOT: "onnx.Sub"
@@ -755,7 +753,7 @@ func.func @qdq_chain_add(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
 // Folding Add into Q: new_zp = dst_zp - k_value / dst_scale = 0 - 10.0 / 1.0 = -10, but uses dst_scale
 // CHECK: %[[NEW_SCALE:.*]] = onnx.Constant dense<1.000000e+00> : tensor<f32>
 // CHECK: %[[NEW_ZP:.*]] = onnx.Constant dense<10> : tensor<i8>
-// CHECK: %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[NEW_SCALE]], %[[NEW_ZP]])
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[NEW_SCALE]], %[[NEW_ZP]])
 // CHECK-SAME: : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
 // CHECK: return %[[Q]] : tensor<1x4xi8>
 // CHECK-NOT: "onnx.Add"
@@ -799,7 +797,7 @@ func.func @qdq_chain_mul(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
 // new_zp = dst_zp (unchanged) = 10
 // CHECK: %[[NEW_ZP:.*]] = onnx.Constant dense<10> : tensor<i8>
 // CHECK: %[[NEW_SCALE:.*]] = onnx.Constant dense<2.000000e-01> : tensor<f32>
-// CHECK: %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[NEW_SCALE]], %[[NEW_ZP]])
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[NEW_SCALE]], %[[NEW_ZP]])
 // CHECK-SAME: : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
 // CHECK: return %[[Q]] : tensor<1x4xi8>
 // CHECK-NOT: "onnx.Mul"
@@ -845,8 +843,8 @@ func.func @qdq_chain_div_into_dq(%arg0: tensor<1x4xf32>) -> tensor<1x4xf32> {
 // CHECK: %[[DQ_SCALE:.*]] = onnx.Constant dense<1.000000e+00> : tensor<f32>
 // CHECK: %[[ZP:.*]] = onnx.Constant dense<0> : tensor<i8>
 // CHECK: %[[Q_SCALE:.*]] = onnx.Constant dense<4.000000e+00> : tensor<f32>
-// CHECK: %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[Q_SCALE]], %[[ZP]])
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[Q]], %[[DQ_SCALE]], %[[ZP]])
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[Q_SCALE]], %[[ZP]])
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[Q]], %[[DQ_SCALE]], %[[ZP]])
 // CHECK-SAME: : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
 // CHECK: return %[[DQ]] : tensor<1x4xf32>
 // CHECK-NOT: "onnx.Div"
@@ -890,7 +888,7 @@ func.func @qdq_chain_sub(%arg0: tensor<1x4xf32>) -> tensor<1x4xui8> {
 // new_zp = dst_zp - round(k_value / dst_scale) = 100 - round(15.0 / 2.0) = 100 - 8 = 92
 // CHECK: %[[NEW_ZP:.*]] = onnx.Constant dense<92> : tensor<ui8>
 // CHECK: %[[NEW_SCALE:.*]] = onnx.Constant dense<2.000000e+00> : tensor<f32>
-// CHECK: %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %[[NEW_SCALE]], %[[NEW_ZP]])
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %[[NEW_SCALE]], %[[NEW_ZP]])
 // CHECK-SAME: : (tensor<1x4xf32>, tensor<f32>, tensor<ui8>) -> tensor<1x4xui8>
 // CHECK: return %[[Q]] : tensor<1x4xui8>
 // CHECK-NOT: "onnx.Sub"
@@ -921,9 +919,9 @@ func.func @div_by_zero_fold_into_dq(%arg0: tensor<1x4xf32>) -> tensor<1x4xf32> {
 }
 
 // CHECK-LABEL: func.func @div_by_zero_fold_into_dq
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Div"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.QuantizeLinear
 
 
 // ============================================================================
@@ -977,6 +975,6 @@ func.func @fold_add_into_dq_moves_name(%arg0: tensor<1x4xi8>) -> (tensor<1x4xf32
 }
 
 // CHECK-LABEL: func.func @fold_add_into_dq_moves_name
-// CHECK:      "onnx.DequantizeLinear"
+// CHECK:      onnx.DequantizeLinear
 // CHECK-SAME:   ResultNames = ["/Add_output_0"]
 // CHECK-NOT:  "onnx.Add"

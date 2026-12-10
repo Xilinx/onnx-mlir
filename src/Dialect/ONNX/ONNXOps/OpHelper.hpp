@@ -469,6 +469,24 @@ mlir::Type convertONNXTypeToMLIRType(
 bool isBlockedLinearQuantization(mlir::ShapedType scaleType, int64_t blockSize,
     mlir::ShapedType zeroPointType = {});
 
+/// Attributes whose defaults preserve the meaning of a QuantizeLinear or
+/// DequantizeLinear operation with its current operand and result types.
+llvm::SmallVector<llvm::StringRef, 5> getIrrelevantLinearQuantizationAttrs(
+    mlir::Operation *op);
+
+mlir::Type getDefaultQuantizeLinearElementType(mlir::Value zeroPoint);
+
+mlir::LogicalResult verifyLinearQuantizationResultElementType(
+    mlir::Operation *op, mlir::Type expected, int64_t outputDtype,
+    llvm::StringRef defaultTypeDiagnostic);
+
+void printLinearQuantizationOp(
+    mlir::Operation *op, mlir::OpAsmPrinter &printer);
+
+/// The static length of a rank-one quantization parameter with length other
+/// than one, or ShapedType::kDynamic otherwise.
+int64_t getPerAxisQuantizationParamLength(mlir::ShapedType type);
+
 /// Verify scale and optional zero-point shapes for linear quantization ops.
 /// Rank-0 and single-element tensors are equivalent scalars. Per-axis
 /// parameter lengths must match the input axis. Blocked quantization (see

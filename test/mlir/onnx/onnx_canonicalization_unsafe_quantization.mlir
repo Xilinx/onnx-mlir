@@ -21,8 +21,8 @@ func.func @test_fuse_add_conv_qdq_null_bias_unsafe_quantization_off(%arg0 : tens
 
 // CHECK-LABEL:  func.func @test_fuse_add_conv_qdq_null_bias_unsafe_quantization_off
 // CHECK:           [[CONV_:%.+]] = "onnx.Conv"({{.*}}, {{.*}}, {{.*}}) {{.*}}: (tensor<1x1x4x4xf32>, tensor<8x1x3x3xf32>, none) -> tensor<{{.*}}>
-// CHECK:           [[Q_:%.+]] = "onnx.QuantizeLinear"([[CONV_]], {{.*}}, {{.*}})
-// CHECK:           [[DQ_:%.+]] = "onnx.DequantizeLinear"([[Q_]], {{.*}}, {{.*}})
+// CHECK:           [[Q_:%.+]] = onnx.QuantizeLinear([[CONV_]], {{.*}}, {{.*}})
+// CHECK:           [[DQ_:%.+]] = onnx.DequantizeLinear([[Q_]], {{.*}}, {{.*}})
 // CHECK:           [[ADD_:%.+]] = "onnx.Add"([[DQ_]], {{.*}})
 // CHECK:           onnx.Return [[ADD_]] : tensor<1x8x4x4xf32>
 
@@ -49,8 +49,8 @@ func.func @test_fuse_add_conv_qdq_zero_bias_unsafe_quantization_off(%arg0 : tens
 
 // CHECK-LABEL:  func.func @test_fuse_add_conv_qdq_zero_bias_unsafe_quantization_off
 // CHECK:           [[CONV_:%.+]] = "onnx.Conv"({{.*}}, {{.*}}, {{.*}}) {{.*}}: (tensor<1x3x4x4xf32>, tensor<3x3x1x1xf32>, tensor<3xf32>) -> tensor<{{.*}}>
-// CHECK:           [[Q_:%.+]] = "onnx.QuantizeLinear"([[CONV_]], {{.*}}, {{.*}})
-// CHECK:           [[DQ_:%.+]] = "onnx.DequantizeLinear"([[Q_]], {{.*}}, {{.*}})
+// CHECK:           [[Q_:%.+]] = onnx.QuantizeLinear([[CONV_]], {{.*}}, {{.*}})
+// CHECK:           [[DQ_:%.+]] = onnx.DequantizeLinear([[Q_]], {{.*}}, {{.*}})
 // CHECK:           [[ADD_:%.+]] = "onnx.Add"([[DQ_]], {{.*}})
 // CHECK:           onnx.Return [[ADD_]] : tensor<1x3x4x4xf32>
 

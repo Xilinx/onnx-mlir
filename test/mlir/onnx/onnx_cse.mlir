@@ -25,7 +25,7 @@ func.func @test_cse_noattrs() -> (tensor<64xf32>, tensor<64xf32>, tensor<64xf32>
   return %3, %4, %5 : tensor<64xf32>, tensor<64xf32>, tensor<64xf32>
 
   // CHECK-LABEL: test_cse_noattrs
-  // CHECK-COUNT-1: [[DQ:%[0-9]+]] = "onnx.DequantizeLinear"
+  // CHECK-COUNT-1: [[DQ:%[0-9]+]] = onnx.DequantizeLinear
   // CHECK-NEXT: return [[DQ]], [[DQ]], [[DQ]]
 }
 
