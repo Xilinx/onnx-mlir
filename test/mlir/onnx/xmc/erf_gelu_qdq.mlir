@@ -7,7 +7,7 @@
 // FOLD: %[[SCALE:.*]] = onnx.Constant dense<4.000000e-02>
 // FOLD: %[[PRODUCT:.*]] = "onnx.Mul"
 // FOLD-NOT: "onnx.Mul"
-// FOLD: "onnx.QuantizeLinear"(%[[PRODUCT]], %[[SCALE]],
+// FOLD: onnx.QuantizeLinear(%[[PRODUCT]], %[[SCALE]],
 // GELU-LABEL: func.func @encoder_gelu
 // GELU-NOT: "onnx.Erf"
 // GELU: "onnx.Gelu"

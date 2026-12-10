@@ -195,9 +195,9 @@ func.func @qdq(%x: tensor<2xi8>) -> tensor<2xi8> {
   return %q : tensor<2xi8>
 }
 // CHECK-LABEL: func.func @qdq(
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: [[R:%[^ ]+]] = "onnx.Mul"
-// CHECK: [[Q:%[^ ]+]] = "onnx.QuantizeLinear"([[R]],
+// CHECK: [[Q:%[^ ]+]] = onnx.QuantizeLinear([[R]],
 // CHECK: return [[Q]]
 
 // -----

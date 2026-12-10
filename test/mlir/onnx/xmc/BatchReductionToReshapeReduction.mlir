@@ -23,8 +23,7 @@ func.func @test_batch_reduction(%arg0: tensor<16x16x300x4xf32>) -> tensor<16x16x
 // CHECK-DAG: %[[AXES:.*]] = onnx.Constant dense<3> : tensor<1xi64>
 
 // Step 1: Quantize input (float -> quantized)
-// CHECK: %[[QUANT:.*]] = "onnx.QuantizeLinear"(%[[ARG0]], %[[SCALE]], %[[ZP]])
-// CHECK-SAME:    {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64}
+// CHECK: %[[QUANT:.*]] = onnx.QuantizeLinear(%[[ARG0]], %[[SCALE]], %[[ZP]])
 // CHECK-SAME:    : (tensor<16x16x300x4xf32>, tensor<f32>, tensor<i8>)
 // CHECK-SAME:    -> tensor<16x16x300x4x!quant.uniform<u8:f32, 0.10000000149011612>>
 
@@ -45,8 +44,7 @@ func.func @test_batch_reduction(%arg0: tensor<16x16x300x4xf32>) -> tensor<16x16x
 // CHECK-SAME:    -> tensor<16x16x300x!quant.uniform<u8:f32, 0.10000000149011612>>
 
 // Step 5: Dequantize final result (quantized -> float)
-// CHECK: %[[DEQUANT:.*]] = "onnx.DequantizeLinear"(%[[POST_RESHAPE]], %[[SCALE]], %[[ZP]])
-// CHECK-SAME:    {axis = 1 : si64, block_size = 0 : si64}
+// CHECK: %[[DEQUANT:.*]] = onnx.DequantizeLinear(%[[POST_RESHAPE]], %[[SCALE]], %[[ZP]])
 // CHECK-SAME:    : (tensor<16x16x300x!quant.uniform<u8:f32, 0.10000000149011612>>, tensor<f32>, tensor<i8>)
 // CHECK-SAME:    -> tensor<16x16x300xf32>
 
@@ -66,9 +64,9 @@ func.func @test_batch_reduction_3d(%arg0: tensor<16x300x4xf32>) -> tensor<16x300
 }
 // CHECK-LABEL: func.func @test_batch_reduction_3d
 // CHECK-NOT: onnx.Reshape
-// CHECK: %[[QUANT:.*]] = "onnx.QuantizeLinear"
+// CHECK: %[[QUANT:.*]] = onnx.QuantizeLinear
 // CHECK: %[[REDUCE:.*]] = "onnx.ReduceSum"(%[[QUANT]]
-// CHECK: %[[DEQUANT:.*]] = "onnx.DequantizeLinear"(%[[REDUCE]]
+// CHECK: %[[DEQUANT:.*]] = onnx.DequantizeLinear(%[[REDUCE]]
 // CHECK: return %[[DEQUANT]]
 
 // -----

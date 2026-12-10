@@ -4994,7 +4994,7 @@ public:
     auto newDQOp = ONNXDequantizeLinearOp::create(rewriter, newLoc,
         op.getType(), newOp.getResult(), commonDQOp.getXScale(),
         commonDQOp.getXZeroPoint(), commonDQOp.getAxisAttr(),
-        commonDQOp.getBlockSizeAttr());
+        commonDQOp.getBlockSizeAttr(), commonDQOp.getOutputDtypeAttr());
 
     rewriter.replaceOp(op, newDQOp.getResult());
     return success();
@@ -5045,7 +5045,7 @@ public:
           dataInputShapedType.clone(quantizedElementType), dataInput,
           quantOp.getYScale(), quantOp.getYZeroPoint(), quantOp.getAxisAttr(),
           quantOp.getBlockSizeAttr(), quantOp.getOutputDtypeAttr(),
-          quantOp.getSaturateAttr());
+          quantOp.getSaturateAttr(), quantOp.getPrecisionAttr());
       mapping.map(dataInput, newQOp.getResult());
     }
 
@@ -6062,6 +6062,31 @@ struct CenteredVariancePattern : public OpRewritePattern<ONNXMaxOp> {
   }
 };
 
+/// Reset attributes that do not affect this Q/DQ operation to their defaults
+template <typename Op>
+struct NormalizeLinearQuantizationAttrs : OpRewritePattern<Op> {
+  using OpRewritePattern<Op>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      Op op, PatternRewriter &rewriter) const override {
+    SmallVector<NamedAttribute, 5> updates;
+    for (StringRef name : getIrrelevantLinearQuantizationAttrs(op)) {
+      int64_t defaultValue = name == "axis" || name == "saturate" ? 1 : 0;
+      auto attr = op->template getAttrOfType<IntegerAttr>(name);
+      if (attr && attr.getValue().getSExtValue() != defaultValue)
+        updates.push_back(rewriter.getNamedAttr(
+            name, rewriter.getIntegerAttr(attr.getType(), defaultValue)));
+    }
+    if (updates.empty())
+      return failure();
+    rewriter.modifyOpInPlace(op, [&]() {
+      for (NamedAttribute attr : updates)
+        op->setAttr(attr.getName(), attr.getValue());
+    });
+    return success();
+  }
+};
+
 } // namespace
 
 // =============================================================================
@@ -6234,6 +6259,11 @@ void ONNXDepthToSpaceOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   results.insert<RemoveDepthToSpaceSpaceToDepthPattern>(context);
   results.insert<DepthToSpaceElementwisePattern>(context);
+}
+
+void ONNXDequantizeLinearOp::getCanonicalizationPatterns(
+    RewritePatternSet &result, MLIRContext *context) {
+  result.add<NormalizeLinearQuantizationAttrs<ONNXDequantizeLinearOp>>(context);
 }
 
 /// on the ONNXDivOp.
@@ -6456,6 +6486,11 @@ void ONNXPadOp::getCanonicalizationPatterns(
   results.insert<MaterializeAbsentPadConstantValuePattern>(context);
   results.insert<FusePadPadPattern>(context);
   results.insert<SlicePadPoisonOptimization>(context);
+}
+
+void ONNXQuantizeLinearOp::getCanonicalizationPatterns(
+    RewritePatternSet &result, MLIRContext *context) {
+  result.add<NormalizeLinearQuantizationAttrs<ONNXQuantizeLinearOp>>(context);
 }
 
 /// on the ONNXReduceL1Op.
@@ -6813,10 +6848,6 @@ void ONNXWhereOp::getCanonicalizationPatterns(
   result.insert<RemoveWhereEqualPattern>(context);
   result.insert<NotWhereOptPattern>(context);
 }
-
-// on the ONNXDequantizeLinearOp.
-void ONNXDequantizeLinearOp::getCanonicalizationPatterns(
-    RewritePatternSet &result, MLIRContext *context) {}
 
 void onnx_mlir::populateQDQDataMovementCanonicalizationPatterns(
     RewritePatternSet &patterns, PatternBenefit benefit) {

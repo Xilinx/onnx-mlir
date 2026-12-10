@@ -15,6 +15,8 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "mlir/IR/OpImplementation.h"
+#include "src/Dialect/ONNX/ElementsAttr/BType.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 
 using namespace mlir;
@@ -39,10 +41,55 @@ LogicalResult ONNXQuantizeLinearOpShapeHelper::computeShape() {
 
 } // namespace onnx_mlir
 
+void ONNXQuantizeLinearOp::print(OpAsmPrinter &printer) {
+  printLinearQuantizationOp(getOperation(), printer);
+}
+
+ParseResult ONNXQuantizeLinearOp::parse(
+    OpAsmParser &parser, OperationState &result) {
+  return parser.parseGenericOperationAfterOpName(result);
+}
+
 //===----------------------------------------------------------------------===//
 // Verify
 //===----------------------------------------------------------------------===//
+static Type inferElementType(ONNXQuantizeLinearOp op) {
+  using DType = onnx::TensorProto;
+  int64_t outputDtype = op.getOutputDtype();
+  if (outputDtype == DType::UNDEFINED) {
+    Type inferred = getDefaultQuantizeLinearElementType(op.getYZeroPoint());
+    Type result = getElementTypeOrSelf(op.getY());
+    // Preserve the declared 8-bit signedness for legacy zero-point operands.
+    if (!isNoneValue(op.getYZeroPoint()) && inferred.isInteger(8) &&
+        result.isInteger(8))
+      return result;
+    return inferred;
+  }
+  return mlirTypeOfBType(btypeOfOnnxDataType(outputDtype), op.getContext());
+}
+
 LogicalResult ONNXQuantizeLinearOp::verify() {
+  if (getSaturate() != 0 && getSaturate() != 1)
+    return emitOpError("saturate must be 0 or 1");
+  Type result = getElementTypeOrSelf(getY());
+  if (!isa<quant::QuantizedType>(result)) {
+    constexpr StringLiteral zeroPointTypeDiagnostic =
+        "y_zero_point must have the same element type as y";
+    StringRef defaultTypeDiagnostic =
+        isNoneValue(getYZeroPoint()) ? "y must be uint8 when both output_dtype "
+                                       "and y_zero_point are omitted"
+                                     : zeroPointTypeDiagnostic;
+    if (failed(verifyLinearQuantizationResultElementType(getOperation(),
+            inferElementType(*this), getOutputDtype(), defaultTypeDiagnostic)))
+      return failure();
+    if (getOutputDtype() != onnx::TensorProto::UNDEFINED &&
+        !isNoneValue(getYZeroPoint())) {
+      Type zeroPointType = getElementTypeOrSelf(getYZeroPoint());
+      if (zeroPointType != result &&
+          !(zeroPointType.isInteger(8) && result.isInteger(8)))
+        return emitOpError(zeroPointTypeDiagnostic);
+    }
+  }
   return verifyLinearQuantizationParameterShapes(getOperation(), getX(),
       getYScale(), getYZeroPoint(), getAxis(), getBlockSize());
 }
@@ -50,32 +97,19 @@ LogicalResult ONNXQuantizeLinearOp::verify() {
 // Shape Inference
 //===----------------------------------------------------------------------===//
 
+std::vector<Type> ONNXQuantizeLinearOp::resultTypeInference() {
+  Type elementType = inferElementType(*this);
+  return {elementType ? Type(UnrankedTensorType::get(elementType))
+                      : Type(NoneType::get(getContext()))};
+}
+
 LogicalResult ONNXQuantizeLinearOp::inferShapes(
     std::function<void(Region &)> doShapeInference) {
-  auto inTy = mlir::dyn_cast<RankedTensorType>(getX().getType());
-  if (!inTy) {
+  Type elementType = inferElementType(*this);
+  if (!elementType)
+    return emitOpError("cannot infer result element type");
+  if (!isa<RankedTensorType>(getX().getType()))
     return success();
-  }
-
-  Type elementType;
-
-  const auto outputDtype =
-      static_cast<onnx::TensorProto_DataType>(getOutputDtype());
-  if (outputDtype != onnx::TensorProto_DataType_UNDEFINED) {
-    // If output type is specified, use it.
-    auto builder = OpBuilder(getContext());
-    elementType = convertONNXTypeToMLIRType(builder, outputDtype);
-  } else {
-    Value zero = getYZeroPoint();
-    if (isNoneValue(zero)) {
-      // If zero point type isn't provided, output type defaults to ui8.
-      elementType = IntegerType::get(getContext(), 8, IntegerType::Unsigned);
-    } else {
-      // If zero point is provided, output type is same as zero point type.
-      elementType = mlir::cast<ShapedType>(zero.getType()).getElementType();
-    }
-  }
-
   ONNXQuantizeLinearOpShapeHelper shapeHelper(getOperation(), {});
   return shapeHelper.computeShapeAndUpdateTypes(elementType);
 }

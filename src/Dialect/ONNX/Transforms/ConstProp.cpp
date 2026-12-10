@@ -2325,6 +2325,17 @@ public:
   }
 };
 
+bool haveMatchingLinearQuantizationParams(
+    ONNXDequantizeLinearOp dq, ONNXQuantizeLinearOp q) {
+  return q.getPrecision() == onnx::TensorProto::UNDEFINED &&
+         dq.getOutputDtype() == onnx::TensorProto::UNDEFINED &&
+         dq.getAxis() == q.getAxis() && dq.getBlockSize() == q.getBlockSize() &&
+         getElementTypeOrSelf(q.getYScale()).isF32() &&
+         dq.getXScale() == q.getYScale() &&
+         dq.getXZeroPoint() == q.getYZeroPoint() &&
+         getElementTypeOrSelf(dq.getX()) == getElementTypeOrSelf(q.getY());
+}
+
 // Q-DQ Removal to enable const-folding through data reformatting ops
 template <typename ONNXOp>
 class RemoveQDQForConst : public OpRewritePattern<ONNXOp> {
@@ -2350,9 +2361,7 @@ public:
       return rewriter.notifyMatchFailure(
           op, "Q not found or has multiple uses");
 
-    if (dqOp.getXScale() != qOp.getYScale() ||
-        dqOp.getXZeroPoint() != qOp.getYZeroPoint() ||
-        getElementTypeOrSelf(dqOp.getX()) != getElementTypeOrSelf(qOp.getY()))
+    if (!haveMatchingLinearQuantizationParams(dqOp, qOp))
       return rewriter.notifyMatchFailure(op, "Q & DQ are not equivalent");
 
     SmallVector<Value> operands = op->getOperands();
@@ -2368,6 +2377,33 @@ public:
     return success();
   }
 };
+
+template <bool Divide, const llvm::fltSemantics &(*Semantics)()>
+WideNum combineAtQuantizationPrecision(WideNum x, WideNum scale) {
+  APFloat lhs(x.dbl);
+  APFloat rhs(scale.dbl);
+  bool losesInfo;
+  constexpr auto rounding = APFloat::rmNearestTiesToEven;
+  lhs.convert(Semantics(), rounding, &losesInfo);
+  rhs.convert(Semantics(), rounding, &losesInfo);
+  if constexpr (Divide)
+    lhs.divide(rhs, rounding);
+  else
+    lhs.multiply(rhs, rounding);
+  return WideNum::fromAPFloat(lhs);
+}
+
+template <bool Divide>
+auto quantizationCombiner(FloatType precision) {
+  if (precision.isF16())
+    return combineAtQuantizationPrecision<Divide, APFloat::IEEEhalf>;
+  if (precision.isBF16())
+    return combineAtQuantizationPrecision<Divide, APFloat::BFloat>;
+  if (precision.isF32())
+    return combineAtQuantizationPrecision<Divide, APFloat::IEEEsingle>;
+  assert(precision.isF64() && "unsupported quantization arithmetic type");
+  return combineAtQuantizationPrecision<Divide, APFloat::IEEEdouble>;
+}
 
 // Fold Const(fp) -> QuantizeLinear into Const(int)
 class ConstFoldQuantizeLinearOnConst
@@ -2385,8 +2421,6 @@ public:
     ElementsAttr xElems = getDenseOrDisposableConstLikeElements(qOp.getX());
     if (!xElems)
       return rewriter.notifyMatchFailure(qOp, "x is not a constant");
-    if (!isa<FloatType>(xElems.getElementType()))
-      return rewriter.notifyMatchFailure(qOp, "x is not floating point");
 
     ElementsAttr scaleElems =
         getDenseOrDisposableConstLikeElements(qOp.getYScale());
@@ -2403,9 +2437,11 @@ public:
             qOp, "y_zero_point is not a constant");
     }
 
-    auto intType = dyn_cast<IntegerType>(getElementTypeOrSelf(qOp.getY()));
-    if (!intType)
-      return rewriter.notifyMatchFailure(qOp, "non-integer output type");
+    Type outputType = getElementTypeOrSelf(qOp.getY());
+    auto intType = dyn_cast<IntegerType>(outputType);
+    auto floatType = dyn_cast<FloatType>(outputType);
+    if (!intType && !isa<Float4E2M1FNType>(outputType))
+      return rewriter.notifyMatchFailure(qOp, "unsupported output type");
 
     auto xType = cast<ShapedType>(qOp.getX().getType());
     if (!xType.hasStaticShape())
@@ -2439,6 +2475,35 @@ public:
             qOp, "unsupported per-axis scale/zp");
     }
 
+    Type precisionType = scaleElems.getElementType();
+    using DType = onnx::TensorProto;
+    switch (qOp.getPrecision()) {
+    case DType::UNDEFINED: {
+      // The ONNX reference uses NumPy promotion for implicit precision.
+      Type inputType = xElems.getElementType();
+      if (inputType.isInteger(32) || precisionType.isInteger(32))
+        precisionType = rewriter.getF64Type();
+      else if (inputType != precisionType &&
+               !(inputType.isBF16() && isa<Float8E8M0FNUType>(precisionType)))
+        precisionType = rewriter.getF32Type();
+      else if (inputType.isBF16())
+        precisionType = inputType;
+      break;
+    }
+    case DType::FLOAT:
+    case DType::FLOAT16:
+    case DType::BFLOAT16:
+    case DType::DOUBLE:
+      precisionType = convertONNXTypeToMLIRType(
+          rewriter, static_cast<DType::DataType>(qOp.getPrecision()));
+      break;
+    default:
+      return rewriter.notifyMatchFailure(qOp, "unsupported division precision");
+    }
+    auto precision = dyn_cast<FloatType>(precisionType);
+    if (!precision || isa<Float8E8M0FNUType>(precision))
+      return rewriter.notifyMatchFailure(qOp, "unsupported division precision");
+
     FloatType f64Type = rewriter.getF64Type();
     OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
 
@@ -2454,36 +2519,32 @@ public:
       return elementsBuilder.reshape(elems, bcastShape);
     };
 
-    ShapedType combinedType = cast<ShapedType>(
-        elementsBuilder.castToFPElementType(xElems, f64Type).getType());
-
-    // scaled = x / scale (both in f64).
+    ShapedType combinedType = xType.clone(f64Type);
     ElementsAttr xF64 = elementsBuilder.castToFPElementType(xElems, f64Type);
     ElementsAttr scaleF64 =
         broadcastToX(elementsBuilder.castToFPElementType(scaleElems, f64Type));
-    ElementsAttr scaled = elementsBuilder.combine(xF64, scaleF64, combinedType,
-        elementwiseBinaryOpCombiner<ONNXDivOp>(f64Type));
+    ElementsAttr scaled = elementsBuilder.combine(
+        xF64, scaleF64, combinedType, quantizationCombiner<true>(precision));
+    if (intType) {
+      scaled = elementsBuilder.transform(scaled, f64Type, [](WideNum x) {
+        APFloat result(x.dbl);
+        result.roundToIntegral(APFloat::rmNearestTiesToEven);
+        return WideNum::fromAPFloat(result);
+      });
+    }
 
-    // shifted = (x / scale) + zero_point
-    ElementsAttr shifted = scaled;
     if (hasZeroPoint) {
       ElementsAttr zpF64 =
           broadcastToX(elementsBuilder.castToFPElementType(zpElems, f64Type));
-      shifted = elementsBuilder.combine(
+      scaled = elementsBuilder.combine(
           scaled, zpF64, combinedType, addCombiner(f64Type));
     }
 
-    ElementsAttr rounded =
-        elementsBuilder.transform(shifted, f64Type, [](WideNum n) {
-          int savedMode = fegetround();
-          fesetround(FE_TONEAREST);
-          double r = std::nearbyint(n.narrow<BType::DOUBLE>());
-          fesetround(savedMode);
-          return WideNum::widen<BType::DOUBLE>(r);
-        });
-
-    ElementsAttr quantized =
-        elementsBuilder.castToIntElementType(rounded, intType, /*round=*/false);
+    ElementsAttr quantized = intType
+                                 ? elementsBuilder.castToIntElementType(
+                                       scaled, intType, /*round=*/false)
+                                 : elementsBuilder.castToFPElementType(
+                                       scaled, floatType, /*saturate=*/true);
 
     rewriter.replaceOp(
         qOp, createReplacingConstantOp(rewriter, qOp.getY(), quantized));
@@ -2631,8 +2692,9 @@ public:
 
     OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
 
-    // Splat x and non-f32 results take the generic path below.
-    if (!xElems.isSplat()) {
+    // NumPy promotes f32 subtraction with an i32 zero point to f64.
+    const bool useF64 = hasZeroPoint && zpElems.getElementType().isInteger(32);
+    if (!xElems.isSplat() && !useF64) {
       if (ElementsAttr dequantized =
               dequantizeDirect(elementsBuilder, xElems, scaleElems, zpElems,
                   axis, RankedTensorType::get(xShape, floatType))) {
@@ -2642,7 +2704,8 @@ public:
       }
     }
 
-    FloatType f64Type = rewriter.getF64Type();
+    FloatType f32Type = rewriter.getF32Type();
+    FloatType computeType = useF64 ? rewriter.getF64Type() : f32Type;
 
     // Reshape a per-axis scale/zp (1-D of length xShape[axis]) so it
     // broadcasts against x's shape; per-tensor (scalar) needs no reshape.
@@ -2656,28 +2719,23 @@ public:
       return elementsBuilder.reshape(elems, bcastShape);
     };
 
-    ShapedType combinedType = cast<ShapedType>(
-        elementsBuilder.castToFPElementType(xElems, f64Type).getType());
-
-    // shifted = x - zero_point (both in f64).
-    ElementsAttr xF64 = elementsBuilder.castToFPElementType(xElems, f64Type);
-    ElementsAttr shifted = xF64;
+    // The reference converts x to f32 and casts to y's type after scaling.
+    ElementsAttr shifted = elementsBuilder.castToFPElementType(xElems, f32Type);
+    shifted = elementsBuilder.castToFPElementType(shifted, computeType);
+    auto combinedType = cast<ShapedType>(shifted.getType());
     if (hasZeroPoint) {
-      ElementsAttr zpF64 =
-          broadcastToX(elementsBuilder.castToFPElementType(zpElems, f64Type));
+      ElementsAttr zp = broadcastToX(
+          elementsBuilder.castToFPElementType(zpElems, computeType));
       shifted = elementsBuilder.combine(
-          xF64, zpF64, combinedType, subCombiner(f64Type));
+          shifted, zp, combinedType, subCombiner(computeType));
     }
 
-    // dequantized = (x - zero_point) * scale (still in f64).
-    ElementsAttr scaleF64 =
-        broadcastToX(elementsBuilder.castToFPElementType(scaleElems, f64Type));
-    ElementsAttr dequantizedF64 = elementsBuilder.combine(shifted, scaleF64,
-        combinedType, elementwiseBinaryOpCombiner<ONNXMulOp>(f64Type));
-
-    // Cast down to the DequantizeLinear result's floating-point type.
+    ElementsAttr scale = broadcastToX(
+        elementsBuilder.castToFPElementType(scaleElems, computeType));
+    ElementsAttr product = elementsBuilder.combine(
+        shifted, scale, combinedType, quantizationCombiner<false>(computeType));
     ElementsAttr dequantized =
-        elementsBuilder.castToFPElementType(dequantizedF64, floatType);
+        elementsBuilder.castToFPElementType(product, floatType);
 
     rewriter.replaceOp(
         dqOp, createReplacingConstantOp(rewriter, dqOp.getY(), dequantized));
@@ -2703,7 +2761,8 @@ private:
           double z = zps.size() == 1 ? zps[0] : zps[c];
           for (int64_t k = 0; k < inner; ++k, ++i) {
             double v = WideNum::widen<XTag>(x[i]).template to<double>(XTag);
-            y[i] = static_cast<float>((v - z) * s);
+            y[i] = (static_cast<float>(v) - static_cast<float>(z)) *
+                   static_cast<float>(s);
           }
         }
       }
@@ -2763,9 +2822,7 @@ public:
     if (!constOp)
       return rewriter.notifyMatchFailure(qOp, "DQ input is not a constant");
 
-    if (dqOp.getXScale() != qOp.getYScale() ||
-        dqOp.getXZeroPoint() != qOp.getYZeroPoint() ||
-        getElementTypeOrSelf(dqOp.getX()) != getElementTypeOrSelf(qOp.getY()))
+    if (!haveMatchingLinearQuantizationParams(dqOp, qOp))
       return rewriter.notifyMatchFailure(qOp, "Q & DQ are not equivalent");
 
     rewriter.replaceOp(qOp, constOp.getResult());
@@ -2809,6 +2866,11 @@ public:
     auto dqInner = qOp.getX().getDefiningOp<ONNXDequantizeLinearOp>();
     if (!dqInner)
       return rewriter.notifyMatchFailure(qOp, "Q input is not a DQ");
+    if (qOp.getPrecision() != onnx::TensorProto::UNDEFINED ||
+        dqInner.getOutputDtype() != onnx::TensorProto::UNDEFINED ||
+        !getElementTypeOrSelf(dqInner.getXScale()).isF32() ||
+        !getElementTypeOrSelf(qOp.getYScale()).isF32())
+      return rewriter.notifyMatchFailure(qOp, "unsupported Q/DQ precision");
 
     auto constOp = dqInner.getX().getDefiningOp<ONNXConstantOp>();
     if (!constOp)
@@ -2841,7 +2903,8 @@ public:
       auto userDQ = dyn_cast<ONNXDequantizeLinearOp>(user);
       if (!userDQ)
         return rewriter.notifyMatchFailure(qOp, "non-DQ user of Q");
-      if (userDQ.getXScale() != qOp.getYScale() ||
+      if (userDQ.getOutputDtype() != onnx::TensorProto::UNDEFINED ||
+          userDQ.getXScale() != qOp.getYScale() ||
           userDQ.getXZeroPoint() != qOp.getYZeroPoint())
         return rewriter.notifyMatchFailure(qOp, "user DQ scale/zp mismatch");
       userDQs.push_back(userDQ);

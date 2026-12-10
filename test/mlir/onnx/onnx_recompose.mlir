@@ -1080,8 +1080,8 @@ func.func @test_hardsigmoid_relu_quant_unsafe_reject(%arg0 : tensor<?x?x3072xf32
 // CHECK-LABEL:  func.func @test_hardsigmoid_relu_quant_unsafe_reject
 // CHECK-NOT:       "onnx.HardSigmoid"
 // CHECK:           "onnx.Relu"
-// CHECK:           "onnx.QuantizeLinear"
-// CHECK:           "onnx.DequantizeLinear"
+// CHECK:           onnx.QuantizeLinear
+// CHECK:           onnx.DequantizeLinear
 // CHECK:           "onnx.Mul"
 }
 
@@ -1237,7 +1237,7 @@ func.func @test_hardswish_from_mul_hardsigmoid_wrong_input(%arg0 : tensor<?x?x30
 // -----
 
 // EPSILON-LABEL: func.func @shared_quantized_epsilon(
-// EPSILON: %[[EPS:[a-zA-Z0-9_]+]] = "onnx.DequantizeLinear"
+// EPSILON: %[[EPS:[a-zA-Z0-9_]+]] = onnx.DequantizeLinear
 // EPSILON: "onnx.LayerNormalization"
 // EPSILON-SAME: epsilon = 0.00512695313 : f32
 // EPSILON: return {{.*}}, %[[EPS]]

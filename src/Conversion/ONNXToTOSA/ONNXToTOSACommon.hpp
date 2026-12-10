@@ -45,6 +45,9 @@ namespace tosa {
 mlir::LogicalResult checkStaticTensorShapes(
     mlir::Operation *op, mlir::PatternRewriter &rewriter);
 
+std::optional<int64_t> getLinearQuantizationAxis(
+    int64_t axis, int64_t rank, mlir::ShapedType scaleType);
+
 /// Require static shapes for the operands that rank broadcasting reshapes.
 mlir::LogicalResult checkStaticRankBroadcast(
     mlir::Operation *op, mlir::PatternRewriter &rewriter);

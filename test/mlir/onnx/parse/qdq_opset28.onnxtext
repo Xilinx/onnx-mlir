@@ -1,0 +1,19 @@
+// RUN: onnx-mlir --useOnnxModelTypes=false --EmitONNXBasic --printIR %s | onnx-mlir-opt --shape-inference | FileCheck %s
+
+<ir_version: 13, opset_import: ["" : 28]>
+qdq (float[4] x, float8e8m0 scale) => (float16[4] y, float6e2m3[4] low, float8e4m3fn[4] fp8) {
+  q = QuantizeLinear<output_dtype = 25, precision = 1>(x, scale)
+  y = DequantizeLinear<output_dtype = 10>(q, scale)
+  low = QuantizeLinear<output_dtype = 27, precision = 1, saturate = 0>(x, scale)
+  fp8 = QuantizeLinear<output_dtype = 17, precision = 1, saturate = 0>(x, scale)
+}
+// CHECK-LABEL: func.func @main_graph
+// CHECK: %[[NONE:.*]] = "onnx.NoValue"
+// CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %arg1, %[[NONE]]) {output_dtype = 25 : si64, precision = 1 : si64}
+// CHECK-SAME: : (tensor<4xf32>, tensor<f8E8M0FNU>, none) -> tensor<4xui2>
+// CHECK: onnx.DequantizeLinear(%[[Q]], %arg1, %[[NONE]]) {output_dtype = 10 : si64}
+// CHECK-SAME: : (tensor<4xui2>, tensor<f8E8M0FNU>, none) -> tensor<4xf16>
+// CHECK: onnx.QuantizeLinear(%arg0, %arg1, %[[NONE]]) {output_dtype = 27 : si64, precision = 1 : si64}
+// CHECK-SAME: : (tensor<4xf32>, tensor<f8E8M0FNU>, none) -> tensor<4xf6E2M3FN>
+// CHECK: onnx.QuantizeLinear(%arg0, %arg1, %[[NONE]]) {output_dtype = 17 : si64, precision = 1 : si64, saturate = 0 : si64}
+// CHECK-SAME: : (tensor<4xf32>, tensor<f8E8M0FNU>, none) -> tensor<4xf8E4M3FN>

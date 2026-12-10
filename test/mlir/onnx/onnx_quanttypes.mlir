@@ -369,5 +369,5 @@ func.func @multiuse_quantizelinear(%arg0: tensor<1x199x63x256xf32>, %arg1: tenso
 // CHECK: [[RELU:%[0-9]+]] = "onnx.Relu"
 // CHECK-SAME: quant.uniform
 // CHECK-SAME: -> tensor<1x199x63x256xf32>
-// CHECK: "onnx.QuantizeLinear"([[RELU]], {{%[0-9]+}}, {{%[0-9]+}})
-// CHECK: "onnx.QuantizeLinear"([[RELU]], {{%[0-9]+}}, {{%[0-9]+}})
+// CHECK: onnx.QuantizeLinear([[RELU]], {{%[0-9]+}}, {{%[0-9]+}})
+// CHECK: onnx.QuantizeLinear([[RELU]], {{%[0-9]+}}, {{%[0-9]+}})

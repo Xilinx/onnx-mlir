@@ -9,13 +9,13 @@
 // RUN: onnx-mlir-opt --onnx-op-transform --split-input-file %s | FileCheck %s --check-prefix=LEGACY
 
 // LEGACY-LABEL: @llnet_decoder1
-// LEGACY-NOT: "onnx.QuantizeLinear"
+// LEGACY-NOT: onnx.QuantizeLinear
 // LEGACY: %[[HSIG:.*]] = "onnx.HardSigmoid"
 // LEGACY: return %[[HSIG]]
 // CHECK-LABEL: @llnet_decoder1
 // CHECK: %[[RELU:.*]] = "onnx.Relu"
-// CHECK: %[[QUANT:.*]] = "onnx.QuantizeLinear"(%[[RELU]],
-// CHECK: %[[DEQUANT:.*]] = "onnx.DequantizeLinear"(%[[QUANT]],
+// CHECK: %[[QUANT:.*]] = onnx.QuantizeLinear(%[[RELU]],
+// CHECK: %[[DEQUANT:.*]] = onnx.DequantizeLinear(%[[QUANT]],
 // CHECK: %[[MUL:.*]] = "onnx.Mul"(%[[DEQUANT]],
 // CHECK: return %[[MUL]]
 func.func @llnet_decoder1(%input: tensor<1x1x1x32xf32>) -> tensor<1x1x1x32xf32> {
@@ -32,13 +32,13 @@ func.func @llnet_decoder1(%input: tensor<1x1x1x32xf32>) -> tensor<1x1x1x32xf32> 
 // -----
 
 // LEGACY-LABEL: @llnet_decoder2
-// LEGACY-NOT: "onnx.QuantizeLinear"
+// LEGACY-NOT: onnx.QuantizeLinear
 // LEGACY: %[[HSIG:.*]] = "onnx.HardSigmoid"
 // LEGACY: return %[[HSIG]]
 // CHECK-LABEL: @llnet_decoder2
 // CHECK: %[[RELU:.*]] = "onnx.Relu"
-// CHECK: %[[QUANT:.*]] = "onnx.QuantizeLinear"(%[[RELU]],
-// CHECK: %[[DEQUANT:.*]] = "onnx.DequantizeLinear"(%[[QUANT]],
+// CHECK: %[[QUANT:.*]] = onnx.QuantizeLinear(%[[RELU]],
+// CHECK: %[[DEQUANT:.*]] = onnx.DequantizeLinear(%[[QUANT]],
 // CHECK: %[[MUL:.*]] = "onnx.Mul"(%[[DEQUANT]],
 // CHECK: return %[[MUL]]
 func.func @llnet_decoder2(%input: tensor<1x1x1x64xf32>) -> tensor<1x1x1x64xf32> {
@@ -55,11 +55,11 @@ func.func @llnet_decoder2(%input: tensor<1x1x1x64xf32>) -> tensor<1x1x1x64xf32> 
 // -----
 
 // LEGACY-LABEL: @requant_after_relu_before_min
-// LEGACY-NOT: "onnx.QuantizeLinear"
+// LEGACY-NOT: onnx.QuantizeLinear
 // LEGACY: %[[HSIG:.*]] = "onnx.HardSigmoid"
 // LEGACY: return %[[HSIG]]
 // CHECK-LABEL: @requant_after_relu_before_min
-// CHECK-NOT: "onnx.QuantizeLinear"
+// CHECK-NOT: onnx.QuantizeLinear
 // CHECK: %[[HSIG:.*]] = "onnx.HardSigmoid"
 // CHECK: return %[[HSIG]]
 func.func @requant_after_relu_before_min(%input: tensor<4xf32>) -> tensor<4xf32> {
@@ -78,11 +78,11 @@ func.func @requant_after_relu_before_min(%input: tensor<4xf32>) -> tensor<4xf32>
 // -----
 
 // LEGACY-LABEL: @requant_after_clip_before_mul
-// LEGACY-NOT: "onnx.QuantizeLinear"
+// LEGACY-NOT: onnx.QuantizeLinear
 // LEGACY: %[[HSIG:.*]] = "onnx.HardSigmoid"
 // LEGACY: return %[[HSIG]]
 // CHECK-LABEL: @requant_after_clip_before_mul
-// CHECK-NOT: "onnx.QuantizeLinear"
+// CHECK-NOT: onnx.QuantizeLinear
 // CHECK: %[[HSIG:.*]] = "onnx.HardSigmoid"
 // CHECK: return %[[HSIG]]
 func.func @requant_after_clip_before_mul(%input: tensor<4xf32>) -> tensor<4xf32> {

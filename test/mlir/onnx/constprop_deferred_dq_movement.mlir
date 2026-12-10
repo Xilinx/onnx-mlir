@@ -27,12 +27,12 @@ func.func @transpose_deferred_dq(%runtime: tensor<2x1xf32>) -> tensor<2x1xf32> {
 // CHECK-SAME: %[[RUNTIME:[^: ]+]]:
 // CHECK: %[[W:.*]] = "onnx.DeferredFoldable"
 // CHECK: %[[T:.*]] = "onnx.Transpose"{{.*}} -> tensor<2x1xi8>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[T]],
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[T]],
 // CHECK: onnx.Yield %[[DQ]]
 // CHECK: "onnx.Add"(%[[W]], %[[RUNTIME]])
 
 // DISABLED-LABEL: func.func @transpose_deferred_dq(
-// DISABLED: %[[DQ:.*]] = "onnx.DequantizeLinear"
+// DISABLED: %[[DQ:.*]] = onnx.DequantizeLinear
 // DISABLED: %[[T:.*]] = "onnx.Transpose"(%[[DQ]])
 // DISABLED: onnx.Yield %[[T]]
 
@@ -47,6 +47,6 @@ func.func @transpose_per_axis_dq() -> tensor<2x1xf32> {
 }
 
 // CHECK-LABEL: func.func @transpose_per_axis_dq(
-// CHECK: %[[D:.*]] = "onnx.DequantizeLinear"
+// CHECK: %[[D:.*]] = onnx.DequantizeLinear
 // CHECK: %[[T:.*]] = "onnx.Transpose"(%[[D]])
 // CHECK: onnx.Yield %[[T]]

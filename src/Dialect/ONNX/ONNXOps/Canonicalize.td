@@ -466,13 +466,13 @@ def FuseAddConvQDQBiasPattern: Pattern<
       (ONNXQuantizeLinearOp:$q
          (ONNXConvOp
             $x, $w, $b, $auto_pad, $dilation, $group, $kernel_shape, $pads, $strides),
-         $q_scale, $q_zp, $q_axis, $q_bs, $odt, $sat),
-      $_, $_, $_, $_),
+         $q_scale, $q_zp, $q_axis, $q_bs, $odt, $sat, $precision),
+      $_, $_, $_, $_, $dq_dtype),
     (ONNXDequantizeLinearOp:$addend_dq
        (ONNXConstantOp:$addend_q $_, $addend_q_attr, $_, $_, $_, $_, $_, $_),
        (ONNXConstantOp:$addend_scale $_, $addend_scale_attr, $_, $_, $_, $_, $_, $_),
        (ONNXConstantOp:$addend_zp $_, $addend_zp_attr, $_, $_, $_, $_, $_, $_),
-       $_, $_)),
+       $_, $_, $_)),
   [(ONNXDequantizeLinearOp
     (ONNXQuantizeLinearOp:$new_q
        (ONNXConvOp
@@ -480,9 +480,9 @@ def FuseAddConvQDQBiasPattern: Pattern<
           // new_b: Expand(Reshape(addend_dq, [1]), [Cout]).
           (buildBroadcastBiasViaReshapeExpand $addend_dq, $w),
           $auto_pad, $dilation, $group, $kernel_shape, $pads, $strides),
-       $q_scale, $q_zp, $q_axis, $q_bs, $odt, $sat,
+       $q_scale, $q_zp, $q_axis, $q_bs, $odt, $sat, $precision,
        (returnType $q)),
-    $q_scale, $q_zp, $q_axis, $q_bs)],
+    $q_scale, $q_zp, $q_axis, $q_bs, $dq_dtype)],
   [(HasShapeAndRank:$res),
    (IsNoneOrEffectivelyZeroBias $b),
    (WeightHasStaticCout $w),

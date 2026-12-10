@@ -153,7 +153,7 @@ version_dict = {
         "CumSum": [14],
         "DeformConv": [22],
         "DepthToSpace": [28],
-        "DequantizeLinear": [21],
+        "DequantizeLinear": [28],
         "Det": [22],
         "DFT": [20, 17],
         "Div": [14],
@@ -232,7 +232,7 @@ version_dict = {
         "Pow": [15],
         "QLinearConv": [10],
         "QLinearMatMul": [21],
-        "QuantizeLinear": [21],
+        "QuantizeLinear": [28],
         "RNN": [22],
         "RandomNormal": [22],
         "RandomNormalLike": [22],
@@ -807,6 +807,8 @@ OpsWithCustomAssemblyFormat = [
     "CastLike",
     "Constant",
     "ConstantOfShape",
+    "DequantizeLinear",
+    "QuantizeLinear",
 ]
 
 # Operations supporting canonicalization (alphabetical order).
@@ -864,6 +866,7 @@ OpsWithCanonicalizer = [
     "Or",
     "Pad",
     "Pow",
+    "QuantizeLinear",
     "ReduceL1",
     "ReduceL2",
     "ReduceMaxV13",
@@ -1190,10 +1193,12 @@ OpsWithResultTypeInference = [
     "CastLike",
     "ConcatFromSequence",
     "ConstantOfShape",
+    "DequantizeLinear",
     "EyeLike",
     "If",
     "LayerNormalization",
     "Loop",
+    "QuantizeLinear",
     "RandomNormal",
     "RandomNormalLike",
     "RandomUniform",
@@ -1763,7 +1768,13 @@ def get_attrs(schema):
         return True, default_value
 
     name_to_type = OrderedDict()
-    for _, attr in sorted(schema.attributes.items()):
+    attribute_names = sorted(schema.attributes)
+    # Keep existing positional QuantizeLinear builder arguments in order.
+    if schema.name == "QuantizeLinear" and "precision" in attribute_names:
+        attribute_names.remove("precision")
+        attribute_names.append("precision")
+    for name in attribute_names:
+        attr = schema.attributes[name]
         if attr.type == OpSchema.AttrType.GRAPH:
             continue
 

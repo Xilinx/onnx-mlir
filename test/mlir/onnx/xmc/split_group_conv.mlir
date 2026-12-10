@@ -50,7 +50,7 @@ module {
 }
 
 // CHECK-LABEL: func.func @test_split_group_conv
-// CHECK-DAG: %[[QUANT_INPUT:.*]] = "onnx.QuantizeLinear"
+// CHECK-DAG: %[[QUANT_INPUT:.*]] = onnx.QuantizeLinear
 // CHECK-DAG: onnx.Constant dense<0>
 // CHECK-DAG: onnx.Constant dense<[1, 8, 32, 32]>
 // CHECK-DAG: onnx.Constant dense<[0, 8, 0, 0]>
@@ -67,7 +67,7 @@ module {
 // CHECK-SAME: tensor<8x!quant.uniform<u32:f32, 0.0010000000474974513>>
 // CHECK: %[[CONCAT:.*]] = "onnx.Concat"(%[[CONV1]], %[[CONV2]])
 // CHECK-SAME: axis = 1 : si64
-// CHECK: "onnx.DequantizeLinear"(%[[CONCAT]]
+// CHECK: onnx.DequantizeLinear(%[[CONCAT]]
 // CHECK: return
 
 // -----

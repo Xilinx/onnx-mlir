@@ -61,7 +61,7 @@ func.func @xfeconv_multi_fanout_output(
 // CHECK-SAME: y_scale = [1.000000e+00 : f32]
 // CHECK-SAME: y_zero_point = [0]
 // CHECK-SAME: -> tensor<1x1x240x32xui8>
-// CHECK: "onnx.DequantizeLinear"(%[[RQ_OUT]]
+// CHECK: onnx.DequantizeLinear(%[[RQ_OUT]]
 // The existing compute-branch XCOMPILERRequantize still consumes %conv
 // and keeps its original (real) a/y attrs.
 // CHECK: "onnx.XCOMPILERRequantize"(%[[CONV]])
@@ -155,7 +155,7 @@ func.func @fused_eltwise_multi_fanout_output(
 // CHECK-SAME: y_scale = [1.000000e+00 : f32]
 // CHECK-SAME: y_zero_point = [0]
 // CHECK-SAME: -> tensor<1x4x4x16xui8>
-// CHECK: "onnx.DequantizeLinear"(%[[RQ_OUT]]
+// CHECK: onnx.DequantizeLinear(%[[RQ_OUT]]
 
 // -----
 
@@ -204,7 +204,7 @@ func.func @depthwise_conv_multi_fanout_output(
 // CHECK-SAME: y_scale = [1.000000e+00 : f32]
 // CHECK-SAME: y_zero_point = [0]
 // CHECK-SAME: -> tensor<1x8x8x16xui8>
-// CHECK: "onnx.DequantizeLinear"(%[[RQ_OUT]]
+// CHECK: onnx.DequantizeLinear(%[[RQ_OUT]]
 
 // -----
 
@@ -244,7 +244,7 @@ func.func @xfeconv_single_use_no_insert(
 // CHECK: "onnx.XFEConv"
 // CHECK-NOT: "onnx.XCOMPILERRequantize"
 // CHECK: quant.scast
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 
 // -----
 
@@ -263,7 +263,7 @@ func.func @no_scast_layer_no_insert(
   return %dq : tensor<1x4x4x16xf32>
 }
 // CHECK-NOT: "onnx.XCOMPILERRequantize"
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 
 // -----
 
@@ -306,6 +306,6 @@ func.func @existing_requantize_producer_no_insert(
 // pass must not insert a third) and the scast still exists, untouched.
 // CHECK: "onnx.XCOMPILERRequantize"
 // CHECK: quant.scast
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.XCOMPILERRequantize"
 // CHECK-NOT: "onnx.XCOMPILERRequantize"

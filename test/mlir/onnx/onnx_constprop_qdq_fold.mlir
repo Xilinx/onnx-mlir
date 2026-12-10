@@ -86,17 +86,17 @@ func.func @fold_q_per_axis() -> tensor<2x2xi8> {
 // -----
 
 // No zero point operand (None). round(2.0/0.5) = 4.
-func.func @fold_q_no_zp() -> tensor<1xi8> {
+func.func @fold_q_no_zp() -> tensor<1xui8> {
   %x = onnx.Constant dense<[2.0]> : tensor<1xf32>
   %scale = onnx.Constant dense<5.000000e-01> : tensor<f32>
   %none = "onnx.NoValue"() {value} : () -> none
-  %q = "onnx.QuantizeLinear"(%x, %scale, %none) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1xf32>, tensor<f32>, none) -> tensor<1xi8>
-  return %q : tensor<1xi8>
+  %q = "onnx.QuantizeLinear"(%x, %scale, %none) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1xf32>, tensor<f32>, none) -> tensor<1xui8>
+  return %q : tensor<1xui8>
 }
 
 // CHECK-LABEL: @fold_q_no_zp
 // CHECK-NOT: onnx.QuantizeLinear
-// CHECK: onnx.Constant dense<4> : tensor<1xi8>
+// CHECK: onnx.Constant dense<4> : tensor<1xui8>
 
 // -----
 
@@ -257,3 +257,67 @@ func.func @fold_compute_before_requantize_into_activation(%act: tensor<3xf32>) -
 // CHECK: onnx.Constant dense<[2, 1, 0]> : tensor<3xui8>
 // CHECK: onnx.DequantizeLinear
 // CHECK: onnx.Mul
+
+// -----
+
+func.func @fold_q_f16_precision_int2() -> tensor<4xi2> {
+  %x = onnx.Constant dense<[0.5001, -0.5001, 100.0, -100.0]> : tensor<4xf32>
+  %scale = onnx.Constant dense<1.0> : tensor<f32>
+  %zp = onnx.Constant dense<1> : tensor<i2>
+  %q = onnx.QuantizeLinear(%x, %scale, %zp) {precision = 10 : si64} : (tensor<4xf32>, tensor<f32>, tensor<i2>) -> tensor<4xi2>
+  return %q : tensor<4xi2>
+}
+// CHECK-LABEL: @fold_q_f16_precision_int2
+// CHECK: onnx.Constant dense<[1, 1, 1, -2]> : tensor<4xi2>
+
+// -----
+
+func.func @fold_q_e8m0_scale_fp6() -> tensor<3xf6E2M3FN> {
+  %x = onnx.Constant dense<[0.75, 100.0, -100.0]> : tensor<3xf32>
+  %scale = onnx.Constant dense<1.0> : tensor<f8E8M0FNU>
+  %none = "onnx.NoValue"() {value} : () -> none
+  %q = onnx.QuantizeLinear(%x, %scale, %none) {output_dtype = 27 : si64, precision = 1 : si64} : (tensor<3xf32>, tensor<f8E8M0FNU>, none) -> tensor<3xf6E2M3FN>
+  return %q : tensor<3xf6E2M3FN>
+}
+// CHECK-LABEL: @fold_q_e8m0_scale_fp6
+// CHECK: onnx.QuantizeLinear{{.*}} -> tensor<3xf6E2M3FN>
+
+// -----
+
+func.func @fold_q_division_tie() -> tensor<ui8> {
+  %x = onnx.Constant dense<45.5> : tensor<f32>
+  %scale = onnx.Constant dense<7.0> : tensor<f32>
+  %none = "onnx.NoValue"() {value} : () -> none
+  %q = onnx.QuantizeLinear(%x, %scale, %none) {precision = 1 : si64} : (tensor<f32>, tensor<f32>, none) -> tensor<ui8>
+  return %q : tensor<ui8>
+}
+
+// CHECK-LABEL: @fold_q_division_tie
+// CHECK: %[[RESULT:.*]] = onnx.Constant dense<6> : tensor<ui8>
+// CHECK-NEXT: return %[[RESULT]] : tensor<ui8>
+
+// -----
+
+func.func @q_mixed() -> tensor<1xui8> {
+  %x = onnx.Constant dense<0.5001> : tensor<1xf32>
+  %s = onnx.Constant dense<1.0> : tensor<f16>
+  %n = "onnx.NoValue"() {value} : () -> none
+  %y = onnx.QuantizeLinear(%x, %s, %n) : (tensor<1xf32>, tensor<f16>, none) -> tensor<1xui8>
+  return %y : tensor<1xui8>
+}
+
+// CHECK-LABEL: @q_mixed
+// CHECK: onnx.Constant dense<1> : tensor<1xui8>
+
+// -----
+
+func.func @dq_wide() -> tensor<1xf16> {
+  %x = onnx.Constant dense<65535> : tensor<1xui16>
+  %s = onnx.Constant dense<0.5> : tensor<f16>
+  %n = "onnx.NoValue"() {value} : () -> none
+  %y = onnx.DequantizeLinear(%x, %s, %n) : (tensor<1xui16>, tensor<f16>, none) -> tensor<1xf16>
+  return %y : tensor<1xf16>
+}
+
+// CHECK-LABEL: @dq_wide
+// CHECK: onnx.Constant dense<3.276800e+04> : tensor<1xf16>

@@ -11,9 +11,9 @@ func.func @duplicate_dqs() -> (tensor<64xf32>, tensor<64xf32>, tensor<64xf32>) {
 }
 
 // CHECK-LABEL: @duplicate_dqs
-// CHECK: [[DQ:%[0-9]+]] = "onnx.DequantizeLinear"
+// CHECK: [[DQ:%[0-9]+]] = onnx.DequantizeLinear
 // CHECK-SAME: onnx_node_name = "a"
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK-NEXT: return [[DQ]], [[DQ]], [[DQ]]
 
 // -----
@@ -30,9 +30,9 @@ func.func @dedup_prefer_output_dq(%arg0: tensor<64xf32>) -> (tensor<64xf32>, ten
 }
 
 // CHECK-LABEL: @dedup_prefer_output_dq
-// CHECK: [[DQ:%.*]] = "onnx.DequantizeLinear"
+// CHECK: [[DQ:%.*]] = onnx.DequantizeLinear
 // CHECK-SAME: onnx_node_name = "b"
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK: [[ADD:%.*]] = "onnx.Add"([[DQ]],
 // CHECK: return [[ADD]], [[DQ]]
 
@@ -50,9 +50,9 @@ func.func @dedup_keep_output_when_first(%arg0: tensor<64xf32>) -> (tensor<64xf32
 }
 
 // CHECK-LABEL: @dedup_keep_output_when_first
-// CHECK: [[DQ:%.*]] = "onnx.DequantizeLinear"
+// CHECK: [[DQ:%.*]] = onnx.DequantizeLinear
 // CHECK-SAME: onnx_node_name = "a"
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK: [[ADD:%.*]] = "onnx.Add"([[DQ]],
 // CHECK: return [[DQ]], [[ADD]]
 
@@ -71,9 +71,9 @@ func.func @dedup_no_output_dqs(%arg0: tensor<64xf32>) -> (tensor<64xf32>, tensor
 }
 
 // CHECK-LABEL: @dedup_no_output_dqs
-// CHECK: [[DQ:%.*]] = "onnx.DequantizeLinear"
+// CHECK: [[DQ:%.*]] = onnx.DequantizeLinear
 // CHECK: onnx_node_name = "a"
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK: [[ADD1:%.*]] = "onnx.Add"([[DQ]],
 // CHECK: [[ADD2:%.*]] = "onnx.Add"([[DQ]],
 // CHECK: return [[ADD1]], [[ADD2]]
@@ -96,9 +96,9 @@ func.func @dedup_three_mixed_output(%arg0: tensor<64xf32>) -> (tensor<64xf32>, t
 }
 
 // CHECK-LABEL: @dedup_three_mixed_output
-// CHECK: [[DQ:%.*]] = "onnx.DequantizeLinear"
+// CHECK: [[DQ:%.*]] = onnx.DequantizeLinear
 // CHECK-SAME: onnx_node_name = "c"
-// CHECK-NOT: "onnx.DequantizeLinear"
+// CHECK-NOT: onnx.DequantizeLinear
 // CHECK: [[ADD1:%.*]] = "onnx.Add"([[DQ]],
 // CHECK: [[ADD2:%.*]] = "onnx.Add"([[DQ]],
 // CHECK: return [[ADD1]], [[ADD2]], [[DQ]]

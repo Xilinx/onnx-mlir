@@ -16,6 +16,7 @@
 #include <mlir/Transforms/GreedyPatternRewriteDriver.h>
 
 #include "ResultNamesUpdater.hpp"
+#include "onnx/onnx_pb.h"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 
 using namespace mlir;
@@ -32,6 +33,14 @@ namespace onnx_mlir {
 namespace {
 template <typename QDQOp>
 std::variant<quant::QuantizedType, StringLiteral> getQuantType(QDQOp op) {
+  if constexpr (std::is_same_v<QDQOp, ONNXQuantizeLinearOp>) {
+    if (op.getPrecision() != onnx::TensorProto::UNDEFINED)
+      return StringLiteral("Explicit quantization precision is not supported");
+  } else {
+    if (op.getOutputDtype() != onnx::TensorProto::UNDEFINED &&
+        getElementTypeOrSelf(op.getXScale()) != getElementTypeOrSelf(op.getY()))
+      return StringLiteral("Mixed dequantization precision is not supported");
+  }
 
   auto scaleOp = op->getOperand(1).template getDefiningOp<ONNXConstantOp>();
   auto zeropointOp = op->getOperand(2).template getDefiningOp<ONNXConstantOp>();
@@ -44,6 +53,10 @@ std::variant<quant::QuantizedType, StringLiteral> getQuantType(QDQOp op) {
       dyn_cast_if_present<DenseIntOrFPElementsAttr>(zeropointOp.getValueAttr());
   if (!scale || !zeropoint)
     return StringLiteral("Scale/Zeropoint not DenseElementsAttr");
+  if (!isa<FloatType>(scale.getElementType()) ||
+      isa<Float8E8M0FNUType>(scale.getElementType()) ||
+      !isa<IntegerType>(zeropoint.getElementType()))
+    return StringLiteral("Scale or zero-point element type not supported");
 
   Value input = op->getOperand(0);
   Value result = op->getResult(0);
@@ -126,6 +139,11 @@ public:
       return rewriter.notifyMatchFailure(
           dqOp, "Cannot convert DQ output to function return");
 
+    auto qTypeErr = getQuantType(dqOp);
+    if (std::holds_alternative<StringLiteral>(qTypeErr))
+      return rewriter.notifyMatchFailure(
+          dqOp, std::get<StringLiteral>(qTypeErr));
+
     // If both terminator and non-terminator users exist, split: clone the
     // DQ for the return branch so the original can be converted to scast
     // for internal (non-terminator) users that should stay quantized.
@@ -135,11 +153,6 @@ public:
         if (use.getOwner()->hasTrait<OpTrait::IsTerminator>())
           use.set(clonedDQ->getResult(0));
     }
-
-    auto qTypeErr = getQuantType(dqOp);
-    if (std::holds_alternative<StringLiteral>(qTypeErr))
-      return rewriter.notifyMatchFailure(
-          dqOp, std::get<StringLiteral>(qTypeErr));
 
     auto qType = std::get<quant::QuantizedType>(qTypeErr);
     auto qTensorType = cast<TensorType>(dqOp.getType()).clone(qType);

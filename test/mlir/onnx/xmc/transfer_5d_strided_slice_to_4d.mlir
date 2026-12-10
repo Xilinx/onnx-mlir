@@ -30,7 +30,7 @@ func.func @test_quantized_5d_slice_to_4d(%arg0: tensor<1x8x16x32x64xf32>) -> ten
   // CHECK-DAG: %[[ZP:.*]] = onnx.Constant dense<0> : tensor<i8>
 
   // Quantize input
-  // CHECK: %[[QUANT_INPUT:.*]] = "onnx.QuantizeLinear"(%arg0, %[[SCALE]], %[[ZP]])
+  // CHECK: %[[QUANT_INPUT:.*]] = onnx.QuantizeLinear(%arg0, %[[SCALE]], %[[ZP]])
   // CHECK-SAME: -> tensor<1x8x16x32x64x!quant.uniform<u8:f32, 0.10000000149011612>>
 
   // Original 5D Slice (should be transformed to 4D)
@@ -47,7 +47,7 @@ func.func @test_quantized_5d_slice_to_4d(%arg0: tensor<1x8x16x32x64xf32>) -> ten
   // CHECK-SAME: -> tensor<1x8x16x10x64x!quant.uniform<u8:f32, 0.10000000149011612>>
 
   // Dequantize output
-  // CHECK: %[[DEQUANT_OUTPUT:.*]] = "onnx.DequantizeLinear"(%[[RESHAPE_OUT]], %[[SCALE]], %[[ZP]])
+  // CHECK: %[[DEQUANT_OUTPUT:.*]] = onnx.DequantizeLinear(%[[RESHAPE_OUT]], %[[SCALE]], %[[ZP]])
   // CHECK-SAME: -> tensor<1x8x16x10x64xf32>
 
   // CHECK: return %[[DEQUANT_OUTPUT]]

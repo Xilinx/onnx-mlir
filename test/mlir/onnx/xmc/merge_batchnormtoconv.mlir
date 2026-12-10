@@ -26,10 +26,10 @@
 
     return %14 : tensor<1x16x2xf32>
   }
-      // CHECK: %[[QUANT:.*]] = "onnx.QuantizeLinear"
+      // CHECK: %[[QUANT:.*]] = onnx.QuantizeLinear
     // CHECK: %[[CONV:.*]] = "onnx.Conv"(%[[QUANT]]
     // CHECK: %[[RESHAPE:.*]] = "onnx.Reshape"(%[[CONV]]
     // CHECK: %[[TRANSPOSE:.*]] = "onnx.Transpose"(%[[RESHAPE]]
     // CHECK-NOT: onnx.BatchNormalization
-    // CHECK: %[[DEQUANT:.*]] = "onnx.DequantizeLinear"(%[[TRANSPOSE]]
+    // CHECK: %[[DEQUANT:.*]] = onnx.DequantizeLinear(%[[TRANSPOSE]]
     // CHECK: return %[[DEQUANT]]

@@ -102,11 +102,11 @@ func.func @recompose_within_qdq_pass(%arg0: tensor<1x72x1x1xi8>) -> tensor<1x72x
   %q  = "onnx.QuantizeLinear"(%c, %s_out, %z_out) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x72x1x1xf32>, tensor<f32>, tensor<i8>) -> tensor<1x72x1x1xi8>
   return %q : tensor<1x72x1x1xi8>
 }
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear
 // CHECK: %[[HSIG:.*]] = "onnx.HardSigmoid"(%[[DQ]])
 // CHECK-SAME: alpha = 2.000000e-01 : f32
 // CHECK-SAME: beta = 5.000000e-01 : f32
-// CHECK: "onnx.QuantizeLinear"(%[[HSIG]]
+// CHECK: onnx.QuantizeLinear(%[[HSIG]]
 // CHECK-NOT: "onnx.Mul"
 // CHECK-NOT: "onnx.Add"
 // CHECK-NOT: "onnx.Clip"

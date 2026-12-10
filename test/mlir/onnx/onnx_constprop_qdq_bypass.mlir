@@ -30,7 +30,7 @@ func.func @transpose_bypass_dq_of_const() -> tensor<2x1xf32> {
 // CHECK-LABEL: @transpose_bypass_dq_of_const
 // CHECK-NOT: onnx.Transpose
 // CHECK: %[[C:.*]] = onnx.Constant dense<{{\[}}[10], [20]]> : tensor<2x1xui8>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[C]],
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[C]],
 // CHECK: return %[[DQ]] : tensor<2x1xf32>
 
 // -----
@@ -53,7 +53,7 @@ func.func @reshape_bypass_dq_of_const() -> tensor<1x4xf32> {
 // CHECK-LABEL: @reshape_bypass_dq_of_const
 // CHECK-NOT: onnx.Reshape
 // CHECK: %[[C:.*]] = onnx.Constant dense<{{\[}}[10, 20, 30, 40]]> : tensor<1x4xui8>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[C]],
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[C]],
 // CHECK: return %[[DQ]] : tensor<1x4xf32>
 
 // -----
@@ -105,7 +105,7 @@ func.func @fold_requantize_on_const() -> tensor<4xf32> {
 // CHECK-LABEL: @fold_requantize_on_const
 // CHECK-NOT: onnx.QuantizeLinear
 // CHECK: %[[C:.*]] = onnx.Constant dense<[20, 30, 40, 50]> : tensor<4xui8>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[C]],
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[C]],
 // CHECK-SAME: (tensor<4xui8>, tensor<f32>, tensor<ui8>) -> tensor<4xf32>
 // CHECK: return %[[DQ]] : tensor<4xf32>
 
@@ -131,7 +131,7 @@ func.func @slice_bypass_dq_of_const() -> tensor<2xf32> {
 // CHECK-LABEL: @slice_bypass_dq_of_const
 // CHECK-NOT: onnx.Slice
 // CHECK: %[[C:.*]] = onnx.Constant dense<[20, 30]> : tensor<2xui8>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[C]],
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[C]],
 // CHECK: return %[[DQ]] : tensor<2xf32>
 
 // -----
@@ -153,7 +153,7 @@ func.func @squeeze_bypass_dq_of_const() -> tensor<3xf32> {
 // CHECK-LABEL: @squeeze_bypass_dq_of_const
 // CHECK-NOT: onnx.Squeeze
 // CHECK: %[[C:.*]] = onnx.Constant dense<[10, 20, 30]> : tensor<3xui8>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[C]],
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[C]],
 // CHECK: return %[[DQ]] : tensor<3xf32>
 
 // -----
@@ -175,7 +175,7 @@ func.func @unsqueeze_bypass_dq_of_const() -> tensor<1x3xf32> {
 // CHECK-LABEL: @unsqueeze_bypass_dq_of_const
 // CHECK-NOT: onnx.Unsqueeze
 // CHECK: %[[C:.*]] = onnx.Constant dense<{{\[}}[10, 20, 30]]> : tensor<1x3xui8>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[C]],
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[C]],
 // CHECK: return %[[DQ]] : tensor<1x3xf32>
 
 // -----
@@ -196,7 +196,7 @@ func.func @transpose_bypass_dq_per_channel_unchanged() -> tensor<2x1xf32> {
 }
 
 // CHECK-LABEL: @transpose_bypass_dq_per_channel_unchanged
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
 // CHECK: "onnx.Transpose"
 
 // -----
@@ -220,9 +220,9 @@ func.func @requantize_same_width_unchanged() -> tensor<3xf32> {
 }
 
 // CHECK-LABEL: @requantize_same_width_unchanged
-// CHECK: "onnx.DequantizeLinear"
-// CHECK: "onnx.QuantizeLinear"
-// CHECK: "onnx.DequantizeLinear"
+// CHECK: onnx.DequantizeLinear
+// CHECK: onnx.QuantizeLinear
+// CHECK: onnx.DequantizeLinear
 
 // -----
 
@@ -244,5 +244,5 @@ func.func @fold_requantize_per_channel_unchanged() -> tensor<2xui16> {
 }
 
 // CHECK-LABEL: @fold_requantize_per_channel_unchanged
-// CHECK: "onnx.DequantizeLinear"
-// CHECK: "onnx.QuantizeLinear"
+// CHECK: onnx.DequantizeLinear
+// CHECK: onnx.QuantizeLinear

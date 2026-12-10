@@ -372,3 +372,15 @@ func.func @fold_weight_and_bias_into_matmul_add(%act: tensor<2x2xf32>) -> tensor
 
 // DISABLED-LABEL: @fold_weight_and_bias_into_matmul_add
 // DISABLED: onnx.DequantizeLinear
+
+// -----
+
+func.func @fold_dq_output_dtype() -> tensor<2xf16> {
+  %x = onnx.Constant dense<[1, -2]> : tensor<2xi2>
+  %scale = onnx.Constant dense<0.501> : tensor<f32>
+  %none = "onnx.NoValue"() {value} : () -> none
+  %dq = onnx.DequantizeLinear(%x, %scale, %none) {output_dtype = 10 : si64} : (tensor<2xi2>, tensor<f32>, none) -> tensor<2xf16>
+  return %dq : tensor<2xf16>
+}
+// WEIGHTS-LABEL: @fold_dq_output_dtype
+// WEIGHTS: onnx.Constant dense<[5.009770e-01, -1.001950e+00]> : tensor<2xf16>

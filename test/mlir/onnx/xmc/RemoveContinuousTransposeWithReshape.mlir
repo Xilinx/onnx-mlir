@@ -20,7 +20,7 @@ func.func @replace_with_reshape(%arg0: tensor<1x3x4x5xf32>) -> (tensor<1x3x20xf3
   }
 // CHECK-NOT: onnx.Transpose
 // CHECK-DAG: [[SHAPE1:%[a-zA-Z0-9_]+]] = onnx.Constant dense<[1, 3, 20]> : tensor<3xi64>
-// CHECK-DAG: [[QUANT1:%[a-zA-Z0-9_]+]] = "onnx.QuantizeLinear"
+// CHECK-DAG: [[QUANT1:%[a-zA-Z0-9_]+]] = onnx.QuantizeLinear
 // CHECK: "onnx.Reshape"([[QUANT1]], [[SHAPE1]])
 // CHECK-NOT: onnx.Transpose
 // CHECK-NOT: onnx.Reshape
@@ -47,8 +47,8 @@ func.func @remove_completely(%arg0: tensor<60x1xf32>) -> (tensor<60x1xf32>) {
   }
 // CHECK-NOT: onnx.Transpose
 // CHECK-NOT: onnx.Reshape
-// CHECK: [[QUANT2:%[a-zA-Z0-9_]+]] = "onnx.QuantizeLinear"
-// CHECK-NEXT: "onnx.DequantizeLinear"([[QUANT2]]
+// CHECK: [[QUANT2:%[a-zA-Z0-9_]+]] = onnx.QuantizeLinear
+// CHECK-NEXT: onnx.DequantizeLinear([[QUANT2]]
 // CHECK: return {{.*}} : tensor<60x1xf32>
 
 // ============================================================================
@@ -72,7 +72,7 @@ func.func @replace_with_reshape_4d_to_3d(%arg0: tensor<2x4x3x5xf32>) -> (tensor<
   }
 // CHECK-NOT: onnx.Transpose
 // CHECK-DAG: [[SHAPE3:%[a-zA-Z0-9_]+]] = onnx.Constant dense<[2, 4, 15]> : tensor<3xi64>
-// CHECK-DAG: [[QUANT3:%[a-zA-Z0-9_]+]] = "onnx.QuantizeLinear"
+// CHECK-DAG: [[QUANT3:%[a-zA-Z0-9_]+]] = onnx.QuantizeLinear
 // CHECK: "onnx.Reshape"([[QUANT3]], [[SHAPE3]])
 // CHECK-NOT: onnx.Transpose
 // CHECK-NOT: onnx.Reshape

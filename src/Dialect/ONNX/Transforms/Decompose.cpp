@@ -1787,14 +1787,15 @@ Value decomposeIntoPhasedConvs(PatternRewriter &rewriter, Location loc,
     RankedTensorType quantOutputType =
         RankedTensorType::get(convOutputType.getShape(), quantElementType);
 
-    auto quantNode =
-        ONNXQuantizeLinearOp::create(rewriter, convtQuantLoc, quantOutputType,
-            conv, convtQuantScale, convtQuantZeroPoint, convtQuantAxis,
-            convtQuantBlockSize, convtQuantOutputDtype, convtQuantSaturate);
+    auto quantNode = ONNXQuantizeLinearOp::create(rewriter, convtQuantLoc,
+        quantOutputType, conv, convtQuantScale, convtQuantZeroPoint,
+        convtQuantAxis, convtQuantBlockSize, convtQuantOutputDtype,
+        convtQuantSaturate, convtQuantOp.getPrecision());
 
     auto dequantNode = ONNXDequantizeLinearOp::create(rewriter, convtDequantLoc,
         dequantOutputType, quantNode, convtDequantScale, convtDequantZeroPoint,
-        convtDequantAxis, convtDequantBlockSize);
+        convtDequantAxis, convtDequantBlockSize,
+        convtDequantOp.getOutputDtype());
     return dequantNode;
   };
 
@@ -1825,7 +1826,8 @@ Value decomposeIntoPhasedConvs(PatternRewriter &rewriter, Location loc,
         RankedTensorType::get(constantType.getShape(), elementType);
 
     return ONNXDequantizeLinearOp::create(rewriter, loc, dqOuputType,
-        constantValue, wtsDqScale, wtsDqZeroPoint, wtsDqAxis, wtsDqBlockSize);
+        constantValue, wtsDqScale, wtsDqZeroPoint, wtsDqAxis, wtsDqBlockSize,
+        wtsDequantOp.getOutputDtype());
   };
   if (numPhases == 1) {
     const std::array<int64_t, 4> convPadsShape = {
@@ -5305,6 +5307,8 @@ struct MicrosoftMatmulNBits : public CustomOpToOnnxOps {
         rewriter, loc, dqType, unpackedB, reshapeScales, unpackedZP);
     dq.setBlockSize(blockSize);
     dq.setAxis(-1);
+    if (dqType.getElementType() != reshapeScalesType.getElementType())
+      dq.setOutputDtype(onnx_mlir::mlirTypeToOnnxType(dqType.getElementType()));
     toCheck.push_back(dq);
 
     // Transpose the dequantized B matrix to the shape: 1 x K x N

@@ -31,15 +31,15 @@ func.func @test_reshape_qdq_requantization(%arg0: tensor<1x8x64xf32>) -> tensor<
 // CHECK-DAG: %[[S2:.*]] = onnx.Constant dense<2.000000e-01>
 // CHECK-DAG: %[[ZP2:.*]] = onnx.Constant dense<5>
 // Q(parent) unchanged: uses s1/zp1
-// CHECK: %[[Q_PARENT:.*]] = "onnx.QuantizeLinear"(%arg0, %[[S1]], %[[ZP1]])
+// CHECK: %[[Q_PARENT:.*]] = onnx.QuantizeLinear(%arg0, %[[S1]], %[[ZP1]])
 // CHECK-SAME: -> tensor<1x8x64xui8>
 // DQ updated: uses s2/zp2 (was s1/zp1)
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[Q_PARENT]], %[[S2]], %[[ZP2]])
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[Q_PARENT]], %[[S2]], %[[ZP2]])
 // CHECK-SAME: -> tensor<1x8x64xf32>
 // CHECK: %[[RESHAPE:.*]] = "onnx.Reshape"(%[[DQ]]
 // CHECK-SAME: -> tensor<1x8x16x4xf32>
 // Q(output) uses s2/zp2
-// CHECK: %[[Q_OUT:.*]] = "onnx.QuantizeLinear"(%[[RESHAPE]], %[[S2]], %[[ZP2]])
+// CHECK: %[[Q_OUT:.*]] = onnx.QuantizeLinear(%[[RESHAPE]], %[[S2]], %[[ZP2]])
 // CHECK-SAME: -> tensor<1x8x16x4xui8>
 
 // -----
@@ -63,13 +63,13 @@ func.func @test_transpose_qdq_requantization(%arg0: tensor<1x8x16x4xf32>) -> ten
 // CHECK-DAG: %[[S1:.*]] = onnx.Constant dense<1.000000e-01>
 // CHECK-DAG: %[[S2:.*]] = onnx.Constant dense<2.000000e-01>
 // CHECK-DAG: %[[ZP2:.*]] = onnx.Constant dense<5>
-// CHECK: %[[Q_PARENT:.*]] = "onnx.QuantizeLinear"(%arg0, %[[S1]]
+// CHECK: %[[Q_PARENT:.*]] = onnx.QuantizeLinear(%arg0, %[[S1]]
 // CHECK-SAME: -> tensor<1x8x16x4xui8>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[Q_PARENT]], %[[S2]], %[[ZP2]])
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[Q_PARENT]], %[[S2]], %[[ZP2]])
 // CHECK-SAME: -> tensor<1x8x16x4xf32>
 // CHECK: %[[TRANSPOSE:.*]] = "onnx.Transpose"(%[[DQ]])
 // CHECK-SAME: -> tensor<1x8x4x16xf32>
-// CHECK: %[[Q_OUT:.*]] = "onnx.QuantizeLinear"(%[[TRANSPOSE]], %[[S2]], %[[ZP2]])
+// CHECK: %[[Q_OUT:.*]] = onnx.QuantizeLinear(%[[TRANSPOSE]], %[[S2]], %[[ZP2]])
 // CHECK-SAME: -> tensor<1x8x4x16xui8>
 
 // -----
@@ -92,13 +92,13 @@ func.func @test_no_qdq_requantization(%arg0: tensor<1x8x64xf32>) -> tensor<1x8x1
 // CHECK-DAG: %[[SCALE:.*]] = onnx.Constant dense<1.000000e-01>
 // CHECK-DAG: %[[ZP:.*]] = onnx.Constant dense<0>
 // Same scale/zp everywhere - no modification
-// CHECK: %[[Q_PARENT:.*]] = "onnx.QuantizeLinear"(%arg0, %[[SCALE]], %[[ZP]])
+// CHECK: %[[Q_PARENT:.*]] = onnx.QuantizeLinear(%arg0, %[[SCALE]], %[[ZP]])
 // CHECK-SAME: -> tensor<1x8x64xui8>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[Q_PARENT]], %[[SCALE]], %[[ZP]])
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[Q_PARENT]], %[[SCALE]], %[[ZP]])
 // CHECK-SAME: -> tensor<1x8x64xf32>
 // CHECK: %[[RESHAPE:.*]] = "onnx.Reshape"(%[[DQ]]
 // CHECK-SAME: -> tensor<1x8x16x4xf32>
-// CHECK: %[[Q_OUT:.*]] = "onnx.QuantizeLinear"(%[[RESHAPE]], %[[SCALE]], %[[ZP]])
+// CHECK: %[[Q_OUT:.*]] = onnx.QuantizeLinear(%[[RESHAPE]], %[[SCALE]], %[[ZP]])
 // CHECK-SAME: -> tensor<1x8x16x4xui8>
 
 // -----
@@ -128,14 +128,14 @@ func.func @test_slice_qdq_requantization(%arg0: tensor<1x8x64xf32>) -> tensor<1x
 // CHECK-DAG: %[[S2:.*]] = onnx.Constant dense<2.000000e-01>
 // CHECK-DAG: %[[ZP2:.*]] = onnx.Constant dense<5>
 // Q(parent) unchanged
-// CHECK: %[[Q_PARENT:.*]] = "onnx.QuantizeLinear"(%arg0, %[[S1]], %[[ZP1]])
+// CHECK: %[[Q_PARENT:.*]] = onnx.QuantizeLinear(%arg0, %[[S1]], %[[ZP1]])
 // CHECK-SAME: -> tensor<1x8x64xui8>
 // DQ updated to use s2/zp2
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[Q_PARENT]], %[[S2]], %[[ZP2]])
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[Q_PARENT]], %[[S2]], %[[ZP2]])
 // CHECK-SAME: -> tensor<1x8x64xf32>
 // CHECK: %[[SLICE:.*]] = "onnx.Slice"(%[[DQ]]
 // CHECK-SAME: -> tensor<1x4x64xf32>
-// CHECK: %[[Q_OUT:.*]] = "onnx.QuantizeLinear"(%[[SLICE]], %[[S2]], %[[ZP2]])
+// CHECK: %[[Q_OUT:.*]] = onnx.QuantizeLinear(%[[SLICE]], %[[S2]], %[[ZP2]])
 // CHECK-SAME: -> tensor<1x4x64xui8>
 
 // -----
@@ -163,13 +163,13 @@ func.func @test_concat_qdq_requantization(%arg0: tensor<1x8x64xf32>, %arg1: tens
 // CHECK-DAG: %[[S2:.*]] = onnx.Constant dense<2.000000e-01>
 // CHECK-DAG: %[[ZP2:.*]] = onnx.Constant dense<5>
 // Both DQ nodes updated to use s2/zp2
-// CHECK: "onnx.DequantizeLinear"(%{{.*}}, %[[S2]], %[[ZP2]])
+// CHECK: onnx.DequantizeLinear(%{{.*}}, %[[S2]], %[[ZP2]])
 // CHECK-SAME: -> tensor<1x8x64xf32>
-// CHECK: "onnx.DequantizeLinear"(%{{.*}}, %[[S2]], %[[ZP2]])
+// CHECK: onnx.DequantizeLinear(%{{.*}}, %[[S2]], %[[ZP2]])
 // CHECK-SAME: -> tensor<1x8x64xf32>
 // CHECK: %[[CONCAT:.*]] = "onnx.Concat"
 // CHECK-SAME: -> tensor<1x16x64xf32>
-// CHECK: "onnx.QuantizeLinear"(%[[CONCAT]], %[[S2]], %[[ZP2]])
+// CHECK: onnx.QuantizeLinear(%[[CONCAT]], %[[S2]], %[[ZP2]])
 // CHECK-SAME: -> tensor<1x16x64xui8>
 
 // -----
@@ -195,11 +195,11 @@ func.func @test_dq_multiple_uses(%arg0: tensor<1x8x64xf32>) -> (tensor<1x8x16x4x
 // CHECK-DAG: %[[S1:.*]] = onnx.Constant dense<1.000000e-01>
 // CHECK-DAG: %[[ZP1:.*]] = onnx.Constant dense<0> : tensor<ui8>
 // DQ should NOT be modified (multiple uses)
-// CHECK: %[[Q_PARENT:.*]] = "onnx.QuantizeLinear"(%arg0, %[[S1]], %[[ZP1]])
+// CHECK: %[[Q_PARENT:.*]] = onnx.QuantizeLinear(%arg0, %[[S1]], %[[ZP1]])
 // CHECK-SAME: -> tensor<1x8x64xui8>
-// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"(%[[Q_PARENT]], %[[S1]], %[[ZP1]])
+// CHECK: %[[DQ:.*]] = onnx.DequantizeLinear(%[[Q_PARENT]], %[[S1]], %[[ZP1]])
 // CHECK-SAME: -> tensor<1x8x64xf32>
 // CHECK: %[[RESHAPE:.*]] = "onnx.Reshape"(%[[DQ]]
 // CHECK-SAME: -> tensor<1x8x16x4xf32>
-// CHECK: "onnx.QuantizeLinear"(%[[RESHAPE]]
+// CHECK: onnx.QuantizeLinear(%[[RESHAPE]]
 // CHECK-SAME: -> tensor<1x8x16x4xui8>

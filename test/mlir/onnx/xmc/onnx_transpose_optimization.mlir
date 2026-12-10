@@ -116,7 +116,7 @@ func.func @test_transpose_through_exp_log_sqrt(%arg0: tensor<1x3x224x224xf32>) -
 
 // CHECK-LABEL: func @test_transpose_through_quantize_linear
 func.func @test_transpose_through_quantize_linear(%arg0: tensor<1x3x224x224xf32>, %arg1: tensor<f32>, %arg2: tensor<ui8>) -> tensor<1x224x224x3xui8> {
-  // CHECK: %[[QUANT:.*]] = "onnx.QuantizeLinear"(%arg0, %arg1, %arg2)
+  // CHECK: %[[QUANT:.*]] = onnx.QuantizeLinear(%arg0, %arg1, %arg2)
   // CHECK-SAME: (tensor<1x3x224x224xf32>, tensor<f32>, tensor<ui8>) -> tensor<1x3x224x224xui8>
   // CHECK: %[[TRANS:.*]] = "onnx.Transpose"(%[[QUANT]]) {perm = [0, 2, 3, 1]}
   %0 = "onnx.Transpose"(%arg0) {perm = [0, 2, 3, 1]} : (tensor<1x3x224x224xf32>) -> tensor<1x224x224x3xf32>
@@ -127,7 +127,7 @@ func.func @test_transpose_through_quantize_linear(%arg0: tensor<1x3x224x224xf32>
 // -----
 // CHECK-LABEL: func @test_transpose_through_dequantize_linear
 func.func @test_transpose_through_dequantize_linear(%arg0: tensor<1x3x224x224xui8>, %arg1: tensor<f32>, %arg2: tensor<ui8>) -> tensor<1x224x224x3xf32> {
-  // CHECK: %[[DEQUANT:.*]] = "onnx.DequantizeLinear"(%arg0, %arg1, %arg2)
+  // CHECK: %[[DEQUANT:.*]] = onnx.DequantizeLinear(%arg0, %arg1, %arg2)
   // CHECK-SAME: (tensor<1x3x224x224xui8>, tensor<f32>, tensor<ui8>) -> tensor<1x3x224x224xf32>
   // CHECK: %[[TRANS:.*]] = "onnx.Transpose"(%[[DEQUANT]]) {perm = [0, 2, 3, 1]}
   %0 = "onnx.Transpose"(%arg0) {perm = [0, 2, 3, 1]} : (tensor<1x3x224x224xui8>) -> tensor<1x224x224x3xui8>
@@ -138,8 +138,8 @@ func.func @test_transpose_through_dequantize_linear(%arg0: tensor<1x3x224x224xui
 // -----
 // CHECK-LABEL: func @test_qdq_chain
 func.func @test_qdq_chain(%arg0: tensor<1x3x224x224xf32>, %arg1: tensor<f32>, %arg2: tensor<ui8>) -> tensor<1x224x224x3xf32> {
-  // CHECK: %[[QUANT:.*]] = "onnx.QuantizeLinear"(%arg0
-  // CHECK: %[[DEQUANT:.*]] = "onnx.DequantizeLinear"(%[[QUANT]]
+  // CHECK: %[[QUANT:.*]] = onnx.QuantizeLinear(%arg0
+  // CHECK: %[[DEQUANT:.*]] = onnx.DequantizeLinear(%[[QUANT]]
   // CHECK: %[[TRANS:.*]] = "onnx.Transpose"(%[[DEQUANT]]) {perm = [0, 2, 3, 1]}
   %0 = "onnx.Transpose"(%arg0) {perm = [0, 2, 3, 1]} : (tensor<1x3x224x224xf32>) -> tensor<1x224x224x3xf32>
   %1 = "onnx.QuantizeLinear"(%0, %arg1, %arg2) : (tensor<1x224x224x3xf32>, tensor<f32>, tensor<ui8>) -> tensor<1x224x224x3xui8>
@@ -1163,7 +1163,7 @@ func.func @test_multiuse_transpose_triple_branch(%arg0: tensor<1x3x224x224xf32>)
 // CHECK-LABEL: func @test_multiuse_transpose_qdq_chain
 func.func @test_multiuse_transpose_qdq_chain(%arg0: tensor<1x3x224x224xf32>, %scale: tensor<f32>, %zp: tensor<ui8>) -> (tensor<1x224x224x3x!quant.uniform<u8:f32, 1.562500e-02>>, tensor<1x224x224x3xf32>) {
   // Transpose used by both QuantizeLinear and Relu - pushed through both
-  // CHECK: %[[Q:.*]] = "onnx.QuantizeLinear"(%arg0, %{{.*}}, %{{.*}})
+  // CHECK: %[[Q:.*]] = onnx.QuantizeLinear(%arg0, %{{.*}}, %{{.*}})
   // CHECK: %[[T1:.*]] = "onnx.Transpose"(%[[Q]]) {perm = [0, 2, 3, 1]}
   // CHECK: %[[RELU:.*]] = "onnx.Relu"(%arg0)
   // CHECK: %[[T2:.*]] = "onnx.Transpose"(%[[RELU]]) {perm = [0, 2, 3, 1]}
@@ -1278,7 +1278,7 @@ func.func @test_no_push_transpose_through_boundary_scast(
     %zp: tensor<i8>) -> tensor<1x4x4x3xf32> {
   // CHECK: "onnx.Transpose"(%arg0) {perm = [0, 2, 3, 1]}
   // CHECK: quant.scast
-  // CHECK: "onnx.DequantizeLinear"
+  // CHECK: onnx.DequantizeLinear
   %0 = "onnx.Transpose"(%arg0) {perm = [0, 2, 3, 1]} : (tensor<1x3x4x4x!quant.uniform<i8:f32, 0.05:0>>) -> tensor<1x4x4x3x!quant.uniform<i8:f32, 0.05:0>>
   %1 = quant.scast %0 : tensor<1x4x4x3x!quant.uniform<i8:f32, 0.05:0>> to tensor<1x4x4x3xi8>
   %2 = "onnx.DequantizeLinear"(%1, %scale, %zp) : (tensor<1x4x4x3xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4x4x3xf32>
