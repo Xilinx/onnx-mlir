@@ -2917,6 +2917,144 @@ struct ConcatSingleOperandPattern : public OpRewritePattern<ONNXConcatOp> {
   }
 };
 
+// Concatenate the inputs of independent MatMuls along their batch axis.
+//
+//   Before                         After
+//
+//   A0   B0      A1   B1           A0   A1      B0   B1
+//    \   /        \   /             \   /        \   /
+//    MatMul       MatMul           Concat       Concat
+//       \          /               (axis 0)     (axis 0)
+//        \        /                    \          /
+//          Concat                       \        /
+//          (axis 0)                       MatMul
+//
+// Each output batch still multiplies the original pair of input batches.
+struct SinkMatMulThroughConcatPattern : public OpRewritePattern<ONNXConcatOp> {
+  using OpRewritePattern<ONNXConcatOp>::OpRewritePattern;
+
+  static RankedTensorType getStaticBatchType(Value value) {
+    auto type = mlir::dyn_cast<RankedTensorType>(value.getType());
+    if (!type || type.getRank() != 3 || !type.hasStaticShape() ||
+        type.getEncoding() || hasQuantizedElementType(type))
+      return {};
+    return type;
+  }
+
+  LogicalResult matchAndRewrite(
+      ONNXConcatOp concatOp, PatternRewriter &rewriter) const final {
+    if (concatOp.getNumOperands() < 2 ||
+        (concatOp.getAxis() != 0 && concatOp.getAxis() != -3))
+      return failure();
+
+    auto resultType = getStaticBatchType(concatOp.getResult());
+    if (!resultType)
+      return failure();
+
+    SmallVector<Value> lhsInputs;
+    SmallVector<Value> rhsInputs;
+    for (Value input : concatOp.getOperands()) {
+      auto matmul = input.getDefiningOp<ONNXMatMulOp>();
+      if (!matmul || !input.hasOneUse())
+        return failure();
+      lhsInputs.push_back(matmul.getA());
+      rhsInputs.push_back(matmul.getB());
+    }
+
+    auto lhsType = getStaticBatchType(lhsInputs.front());
+    auto rhsType = getStaticBatchType(rhsInputs.front());
+    if (!lhsType || !rhsType || lhsType.getDimSize(0) != rhsType.getDimSize(0))
+      return failure();
+
+    if (!llvm::all_of(
+            lhsInputs, [&](Value v) { return v.getType() == lhsType; }) ||
+        !llvm::all_of(
+            rhsInputs, [&](Value v) { return v.getType() == rhsType; }))
+      return failure();
+
+    int64_t batch = resultType.getDimSize(0);
+    int64_t count = concatOp.getNumOperands();
+    if (batch % count != 0 || batch / count != lhsType.getDimSize(0))
+      return failure();
+
+    OnnxBuilder onnx(rewriter, concatOp.getLoc());
+    Value lhs = onnx.concat(lhsInputs, concatOp.getAxis());
+    Value rhs = onnx.concat(rhsInputs, concatOp.getAxis());
+    rewriter.replaceOpWithNewOp<ONNXMatMulOp>(concatOp, resultType, lhs, rhs);
+    return success();
+  }
+};
+
+// A @ B + C @ D = Concat(A, C, axis=-1) @ Concat(B, D, axis=-2).
+//
+//   Before                         After
+//
+//   A    B       C    D            A    C       B    D
+//    \  /         \  /              \  /         \  /
+//   MatMul       MatMul            Concat       Concat
+//       \          /               (axis -1)    (axis -2)
+//        \        /                    \          /
+//           Add                         \        /
+//                                         MatMul
+//
+struct SinkMatMulThroughAddPattern : public OpRewritePattern<ONNXAddOp> {
+  using OpRewritePattern<ONNXAddOp>::OpRewritePattern;
+
+  static RankedTensorType getMatrixType(Value value) {
+    auto type = mlir::dyn_cast<RankedTensorType>(value.getType());
+    if (!type || type.getRank() < 2 || !type.hasStaticShape() ||
+        type.getEncoding() || !hasFloatElementType(type))
+      return {};
+    return type;
+  }
+
+  LogicalResult matchAndRewrite(
+      ONNXAddOp addOp, PatternRewriter &rewriter) const final {
+    auto lhs = addOp.getA().getDefiningOp<ONNXMatMulOp>();
+    auto rhs = addOp.getB().getDefiningOp<ONNXMatMulOp>();
+    if (!lhs || !rhs || !lhs.getResult().hasOneUse() ||
+        !rhs.getResult().hasOneUse())
+      return failure();
+
+    auto resultType = getMatrixType(addOp.getResult());
+    if (!resultType || lhs.getResult().getType() != resultType ||
+        rhs.getResult().getType() != resultType)
+      return failure();
+
+    auto a = getMatrixType(lhs.getA());
+    auto b = getMatrixType(lhs.getB());
+    auto c = getMatrixType(rhs.getA());
+    auto d = getMatrixType(rhs.getB());
+    if (!a || !b || !c || !d)
+      return failure();
+
+    // Check that the operand types match the result type.
+    int64_t rank = resultType.getRank();
+    for (auto type : {a, b, c, d}) {
+      if (type.getRank() != rank ||
+          type.getElementType() != resultType.getElementType() ||
+          type.getShape().take_front(rank - 2) !=
+              resultType.getShape().take_front(rank - 2))
+        return failure();
+    }
+
+    int64_t m = resultType.getDimSize(rank - 2);
+    int64_t n = resultType.getDimSize(rank - 1);
+    if (a.getDimSize(rank - 2) != m || c.getDimSize(rank - 2) != m ||
+        b.getDimSize(rank - 1) != n || d.getDimSize(rank - 1) != n ||
+        a.getDimSize(rank - 1) != b.getDimSize(rank - 2) ||
+        c.getDimSize(rank - 1) != d.getDimSize(rank - 2))
+      return failure();
+
+    OnnxBuilder onnx(rewriter, addOp.getLoc());
+    Value lhsConcat = onnx.concat({lhs.getA(), rhs.getA()}, rank - 1);
+    Value rhsConcat = onnx.concat({lhs.getB(), rhs.getB()}, rank - 2);
+    rewriter.replaceOpWithNewOp<ONNXMatMulOp>(
+        addOp, resultType, lhsConcat, rhsConcat);
+    return success();
+  }
+};
+
 // Walk upward through zero-or-more `onnx.Transpose`s, each consumed by a
 // single user, appending them to `chain` in walk order (closest-to-`v`
 // first). The returned `Value` is the source-side input to the chain (i.e.
@@ -6065,6 +6203,8 @@ void ONNXBatchNormalizationInferenceModeOp::getCanonicalizationPatterns(
 void ONNXAddOp::getCanonicalizationPatterns(
     RewritePatternSet &results, MLIRContext *context) {
   results.insert<NormalizeAddPattern>(context);
+  if (enableUnsafeFPMath)
+    results.insert<SinkMatMulThroughAddPattern>(context, /*benefit=*/3);
   results.insert<MulAddToGemmOptPattern>(context);
   results.insert<FuseGemmFollowedByAddition>(context);
   results.insert<FuseAddConvPattern>(context);
@@ -6151,6 +6291,7 @@ void ONNXConcatOp::getCanonicalizationPatterns(
   results.insert<RecomposeConcatPattern>(context);
   results.insert<RemoveEmptyConcatOperandsPattern>(context);
   results.insert<ConcatSingleOperandPattern>(context);
+  results.insert<SinkMatMulThroughConcatPattern>(context);
   results.insert<EliminateCarveOutAroundRotaryEmbeddingPattern>(context);
   results.insert<GroupConsecutiveConstantConcatOperandsPattern>(context);
 }
