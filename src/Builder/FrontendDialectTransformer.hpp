@@ -25,6 +25,7 @@
 #include "onnx/onnx_pb.h"
 
 #include "mlir/IR/OwningOpRef.h"
+#include "mlir/Support/LogicalResult.h"
 #include "llvm/ADT/StringRef.h"
 
 #include "src/Builder/FrontendDialectHelper.hpp"
@@ -35,6 +36,8 @@ class MLIRContext;
 template <typename OpTy>
 class OwningOpRef;
 class ModuleOp;
+class Operation;
+class PatternRewriter;
 } // namespace mlir
 
 //===----------------------------------------------------------------------===//
@@ -239,5 +242,13 @@ struct ImportOptions {
  *  TODO: Import models into other extension dialects that cover the
  *  operations specific to other frameworks such as Tensorflow or Pytorch.
  */
+
+// Replace an ONNX tensor op with its schema function. Return failure without
+// changing the IR if the function cannot be imported with the original result
+// types. The node carries the function attributes, and the op supplies the SSA
+// operands and result types.
+mlir::LogicalResult expandONNXSchemaFunction(mlir::Operation *op,
+    onnx::NodeProto node, int opset, mlir::PatternRewriter &rewriter);
+
 } // namespace onnx_mlir
 #endif

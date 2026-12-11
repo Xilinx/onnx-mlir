@@ -136,6 +136,7 @@ add_onnx_mlir_library(
   OMONNXIncGen
   OMONNXCanonicalizeIncGen
   OMResultTypeInferenceOpInterfaceIncGen
+  OMSchemaFunctionOpInterfaceIncGen
   OMShapeInferenceOpInterfaceIncGen
   OMStructuralOperandOpInterfaceIncGen
   OMTensorNameInferenceIncGen
@@ -148,6 +149,7 @@ add_onnx_mlir_library(
   OMDequantizationOpInterface
   OMMlirDialects
   OMMlirUtilities
+  OMSchemaFunctionOpInterface
   OMShapeHelperOpInterface
   OMStructuralOperandOpInterface
   OMTensorNameInference

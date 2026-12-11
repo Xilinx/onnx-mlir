@@ -1264,7 +1264,7 @@ def ONNXCastLikeOp:ONNX_Op<"CastLike",
 }
 
 def ONNXCausalConvWithStateOp:ONNX_Op<"CausalConvWithState",
-  [Pure, OpVersionTrait<27>, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>, DeclareOpInterfaceMethods<ShapeHelperOpInterface>]> {
+  [Pure, OpVersionTrait<27>, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>, DeclareOpInterfaceMethods<ShapeHelperOpInterface>, DeclareOpInterfaceMethods<SchemaFunctionOpInterface>]> {
   let summary = "ONNX CausalConvWithState operation";
   let description = [{
   Stateful causal 1D depthwise convolution.
@@ -1310,6 +1310,13 @@ def ONNXCausalConvWithStateOp:ONNX_Op<"CausalConvWithState",
       onnx_mlir::ONNXOpShapeHelper *sh = new onnx_mlir::ONNXCausalConvWithStateOpShapeHelper(op, oper, ieb, scope);
       assert(sh && "failed to allocate shape helper");
       return sh;
+    }
+    ::onnx::NodeProto $cppClass::getSchemaFunctionNode() {
+      ::onnx::NodeProto node;
+      node.set_op_type("CausalConvWithState");
+      *node.add_attribute() =
+          ::onnx::MakeAttribute("activation", getActivation().str());
+      return node;
     }
   }];
   let hasVerifier = 1;
@@ -4583,7 +4590,7 @@ def ONNXLessOrEqualOp:ONNX_Op<"LessOrEqual",
 }
 
 def ONNXLinearAttentionOp:ONNX_Op<"LinearAttention",
-  [Pure, OpVersionTrait<27>, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>, DeclareOpInterfaceMethods<ShapeHelperOpInterface>, DeclareOpInterfaceMethods<ResultTypeInferenceOpInterface>]> {
+  [Pure, OpVersionTrait<27>, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>, DeclareOpInterfaceMethods<ShapeHelperOpInterface>, DeclareOpInterfaceMethods<ResultTypeInferenceOpInterface>, DeclareOpInterfaceMethods<SchemaFunctionOpInterface>]> {
   let summary = "ONNX LinearAttention operation";
   let description = [{
   Unified linear attention operator for autoregressive decoding (T=1) and prefill (T>1).
@@ -4641,6 +4648,21 @@ def ONNXLinearAttentionOp:ONNX_Op<"LinearAttention",
       onnx_mlir::ONNXOpShapeHelper *sh = new onnx_mlir::ONNXLinearAttentionOpShapeHelper(op, oper, ieb, scope);
       assert(sh && "failed to allocate shape helper");
       return sh;
+    }
+    ::onnx::NodeProto $cppClass::getSchemaFunctionNode() {
+      ::onnx::NodeProto node;
+      node.set_op_type("LinearAttention");
+      *node.add_attribute() =
+          ::onnx::MakeAttribute("chunk_size", getChunkSize());
+      *node.add_attribute() =
+          ::onnx::MakeAttribute("kv_num_heads", getKvNumHeads());
+      *node.add_attribute() =
+          ::onnx::MakeAttribute("q_num_heads", getQNumHeads());
+      *node.add_attribute() =
+          ::onnx::MakeAttribute("scale", getScale().convertToFloat());
+      *node.add_attribute() =
+          ::onnx::MakeAttribute("update_rule", getUpdateRule().str());
+      return node;
     }
   }];
   let hasVerifier = 1;
@@ -10705,7 +10727,7 @@ def ONNXSumOp:ONNX_Op<"Sum",
 }
 
 def ONNXSwiGLUOp:ONNX_Op<"SwiGLU",
-  [Pure, OpVersionTrait<28>, SameOperandsAndResultShape, ONNXElementwiseTrait, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>, DeclareOpInterfaceMethods<ShapeHelperOpInterface>]> {
+  [Pure, OpVersionTrait<28>, SameOperandsAndResultShape, ONNXElementwiseTrait, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>, DeclareOpInterfaceMethods<ShapeHelperOpInterface>, DeclareOpInterfaceMethods<SchemaFunctionOpInterface>]> {
   let summary = "ONNX SwiGLU operation";
   let description = [{
   SwiGLU is a gated activation that takes two inputs, a gate `A` and a linear (value)
@@ -10749,11 +10771,18 @@ def ONNXSwiGLUOp:ONNX_Op<"SwiGLU",
       assert(sh && "failed to allocate shape helper");
       return sh;
     }
+    ::onnx::NodeProto $cppClass::getSchemaFunctionNode() {
+      ::onnx::NodeProto node;
+      node.set_op_type("SwiGLU");
+      *node.add_attribute() =
+          ::onnx::MakeAttribute("alpha", getAlpha().convertToFloat());
+      return node;
+    }
   }];
 }
 
 def ONNXSwishOp:ONNX_Op<"Swish",
-  [Pure, OpVersionTrait<24>, SameOperandsAndResultShape, ONNXElementwiseTrait, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>, DeclareOpInterfaceMethods<ShapeHelperOpInterface>]> {
+  [Pure, OpVersionTrait<24>, SameOperandsAndResultShape, ONNXElementwiseTrait, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>, DeclareOpInterfaceMethods<ShapeHelperOpInterface>, DeclareOpInterfaceMethods<SchemaFunctionOpInterface>]> {
   let summary = "ONNX Swish operation";
   let description = [{
   Swish function takes one input data (Tensor<T>) and produces one output data (Tensor<T>) of the same shape,
@@ -10779,6 +10808,13 @@ def ONNXSwishOp:ONNX_Op<"Swish",
       onnx_mlir::ONNXOpShapeHelper *sh = new onnx_mlir::ONNXSwishOpShapeHelper(op, oper, ieb, scope);
       assert(sh && "failed to allocate shape helper");
       return sh;
+    }
+    ::onnx::NodeProto $cppClass::getSchemaFunctionNode() {
+      ::onnx::NodeProto node;
+      node.set_op_type("Swish");
+      *node.add_attribute() =
+          ::onnx::MakeAttribute("alpha", getAlpha().convertToFloat());
+      return node;
     }
   }];
 }

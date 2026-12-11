@@ -8,6 +8,7 @@ add_onnx_mlir_interface(DeferredConstantOpInterface)
 add_onnx_mlir_interface(DequantizationOpInterface)
 add_onnx_mlir_interface(StructuralOperandOpInterface)
 add_onnx_mlir_interface(ResultTypeInferenceOpInterface)
+add_onnx_mlir_interface(SchemaFunctionOpInterface)
 add_onnx_mlir_interface(HasOnnxSubgraphOpInterface)
 add_onnx_mlir_interface(SpecializedKernelOpInterface)
 add_onnx_mlir_interface(TensorNameInference)
@@ -75,6 +76,17 @@ add_onnx_mlir_library(OMResultTypeInferenceOpInterface
   LINK_LIBS PUBLIC
   MLIRIR
   LLVMSupport
+  )
+
+add_onnx_mlir_library(OMSchemaFunctionOpInterface
+  SchemaFunctionOpInterface.cpp
+
+  DEPENDS
+  OMSchemaFunctionOpInterfaceIncGen
+
+  LINK_LIBS PUBLIC
+  MLIRIR
+  onnx
   )
 
 add_onnx_mlir_library(OMHasOnnxSubgraphOpInterface
