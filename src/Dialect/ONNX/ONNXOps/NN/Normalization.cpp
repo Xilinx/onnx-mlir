@@ -235,77 +235,42 @@ LogicalResult ONNXGroupNormalizationV18Op::verify() {
 // TODO: should there be a shape inference for this one?
 
 //===----------------------------------------------------------------------===//
-// Generic LayerNormalization (LN)
+// Normalization verification
 //===----------------------------------------------------------------------===//
 
-template <class OP_TYPE>
-LogicalResult verifyShapeForLayerNorm(OP_TYPE *op) {
-  typename OP_TYPE::Adaptor operandAdaptor(*op);
-  auto getExpressedType = [](Type elementType) -> Type {
-    if (auto quantType =
-            mlir::dyn_cast<mlir::quant::QuantizedType>(elementType))
-      return quantType.getExpressedType();
-    return elementType;
-  };
+static Type getExpressedElementType(Value value) {
+  Type elementType = cast<ShapedType>(value.getType()).getElementType();
+  if (auto quantType = dyn_cast<quant::QuantizedType>(elementType))
+    return quantType.getExpressedType();
+  return elementType;
+}
 
-  // Get attributes.
-  int64_t axis = op->getAxis();
-
-  // Get operands.
-  Value X = operandAdaptor.getX();
-  Value scale = operandAdaptor.getScale();
-  Value B = operandAdaptor.getB();
-
-  // Check X.
-  if (!hasShapeAndRank(X)) {
-    // Won't be able to do any checking at this stage.
-    return success();
-  }
-  ShapedType XType = mlir::cast<ShapedType>(X.getType());
-  ArrayRef<int64_t> XShape = XType.getShape();
-  int64_t XRank = XShape.size();
-  Type XElementType = getExpressedType(XType.getElementType());
-
-  // Axis attribute (if specified) must be in the range [-r,r), where r =
-  // rank(input).
-  if (!isAxisInRange(axis, XRank))
+static LogicalResult verifyNormalizationAxis(
+    Operation *op, int64_t axis, int64_t rank) {
+  if (!isAxisInRange(axis, rank))
     return op->emitOpError("axis must be in [-r, r) range]");
+  return success();
+}
 
-  // Check bias B.
-  if (hasShapeAndRank(B)) {
-    // Can check at this stage.
-    ShapedType bType = mlir::cast<ShapedType>(B.getType());
-    ArrayRef<int64_t> bShape = bType.getShape();
-    SmallVector<int64_t> BBroadcastShape;
-    if (!OpTrait::util::getBroadcastedShape(XShape, bShape, BBroadcastShape))
-      return op->emitOpError(
-          "LayerNormalization op with incompatible B shapes (broadcast)");
-    if (static_cast<int64_t>(BBroadcastShape.size()) != XRank)
-      return op->emitOpError("LayerNormalization op with incompatible B shapes "
-                             "(unidirectional broadcast)");
-    if (getExpressedType(bType.getElementType()) != XElementType)
-      return op->emitOpError("LayerNormalization op with incompatible B type");
-  }
+static LogicalResult verifyLayerNormOperand(
+    ONNXLayerNormalizationOp op, Value operand, StringRef name) {
+  if (!hasShapeAndRank(operand))
+    return success();
 
-  // Check scale.
-  if (hasShapeAndRank(scale)) {
-    // Can check at this stage.
-    ShapedType scaleType = mlir::cast<ShapedType>(scale.getType());
-    ArrayRef<int64_t> scaleShape = scaleType.getShape();
-    SmallVector<int64_t> scaleBroadcastShape;
-    if (!OpTrait::util::getBroadcastedShape(
-            XShape, scaleShape, scaleBroadcastShape))
-      return op->emitOpError(
-          "LayerNormalization op with incompatible scale shapes (broadcast)");
-    if (static_cast<int64_t>(scaleBroadcastShape.size()) != XRank)
-      return op->emitOpError(
-          "LayerNormalization op with incompatible scale shapes "
-          "(unidirectional broadcast)");
-    if (getExpressedType(scaleType.getElementType()) != XElementType)
-      return op->emitOpError(
-          "LayerNormalization op with incompatible scale type");
-  }
-
+  ArrayRef<int64_t> inputShape =
+      cast<ShapedType>(op.getX().getType()).getShape();
+  ArrayRef<int64_t> operandShape =
+      cast<ShapedType>(operand.getType()).getShape();
+  SmallVector<int64_t> broadcastShape;
+  if (!getBroadcastedShape(inputShape, operandShape, broadcastShape))
+    return op.emitOpError("LayerNormalization op with incompatible ")
+           << name << " shapes (broadcast)";
+  if (broadcastShape.size() != inputShape.size())
+    return op.emitOpError("LayerNormalization op with incompatible ")
+           << name << " shapes (unidirectional broadcast)";
+  if (getExpressedElementType(operand) != getExpressedElementType(op.getX()))
+    return op.emitOpError("LayerNormalization op with incompatible ")
+           << name << " type";
   return success();
 }
 
@@ -321,22 +286,6 @@ mlir::LogicalResult ONNXLNOpShapeHelper<OP_TYPE>::computeShape() {
   int64_t XRank = mlir::cast<ShapedType>(X.getType()).getRank();
   int64_t axis = getAxisInRange(lnOp.getAxis(), XRank);
 
-  // Check optional outputs, with specialization for ONNXLayerNormalizationOp
-  // and ONNXRMSLayerNormalizationOp.
-  bool hasMean, hasInvStdDev;
-  int64_t invStdDevIndex;
-  if constexpr (std::is_same<OP_TYPE, ONNXLayerNormalizationOp>::value) {
-    hasMean = !isNoneValue(lnOp.getMean());
-    invStdDevIndex = 2;
-  } else if constexpr (std::is_same<OP_TYPE,
-                           ONNXRMSLayerNormalizationOp>::value) {
-    hasMean = false;
-    invStdDevIndex = 1;
-  } else {
-    llvm_unreachable("unknown type");
-  }
-  hasInvStdDev = !isNoneValue(lnOp.getInvStdDev());
-
   // Compute the shape of the first output and all the inputs.
   llvm::SmallVector<Value, 3> operandsForBroadcast;
   operandsForBroadcast.emplace_back(X);
@@ -347,20 +296,14 @@ mlir::LogicalResult ONNXLNOpShapeHelper<OP_TYPE>::computeShape() {
           operandsForBroadcast, nullptr)))
     return failure();
 
-  // Compute mean output shape if requested.
-  if (hasMean) {
-    DimsExpr meanShape(getOutputDims(0));
+  // The optional statistics use the same reduced shape.
+  for (unsigned index : {1, 2}) {
+    if (isNoneValue(lnOp->getResult(index)))
+      continue;
+    DimsExpr statisticsShape(getOutputDims(0));
     for (int64_t r = axis; r < XRank; ++r)
-      meanShape[r] = LitIE(1);
-    setOutputDims(meanShape, 1, false);
-  }
-
-  // Compute invStdDev output shape if requested.
-  if (hasInvStdDev) {
-    DimsExpr invStdDevShape(getOutputDims(0));
-    for (int64_t r = axis; r < XRank; ++r)
-      invStdDevShape[r] = LitIE(1);
-    setOutputDims(invStdDevShape, invStdDevIndex, false);
+      statisticsShape[r] = LitIE(1);
+    setOutputDims(statisticsShape, index, false);
   }
   return success();
 }
@@ -371,7 +314,13 @@ mlir::LogicalResult ONNXLNOpShapeHelper<OP_TYPE>::computeShape() {
 //===----------------------------------------------------------------------===//
 
 LogicalResult ONNXLayerNormalizationOp::verify() {
-  return verifyShapeForLayerNorm<ONNXLayerNormalizationOp>(this);
+  if (!hasShapeAndRank(getX()))
+    return success();
+  int64_t rank = cast<ShapedType>(getX().getType()).getRank();
+  if (failed(verifyNormalizationAxis(getOperation(), getAxis(), rank)) ||
+      failed(verifyLayerNormOperand(*this, getB(), "B")))
+    return failure();
+  return verifyLayerNormOperand(*this, getScale(), "scale");
 }
 
 std::vector<Type> ONNXLayerNormalizationOp::resultTypeInference() {
@@ -402,22 +351,42 @@ LogicalResult ONNXLayerNormalizationOp::inferShapes(
 }
 
 //===----------------------------------------------------------------------===//
-// RMSLayerNormalization (Additional ONNX Op)
+// RMSNormalization
 //===----------------------------------------------------------------------===//
 
-LogicalResult ONNXRMSLayerNormalizationOp::verify() {
-  return verifyShapeForLayerNorm<ONNXRMSLayerNormalizationOp>(this);
+LogicalResult ONNXRMSNormalizationOpShapeHelper::computeShape() {
+  return setOutputDimsFromOperand(operands.front());
 }
 
-LogicalResult ONNXRMSLayerNormalizationOp::inferShapes(
-    std::function<void(Region &)> doShapeInference) {
-  // If any input is not ranked tensor, do nothing. Account for possibly null
-  // inputs (B).
-  if (!hasShapeAndRank(getX()) || !hasShapeAndRank(getScale()) ||
-      (!isNoneValue(getB()) && !hasShapeAndRank(getB())))
+LogicalResult ONNXRMSNormalizationOp::verify() {
+  Type stashType =
+      mlirTypeOfBType(btypeOfOnnxDataType(getStashType()), getContext());
+  if (!isa_and_nonnull<Float16Type, Float32Type, Float64Type, BFloat16Type>(
+          stashType))
+    return emitOpError("stash_type must be FLOAT16, FLOAT, DOUBLE or BFLOAT16");
+
+  if (getExpressedElementType(getX()) != getExpressedElementType(getScale()))
+    return emitOpError("incompatible scale type");
+
+  if (hasShapeAndRank(getX())) {
+    int64_t rank = cast<ShapedType>(getX().getType()).getRank();
+    if (failed(verifyNormalizationAxis(getOperation(), getAxis(), rank)))
+      return failure();
+    if (hasShapeAndRank(getScale()) &&
+        !isUnidirectionallyBroadcastable(
+            cast<ShapedType>(getScale().getType()).getShape(),
+            cast<ShapedType>(getX().getType()).getShape()))
+      return emitOpError("scale must be unidirectionally broadcastable to X");
+  }
+  return success();
+}
+
+LogicalResult ONNXRMSNormalizationOp::inferShapes(
+    std::function<void(Region &)> /*doShapeInference*/) {
+  if (!hasShapeAndRank(getX()))
     return success();
-  Type commonType =
-      mlir::cast<RankedTensorType>(getX().getType()).getElementType();
-  ONNXRMSLayerNormalizationOpShapeHelper shapeHelper(getOperation(), {});
-  return shapeHelper.computeShapeAndUpdateType(commonType);
+  Type elementType = cast<ShapedType>(getX().getType()).getElementType();
+  ONNXRMSNormalizationOpShapeHelper shapeHelper(
+      getOperation(), {}, nullptr, nullptr);
+  return shapeHelper.computeShapeAndUpdateType(elementType);
 }

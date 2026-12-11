@@ -7578,49 +7578,40 @@ Effects: `MemoryEffects::Effect{}`
 | `y` | tensor of 8-bit signless integer values or tensor of 8-bit unsigned integer values or tensor of 16-bit signless integer values or tensor of 16-bit unsigned integer values or tensor of f8E4M3FN type values or tensor of f8E4M3FNUZ type values or tensor of f8E5M2 type values or tensor of f8E5M2FNUZ type values or tensor of 4-bit unsigned integer values or tensor of 4-bit signless integer values or tensor of quantized type values |
 
 
-### `onnx.RMSLayerNormalization` (ONNXRMSLayerNormalizationOp)
+### `onnx.RMSNormalization` (ONNXRMSNormalizationOp)
 
-_ONNX RMSLayerNormalization operation_
+_ONNX RMSNormalization operation_
 
-This is RMS layer normalization defined in ONNX as function.
-      The overall computation can be split into two stages.
-      The first stage is an approximate standardization, which makes the
-      normalized elements have zero mean and unit variances.
-      See Equation (4) in [this paper](https://arxiv.org/pdf/1910.07467.pdf).
-      The computation required by standardization can be
+This is RMS normalization defined in ONNX as function as described in the paper https://arxiv.org/pdf/1910.07467.
+      The overall computation can be split into two stages. The root mean squared norm is taken over the last D dimensions,
+      where D is the dimension of normalized_shape. For example, if normalized_shape is (3, 5) (a 2-dimensional shape),
+      the rms norm is computed over the last 2 dimensions of the input. The computation required by standardization can be
       described by the following equations.
       ```
-      DD = Mul(X, X)
-      Var = ReduceMean<axes=normalized_axes>(DD)
-      VarEps = Add(Var, epsilon)
-      StdDev = Sqrt(VarEps)
-      InvStdDev = Reciprocal(StdDev)
-      Normalized = Mul(X, InvStdDev)
+      XSquared = Mul(X, X)
+      XSquaredMean = ReduceMean<axes=normalized_axes>(XSquared)
+      MeanSquareEpsilon = Add(XSquaredMean, epsilon)
+      RMS = Sqrt(MeanSquareEpsilon)
+      Normalized = Div(X, RMS)
       ```
-      where `normalized_axes` is `[axis, ..., rank of X - 1]`.
-      The variables `Var` and `StdDev` stand for approximate variance and
-      standard deviation, respectively.
+      where `normalized_axes` is `[axis, ..., rank of X - 1]`. The variables `RMS` stand for root mean square,
       Depending on `stash_type` attribute, the actual computation
       must happen in different floating-point precision.
       For example, if `stash_type` is 1, this operator casts
       all input variables to 32-bit float, perform the computation, and
       finally cast `Normalized` back to the original type of `X`.
-      The second stage then scales and shifts the outcome of the
-      first stage using
+      The second stage then scales the outcome of the first stage using:
       ```
-      NormalizedScaled = Mul(Normalized, Scale)
-      Y = Add(NormalizedScaled, B)
+      Y= Mul(Normalized, Scale)
       ```
-      The second stage doesn't depends on `stash_type`.
-      All equations are in [this syntax](https://github.com/onnx/onnx/blob/main/docs/Syntax.md).
-      The same variable (i.e., input, output, and attribute) uses
-      the same name in the equations above and this operator's definition.
       Let `d[i]` indicate the i-th dimension of `X`.
       If `X`'s shape is `[d[0], ..., d[axis-1], d[axis], ..., d[rank-1]]`,
-      the shape of `Mean` and `InvStdDev` is `[d[0], ..., d[axis-1], 1, ..., 1]`.
-      `Y` and `X` have the same shape.
+      the shape of `RMS` is `[d[0], ..., d[axis-1], 1, ..., 1]`.
+      `Y` and `X` have the same shape. This operator supports unidirectional broadcasting
+      (`Scale` should be unidirectional broadcastable to tensor `X`);
+      for more details please check [the doc](Broadcasting.md).
 
-Traits: `AlwaysSpeculatableImplTrait`
+Traits: `AlwaysSpeculatableImplTrait`, `OpVersionTrait<23>`
 
 Interfaces: `ConditionallySpeculatable`, `NoMemoryEffect (MemoryEffectOpInterface)`, `ShapeHelperOpInterface`, `ShapeInferenceOpInterface`
 
@@ -7640,15 +7631,13 @@ Effects: `MemoryEffects::Effect{}`
 | Operand | Description |
 | :-----: | ----------- |
 | `X` | tensor of 16-bit float values or tensor of 32-bit float values or tensor of 64-bit float values or tensor of bfloat16 type values or tensor of quantized type values |
-| `Scale` | tensor of 16-bit float values or tensor of 32-bit float values or tensor of 64-bit float values or tensor of bfloat16 type values or tensor of quantized type values |
-| `B` | tensor of 16-bit float values or tensor of 32-bit float values or tensor of 64-bit float values or tensor of bfloat16 type values or tensor of quantized type values or none type |
+| `scale` | tensor of 16-bit float values or tensor of 32-bit float values or tensor of 64-bit float values or tensor of bfloat16 type values or tensor of quantized type values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
 | `Y` | tensor of 16-bit float values or tensor of 32-bit float values or tensor of 64-bit float values or tensor of bfloat16 type values or tensor of quantized type values |
-| `InvStdDev` | tensor of 32-bit float values or tensor of bfloat16 type values or tensor of quantized type values or none type |
 
 
 ### `onnx.RNN` (ONNXRNNOp)
@@ -10576,13 +10565,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `input` | tensor of 8-bit unsigned integer values or tensor of 16-bit unsigned integer values or tensor of 32-bit unsigned integer values or tensor of 64-bit unsigned integer values or tensor of 8-bit signless integer values or tensor of 16-bit signless integer values or tensor of 32-bit signless integer values or tensor of 64-bit signless integer values or tensor of 16-bit float values or tensor of 32-bit float values or tensor of 64-bit float values or tensor of quantized type values |
+| `input` | tensor of 8-bit unsigned integer values or tensor of 16-bit unsigned integer values or tensor of 32-bit unsigned integer values or tensor of 64-bit unsigned integer values or tensor of 8-bit signless integer values or tensor of 16-bit signless integer values or tensor of 32-bit signless integer values or tensor of 64-bit signless integer values or tensor of 16-bit float values or tensor of 32-bit float values or tensor of 64-bit float values or tensor of bfloat16 type values or tensor of quantized type values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `output` | tensor of 8-bit unsigned integer values or tensor of 16-bit unsigned integer values or tensor of 32-bit unsigned integer values or tensor of 64-bit unsigned integer values or tensor of 8-bit signless integer values or tensor of 16-bit signless integer values or tensor of 32-bit signless integer values or tensor of 64-bit signless integer values or tensor of 16-bit float values or tensor of 32-bit float values or tensor of 64-bit float values or tensor of quantized type values |
+| `output` | tensor of 8-bit unsigned integer values or tensor of 16-bit unsigned integer values or tensor of 32-bit unsigned integer values or tensor of 64-bit unsigned integer values or tensor of 8-bit signless integer values or tensor of 16-bit signless integer values or tensor of 32-bit signless integer values or tensor of 64-bit signless integer values or tensor of 16-bit float values or tensor of 32-bit float values or tensor of 64-bit float values or tensor of bfloat16 type values or tensor of quantized type values |
 
 
 ### `onnx.Sigmoid` (ONNXSigmoidOp)
