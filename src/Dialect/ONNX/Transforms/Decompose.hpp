@@ -102,6 +102,8 @@ void populateDecomposeLinearAttentionPattern(mlir::RewritePatternSet &patterns,
     mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
 void populateStaticScanToLoopPattern(mlir::RewritePatternSet &patterns,
     mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
+void populateDecomposeSwiGLUPattern(mlir::RewritePatternSet &patterns,
+    mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
 void populateDecomposeSwishPattern(mlir::RewritePatternSet &patterns,
     mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
 

@@ -145,6 +145,8 @@ struct ONNXHybridTransformPass
         populateDecomposeLinearAttentionPattern(cumulativePatterns);
       if (enableScanToLoop)
         populateStaticScanToLoopPattern(cumulativePatterns);
+      if (enableSwiGLUDecompose)
+        populateDecomposeSwiGLUPattern(cumulativePatterns);
       if (enableSwishDecompose)
         populateDecomposeSwishPattern(cumulativePatterns);
 
