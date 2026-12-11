@@ -6394,33 +6394,25 @@ public:
       return failure();
     auto idx = onnx_mlir::getScalarValue<int64_t>(indicesConstOp);
 
-    const int64_t inputRank = inputType.getRank();
-    if (axis < 0)
-      axis += inputRank;
-
-    ArrayRef<int64_t> inputShape = inputType.getShape();
-
+    const auto normalizedAxis =
+        onnx_mlir::normalizeONNXAxisValue(axis, inputType.getRank());
+    if (!normalizedAxis)
+      return failure();
+    const int64_t size = inputType.getDimSize(*normalizedAxis);
     if (idx < 0)
-      idx += inputShape[axis];
+      idx += size;
+    if (idx < 0 || idx >= size)
+      return rewriter.notifyMatchFailure(gatherOp, "index is out of bounds");
 
     onnx_mlir::OnnxBuilder createONNX(rewriter, loc);
 
-    Value starts = createONNX.constantInt64({idx});
-    Value ends = createONNX.constantInt64({idx + 1});
-    Value axes = createONNX.constantInt64({axis});
-    Value steps = createONNX.constantInt64({1});
+    const Value sliceOp =
+        createONNX.sliceAlongAxis(data, *normalizedAxis, idx, idx + 1);
 
-    SmallVector<int64_t, 4> sliceShape(inputShape.begin(), inputShape.end());
-    sliceShape[axis] = 1;
-    auto sliceType =
-        RankedTensorType::get(sliceShape, inputType.getElementType());
-
-    Value sliceOp =
-        createONNX.slice(sliceType, data, starts, ends, axes, steps);
-
-    Value shapeConst = createONNX.constantInt64(
-        SmallVector<int64_t>(gatherOutputType.getShape()));
-    Value reshapeOp = createONNX.reshape(gatherOutputType, sliceOp, shapeConst);
+    const Value shapeConst =
+        createONNX.constantInt64(gatherOutputType.getShape());
+    const Value reshapeOp =
+        createONNX.reshape(gatherOutputType, sliceOp, shapeConst);
     rewriter.replaceOp(gatherOp, reshapeOp);
 
     return success();

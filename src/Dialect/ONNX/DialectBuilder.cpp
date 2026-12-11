@@ -136,6 +136,11 @@ Value OnnxBuilder::constantInt64(const ArrayRef<int64_t> intVals) const {
   return constant(denseAttr);
 }
 
+Value OnnxBuilder::constantScalarInt64(int64_t value) const {
+  return constant(DenseElementsAttr::get(
+      RankedTensorType::get({}, b().getI64Type()), ArrayRef<int64_t>{value}));
+}
+
 Value OnnxBuilder::constantFloat32(const ArrayRef<float> floatVals) const {
   auto shape = RankedTensorType::get(
       {static_cast<int64_t>(floatVals.size())}, b().getF32Type());
@@ -545,6 +550,19 @@ Value OnnxBuilder::slice(Type outputType, Value input, int64_t start,
   Value endVal = constant(b().getI64TensorAttr(ArrayRef<int64_t>({end})));
   Value stepVal = constant(b().getI64TensorAttr(ArrayRef<int64_t>({step})));
   return slice(outputType, input, startVal, endVal, /*axis*/ zeroVal, stepVal);
+}
+
+Value OnnxBuilder::sliceAlongAxis(
+    Value input, int64_t axis, int64_t start, int64_t end) const {
+  const auto type = mlir::cast<RankedTensorType>(input.getType());
+  SmallVector<int64_t> shape(type.getShape());
+  shape[axis] = end - start;
+  const Value starts = constantInt64({start});
+  const Value ends = constantInt64({end});
+  const Value axes = constantInt64({axis});
+  const Value steps = constantInt64({1});
+  const auto resultType = RankedTensorType::get(shape, type.getElementType());
+  return slice(resultType, input, starts, ends, axes, steps);
 }
 
 Value OnnxBuilder::softmax(Type outputType, Value input, int64_t axis) const {
