@@ -35,8 +35,10 @@
 #include "mlir/IR/Attributes.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinTypes.h"
+#include "mlir/IR/IRMapping.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/IR/TypeRange.h"
+#include "mlir/IR/TypeUtilities.h"
 #include "mlir/IR/Value.h"
 #include "mlir/IR/Verifier.h"
 #include "mlir/Pass/Pass.h"
@@ -6420,6 +6422,96 @@ public:
   }
 };
 
+// Convert a forward, axis-zero Scan with one carried tensor and one scan
+// result. Gather feeds one slice of each scan input to the cloned body.
+struct StaticScanToLoopPattern : OpRewritePattern<ONNXScanOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXScanOp scan, PatternRewriter &rewriter) const override {
+    if (!onnx_mlir::hasStaticUnquantizedTensors(scan) ||
+        onnx_mlir::hasEmptyTensor(scan))
+      return rewriter.notifyMatchFailure(
+          scan, "requires nonempty static unquantized tensors");
+    const bool hasOneCarriedState =
+        scan.getNumScanInputs() > 0 &&
+        scan.getNumScanInputs() == scan.getNumOperands() - 1;
+    const bool hasOneScanOutput = scan.getNumResults() == 2;
+    const bool usesDefaultAxesAndDirections =
+        !scan.getScanInputAxes() && !scan.getScanOutputAxes() &&
+        !scan.getScanInputDirections() && !scan.getScanOutputDirections();
+    if (!hasOneCarriedState || !hasOneScanOutput ||
+        !usesDefaultAxesAndDirections || !scan.getRegion().hasOneBlock())
+      return rewriter.notifyMatchFailure(scan,
+          "requires one state, one scan output, default axes and directions, "
+          "and a single-block body");
+
+    Block &scanBody = scan.getRegion().front();
+    const auto yield = dyn_cast_or_null<ONNXYieldOp>(scanBody.getTerminator());
+    const Value initial = scan.getVInitial().front();
+    const Type stateType = initial.getType();
+    const auto scanType =
+        cast<RankedTensorType>(scan.scan_outputs().front().getType());
+    if (scanType.getRank() == 0 ||
+        scanBody.getNumArguments() != scan.getNumOperands() || !yield ||
+        yield->getNumOperands() != 2)
+      return rewriter.notifyMatchFailure(scan, "incompatible body signature");
+
+    // The Loop state type must match at entry and exit. The scan result
+    // adds a leading dimension to the type yielded by each iteration.
+    const auto scanSliceType = scanType.clone(scanType.getShape().drop_front());
+    if (scanBody.getArgument(0).getType() != stateType ||
+        scan.v_final().front().getType() != stateType ||
+        yield->getOperand(0).getType() != stateType ||
+        yield->getOperand(1).getType() != scanSliceType)
+      return rewriter.notifyMatchFailure(
+          scan, "incompatible state or result type");
+
+    const int64_t tripCount = scanType.getDimSize(0);
+    const auto scanArgs = scanBody.getArguments().drop_front();
+    for (auto [input, arg] : llvm::zip(scan.scan_inputs(), scanArgs)) {
+      const auto type = cast<RankedTensorType>(input.getType());
+      if (type.getRank() == 0 || type.getDimSize(0) != tripCount ||
+          arg.getType() != type.clone(type.getShape().drop_front()))
+        return rewriter.notifyMatchFailure(
+            scan, "scan inputs must have matching trip counts and slice types");
+    }
+
+    const Location loc = scan.getLoc();
+    const onnx_mlir::OnnxBuilder builder(rewriter, loc);
+    auto loop = ONNXLoopOp::create(rewriter, loc, scan->getResultTypes(),
+        builder.constantScalarInt64(tripCount), builder.none(),
+        ValueRange{initial});
+    {
+      OpBuilder::InsertionGuard guard(rewriter);
+      const auto indexType = RankedTensorType::get({}, rewriter.getI64Type());
+      const auto conditionType =
+          RankedTensorType::get({}, rewriter.getI1Type());
+      Region &body = loop.getBody();
+      Block &loopBody = *rewriter.createBlock(&body, body.end(),
+          {indexType, conditionType, stateType}, {loc, loc, loc});
+      const Value index = loopBody.getArgument(0);
+      IRMapping mapping;
+      mapping.map(scanBody.getArgument(0), loopBody.getArgument(2));
+      for (auto [input, arg] : llvm::zip(scan.scan_inputs(), scanArgs)) {
+        const Value slice = builder.createTypedOpAndInferShapes<ONNXGatherOp>(
+            arg.getType(), input, index, int64_t{0});
+        mapping.map(arg, slice);
+      }
+      for (Operation &bodyOp : scanBody.without_terminator())
+        rewriter.clone(bodyOp, mapping);
+      const auto outputs = yield->getOperands();
+      const Value keepGoing = builder.constant(
+          DenseElementsAttr::get(conditionType, rewriter.getBoolAttr(true)));
+      ONNXYieldOp::create(rewriter, loc,
+          ValueRange{keepGoing, mapping.lookupOrDefault(outputs[0]),
+              mapping.lookupOrDefault(outputs[1])});
+    }
+    rewriter.replaceOp(scan, loop.getResults());
+    return success();
+  }
+};
+
 struct DecomposeONNXToONNXPass
     : public onnx_mlir::impl::DecomposeONNXToONNXPassBase<
           DecomposeONNXToONNXPass> {
@@ -6447,6 +6539,9 @@ void DecomposeONNXToONNXPass::runOnOperation() {
       enableHardSwishDecompose, enableDepthToSpaceDecompose,
       enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
       enableLstmDecompose, /*lstmDecompositionPredicate=*/{});
+
+  if (enableScanToLoop)
+    onnx_mlir::populateStaticScanToLoopPattern(patterns);
 
 #ifdef ONNX_MLIR_ENABLE_STABLEHLO
   if (this->target == "stablehlo") {
@@ -6608,6 +6703,11 @@ void onnx_mlir::getDecomposeONNXToONNXPatterns(
   patterns.insert<ReplaceCastLikeByCastPattern>(context);
 
   // TODO: consider whether to include SoftmaxPattern here
+}
+
+void onnx_mlir::populateStaticScanToLoopPattern(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  patterns.add<StaticScanToLoopPattern>(patterns.getContext(), benefit);
 }
 
 void onnx_mlir::populateDecomposeDepthToSpacePattern(

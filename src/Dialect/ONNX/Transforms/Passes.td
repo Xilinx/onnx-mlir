@@ -84,7 +84,12 @@ def SharedDecomposeRecomposePatternOptions {
 }
 
 def ONNXDecomposePatternOptions {
-  list<Option> options = [Option<"enableConvTransposeDecompose",
+  list<Option> options = [
+      Option<"enableScanToLoop", "enable-scan-to-loop",
+          "bool", /*default=*/"false",
+          "Convert static forward axis-zero Scan to Loop.">,
+
+      Option<"enableConvTransposeDecompose",
                               "enable-convtranspose", "bool",
                               /*default=*/"false",
                               "Enable decomposition of ConvTranspose.">,
@@ -248,6 +253,8 @@ def ONNXHybridTransformOptions {
     Option<"constantPropagation", "constant-propagation",
            "bool", /*default=*/"true",
            "Enable constant propagation in hybrid transform.">,
+    Option<"maxLoopUnrollCount", "max-loop-unroll-count", "int64_t", "64",
+           "Maximum constant onnx.Loop trip count to unroll.">,
     Option<"qdqConstProp", "qdq-const-prop",
            "bool", /*default=*/"false",
            "Enable constant propagation for QDQ.">,

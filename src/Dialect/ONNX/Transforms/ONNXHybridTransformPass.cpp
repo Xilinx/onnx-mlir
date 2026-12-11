@@ -119,7 +119,7 @@ struct ONNXHybridTransformPass
 
     if (constantPropagation) {
       getConstPropONNXToONNXPatterns(cumulativePatterns, qdqConstProp,
-          quantConstFold, /*maxLoopUnrollCount=*/64, dequantConstFold,
+          quantConstFold, maxLoopUnrollCount, dequantConstFold,
           dequantConstFoldWeights);
     }
 
@@ -136,6 +136,9 @@ struct ONNXHybridTransformPass
           enableHardSwishDecompose, enableDepthToSpaceDecompose,
           enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
           enableLstmDecompose, /*lstmDecompositionPredicate=*/{});
+
+      if (enableScanToLoop)
+        populateStaticScanToLoopPattern(cumulativePatterns);
 
 #ifdef ONNX_MLIR_ENABLE_STABLEHLO
       if (target == "stablehlo") {

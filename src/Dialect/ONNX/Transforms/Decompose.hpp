@@ -93,6 +93,9 @@ void getDecomposeONNXToONNXPatterns(mlir::RewritePatternSet &patterns,
     bool enableConvTransposeToResize = false, bool enableLstmDecompose = false,
     LSTMDecompositionPredicate lstmDecompositionPredicate = {});
 
+void populateStaticScanToLoopPattern(mlir::RewritePatternSet &patterns,
+    mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
+
 // Decompose onnx.DepthToSpace (DCR and CRD) into Reshape/Transpose/Reshape
 void populateDecomposeDepthToSpacePattern(mlir::RewritePatternSet &patterns,
     mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
