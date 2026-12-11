@@ -6422,6 +6422,87 @@ public:
   }
 };
 
+// Use a forward, axis-zero Scan so the same lowering handles CumProd and
+// the Scan from the LinearAttention schema function.
+struct DecomposeCumProdPattern : OpRewritePattern<ONNXCumProdOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  static Value buildScan(
+      PatternRewriter &rewriter, ONNXCumProdOp op, int64_t axis) {
+    const Location loc = op.getLoc();
+    const onnx_mlir::OnnxBuilder builder(rewriter, loc);
+    Value input = op.getX();
+    const auto type = cast<RankedTensorType>(input.getType());
+    if (type.getDimSize(axis) == 1)
+      return op.getExclusive() ? builder.constant(rewriter.getOneAttr(type))
+                               : input;
+
+    SmallVector<int64_t> permutation(type.getRank());
+    std::iota(permutation.begin(), permutation.end(), int64_t{0});
+    std::swap(permutation[0], permutation[axis]);
+    if (axis != 0)
+      input = builder.transposeInt64(input, permutation);
+    const auto scanType = cast<RankedTensorType>(input.getType());
+    const int64_t length = scanType.getDimSize(0);
+    const auto reverse = [&](Value value) {
+      return builder.slice(
+          scanType, value, length - 1, std::numeric_limits<int64_t>::min(), -1);
+    };
+    if (op.getReverse())
+      input = reverse(input);
+
+    // Seed the product from the first slice so inclusive mode copies it
+    // exactly, including any floating-point NaN payload.
+    const Value first = builder.sliceAlongAxis(input, 0, 0, 1);
+    const Value tail = builder.sliceAlongAxis(input, 0, 1, length);
+    const auto stateShape = scanType.getShape().drop_front();
+    const auto stateType = scanType.clone(stateShape);
+    const Value initial =
+        builder.reshape(stateType, first, builder.constantInt64(stateShape));
+    auto scan = ONNXScanOp::create(rewriter, loc,
+        TypeRange{stateType, tail.getType()}, ValueRange{initial, tail},
+        int64_t{1}, ArrayAttr{}, ArrayAttr{}, ArrayAttr{}, ArrayAttr{});
+    {
+      OpBuilder::InsertionGuard guard(rewriter);
+      Region &body = scan.getBody();
+      Block *block = rewriter.createBlock(
+          &body, body.end(), {stateType, stateType}, {loc, loc});
+      const Value product = block->getArgument(0);
+      const Value next = builder.mul(product, block->getArgument(1));
+      ONNXYieldOp::create(
+          rewriter, loc, ValueRange{next, op.getExclusive() ? product : next});
+    }
+
+    Value prefix = first;
+    if (op.getExclusive())
+      prefix = builder.constant(rewriter.getOneAttr(first.getType()));
+    Value output = builder.concat(scanType, {prefix, scan.getResult(1)}, 0);
+    if (op.getReverse())
+      output = reverse(output);
+    return axis == 0 ? output : builder.transposeInt64(output, permutation);
+  }
+
+  LogicalResult matchAndRewrite(
+      ONNXCumProdOp op, PatternRewriter &rewriter) const override {
+    if (!onnx_mlir::hasStaticUnquantizedTensors(op) ||
+        op.getX().getType() != op.getY().getType())
+      return failure();
+    const SmallVector<int64_t> axes = onnx_mlir::valToVector(op.getAxis());
+    if (axes.size() != 1)
+      return rewriter.notifyMatchFailure(op, "requires a constant axis");
+    const auto type = cast<RankedTensorType>(op.getX().getType());
+    const auto axis =
+        onnx_mlir::normalizeONNXAxisValue(axes.front(), type.getRank());
+    if (!axis)
+      return rewriter.notifyMatchFailure(op, "axis is out of range");
+
+    if (llvm::is_contained(type.getShape(), 0))
+      return rewriter.notifyMatchFailure(op, "requires a nonempty input");
+    rewriter.replaceOp(op, buildScan(rewriter, op, *axis));
+    return success();
+  }
+};
+
 // Convert a forward, axis-zero Scan with one carried tensor and one scan
 // result. Gather feeds one slice of each scan input to the cloned body.
 struct StaticScanToLoopPattern : OpRewritePattern<ONNXScanOp> {
@@ -6540,6 +6621,8 @@ void DecomposeONNXToONNXPass::runOnOperation() {
       enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
       enableLstmDecompose, /*lstmDecompositionPredicate=*/{});
 
+  if (enableCumProdDecompose)
+    onnx_mlir::populateDecomposeCumProdPattern(patterns);
   if (enableScanToLoop)
     onnx_mlir::populateStaticScanToLoopPattern(patterns);
 
@@ -6703,6 +6786,11 @@ void onnx_mlir::getDecomposeONNXToONNXPatterns(
   patterns.insert<ReplaceCastLikeByCastPattern>(context);
 
   // TODO: consider whether to include SoftmaxPattern here
+}
+
+void onnx_mlir::populateDecomposeCumProdPattern(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  patterns.add<DecomposeCumProdPattern>(patterns.getContext(), benefit);
 }
 
 void onnx_mlir::populateStaticScanToLoopPattern(

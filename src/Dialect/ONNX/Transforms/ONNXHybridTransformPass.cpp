@@ -137,6 +137,8 @@ struct ONNXHybridTransformPass
           enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
           enableLstmDecompose, /*lstmDecompositionPredicate=*/{});
 
+      if (enableCumProdDecompose)
+        populateDecomposeCumProdPattern(cumulativePatterns);
       if (enableScanToLoop)
         populateStaticScanToLoopPattern(cumulativePatterns);
 

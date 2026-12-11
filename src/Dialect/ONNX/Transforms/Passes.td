@@ -85,6 +85,9 @@ def SharedDecomposeRecomposePatternOptions {
 
 def ONNXDecomposePatternOptions {
   list<Option> options = [
+      Option<"enableCumProdDecompose", "enable-cumprod-decompose",
+          "bool", /*default=*/"false", "Enable decomposition of CumProd.">,
+
       Option<"enableScanToLoop", "enable-scan-to-loop",
           "bool", /*default=*/"false",
           "Convert static forward axis-zero Scan to Loop.">,
