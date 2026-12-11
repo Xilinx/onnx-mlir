@@ -266,6 +266,9 @@ public:
   // bool (contrary to how DenseElementsAttr::getRawData() bit packs bools).
   onnx_mlir::ArrayBuffer<char> getRawBytes() const;
 
+  // Returns the raw bytes of one element of a splat.
+  onnx_mlir::ArrayBuffer<char> getRawSplatBytes() const;
+
   // Returns a pointer to the underlying data as a flat WideNum array, if
   // everything aligns, otherwise makes and returns a copy.
   onnx_mlir::ArrayBuffer<WideNum> getWideNums() const;

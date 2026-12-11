@@ -872,6 +872,7 @@ def ONNXBernoulliOp:ONNX_Op<"Bernoulli",
 
 def ONNXBitCastOp:ONNX_Op<"BitCast",
   [Pure, OpVersionTrait<26>, SameOperandsAndResultShape, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>, DeclareOpInterfaceMethods<ShapeHelperOpInterface>, DeclareOpInterfaceMethods<ResultTypeInferenceOpInterface>]> {
+  let hasCanonicalizer = 1;
   let summary = "ONNX BitCast operation";
   let description = [{
   Reinterprets the binary representation of a tensor as a different data type,

@@ -832,6 +832,7 @@ OpsWithCanonicalizer = [
     "AveragePool",
     "BatchNormalization",
     "BatchNormalizationV9",
+    "BitCast",
     "BitwiseNot",
     "Cast",
     "Ceil",
