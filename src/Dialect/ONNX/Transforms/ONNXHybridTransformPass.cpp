@@ -145,6 +145,8 @@ struct ONNXHybridTransformPass
         populateDecomposeLinearAttentionPattern(cumulativePatterns);
       if (enableScanToLoop)
         populateStaticScanToLoopPattern(cumulativePatterns);
+      if (enableSwishDecompose)
+        populateDecomposeSwishPattern(cumulativePatterns);
 
 #ifdef ONNX_MLIR_ENABLE_STABLEHLO
       if (target == "stablehlo") {

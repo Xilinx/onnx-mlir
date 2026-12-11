@@ -6422,6 +6422,19 @@ public:
   }
 };
 
+struct DecomposeSwishPattern : OpRewritePattern<ONNXSwishOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXSwishOp op, PatternRewriter &rewriter) const override {
+    if (!onnx_mlir::hasStaticUnquantizedTensors(op) ||
+        op.getX().getType() != op.getY().getType())
+      return failure();
+    return onnx_mlir::expandONNXSchemaFunction(
+        op, op.getSchemaFunctionNode(), op.getOpVersion(), rewriter);
+  }
+};
+
 // Use a forward, axis-zero Scan so the same lowering handles CumProd and
 // the Scan from the LinearAttention schema function.
 struct DecomposeCumProdPattern : OpRewritePattern<ONNXCumProdOp> {
@@ -6686,6 +6699,8 @@ void DecomposeONNXToONNXPass::runOnOperation() {
     onnx_mlir::populateDecomposeLinearAttentionPattern(patterns);
   if (enableScanToLoop)
     onnx_mlir::populateStaticScanToLoopPattern(patterns);
+  if (enableSwishDecompose)
+    onnx_mlir::populateDecomposeSwishPattern(patterns);
 
 #ifdef ONNX_MLIR_ENABLE_STABLEHLO
   if (this->target == "stablehlo") {
@@ -6868,6 +6883,11 @@ void onnx_mlir::populateDecomposeLinearAttentionPattern(
 void onnx_mlir::populateStaticScanToLoopPattern(
     RewritePatternSet &patterns, PatternBenefit benefit) {
   patterns.add<StaticScanToLoopPattern>(patterns.getContext(), benefit);
+}
+
+void onnx_mlir::populateDecomposeSwishPattern(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  patterns.add<DecomposeSwishPattern>(patterns.getContext(), benefit);
 }
 
 void onnx_mlir::populateDecomposeDepthToSpacePattern(

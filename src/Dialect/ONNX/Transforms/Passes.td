@@ -98,6 +98,9 @@ def ONNXDecomposePatternOptions {
           "bool", /*default=*/"false",
           "Convert static forward axis-zero Scan to Loop.">,
 
+      Option<"enableSwishDecompose", "enable-swish-decompose",
+          "bool", /*default=*/"false", "Enable decomposition of Swish.">,
+
       Option<"enableConvTransposeDecompose",
                               "enable-convtranspose", "bool",
                               /*default=*/"false",
