@@ -6503,6 +6503,36 @@ struct DecomposeCumProdPattern : OpRewritePattern<ONNXCumProdOp> {
   }
 };
 
+// Expand the ONNX reference body into Concat, grouped Conv, optional f32
+// SiLU (Cast, Sigmoid, Mul, CastLike), and Slice.
+struct DecomposeCausalConvWithStatePattern
+    : OpRewritePattern<ONNXCausalConvWithStateOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXCausalConvWithStateOp op, PatternRewriter &rewriter) const override {
+    if (!onnx_mlir::hasStaticUnquantizedTensors(op))
+      return failure();
+    const auto inputType = cast<RankedTensorType>(op.getInput().getType());
+    if (llvm::is_contained(inputType.getShape(), 0))
+      return failure();
+    const auto stateType =
+        cast<RankedTensorType>(op.getPresentState().getType());
+    const Type element = inputType.getElementType();
+    if (llvm::any_of(op->getOperands(),
+            [&](Value value) {
+              return !onnx_mlir::isNoneValue(value) &&
+                     mlir::getElementTypeOrSelf(value) != element;
+            }) ||
+        op.getOutput().getType() != inputType ||
+        stateType.getElementType() != element)
+      return failure();
+
+    return onnx_mlir::expandONNXSchemaFunction(
+        op, op.getSchemaFunctionNode(), op.getOpVersion(), rewriter);
+  }
+};
+
 // Convert a forward, axis-zero Scan with one carried tensor and one scan
 // result. Gather feeds one slice of each scan input to the cloned body.
 struct StaticScanToLoopPattern : OpRewritePattern<ONNXScanOp> {
@@ -6621,6 +6651,8 @@ void DecomposeONNXToONNXPass::runOnOperation() {
       enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
       enableLstmDecompose, /*lstmDecompositionPredicate=*/{});
 
+  if (enableCausalConvWithStateDecompose)
+    onnx_mlir::populateDecomposeCausalConvWithStatePattern(patterns);
   if (enableCumProdDecompose)
     onnx_mlir::populateDecomposeCumProdPattern(patterns);
   if (enableScanToLoop)
@@ -6786,6 +6818,12 @@ void onnx_mlir::getDecomposeONNXToONNXPatterns(
   patterns.insert<ReplaceCastLikeByCastPattern>(context);
 
   // TODO: consider whether to include SoftmaxPattern here
+}
+
+void onnx_mlir::populateDecomposeCausalConvWithStatePattern(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  patterns.add<DecomposeCausalConvWithStatePattern>(
+      patterns.getContext(), benefit);
 }
 
 void onnx_mlir::populateDecomposeCumProdPattern(

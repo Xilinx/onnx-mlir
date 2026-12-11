@@ -85,6 +85,9 @@ def SharedDecomposeRecomposePatternOptions {
 
 def ONNXDecomposePatternOptions {
   list<Option> options = [
+      Option<"enableCausalConvWithStateDecompose", "enable-causalconvwithstate-decompose",
+          "bool", /*default=*/"false", "Enable decomposition of CausalConvWithState.">,
+
       Option<"enableCumProdDecompose", "enable-cumprod-decompose",
           "bool", /*default=*/"false", "Enable decomposition of CumProd.">,
 
