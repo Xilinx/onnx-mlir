@@ -98,6 +98,8 @@ void populateDecomposeCausalConvWithStatePattern(
     mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
 void populateDecomposeCumProdPattern(mlir::RewritePatternSet &patterns,
     mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
+void populateDecomposeLinearAttentionPattern(mlir::RewritePatternSet &patterns,
+    mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
 void populateStaticScanToLoopPattern(mlir::RewritePatternSet &patterns,
     mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
 

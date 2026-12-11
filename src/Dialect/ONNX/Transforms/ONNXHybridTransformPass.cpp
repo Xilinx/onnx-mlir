@@ -141,6 +141,8 @@ struct ONNXHybridTransformPass
         populateDecomposeCausalConvWithStatePattern(cumulativePatterns);
       if (enableCumProdDecompose)
         populateDecomposeCumProdPattern(cumulativePatterns);
+      if (enableLinearAttentionDecompose)
+        populateDecomposeLinearAttentionPattern(cumulativePatterns);
       if (enableScanToLoop)
         populateStaticScanToLoopPattern(cumulativePatterns);
 

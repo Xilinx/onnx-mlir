@@ -91,6 +91,9 @@ def ONNXDecomposePatternOptions {
       Option<"enableCumProdDecompose", "enable-cumprod-decompose",
           "bool", /*default=*/"false", "Enable decomposition of CumProd.">,
 
+      Option<"enableLinearAttentionDecompose", "enable-linearattention-decompose",
+          "bool", /*default=*/"false", "Enable decomposition of LinearAttention.">,
+
       Option<"enableScanToLoop", "enable-scan-to-loop",
           "bool", /*default=*/"false",
           "Convert static forward axis-zero Scan to Loop.">,

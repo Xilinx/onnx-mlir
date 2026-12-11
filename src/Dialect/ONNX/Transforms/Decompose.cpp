@@ -6623,6 +6623,33 @@ struct StaticScanToLoopPattern : OpRewritePattern<ONNXScanOp> {
   }
 };
 
+// Import the ONNX reference decomposition, which uses a time-major Scan.
+struct DecomposeLinearAttentionPattern
+    : OpRewritePattern<ONNXLinearAttentionOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXLinearAttentionOp op, PatternRewriter &rewriter) const override {
+    if (!onnx_mlir::hasStaticUnquantizedTensors(op))
+      return failure();
+    if (onnx_mlir::hasEmptyTensor(op))
+      return rewriter.notifyMatchFailure(op, "requires nonempty tensors");
+
+    const Type queryElement = mlir::getElementTypeOrSelf(op.getQuery());
+    const Value past = op.getPastState();
+    const Type stateElement = onnx_mlir::isNoneValue(past)
+                                  ? queryElement
+                                  : mlir::getElementTypeOrSelf(past);
+    if (mlir::getElementTypeOrSelf(op.getOutput()) != queryElement ||
+        mlir::getElementTypeOrSelf(op.getPresentState()) != stateElement)
+      return rewriter.notifyMatchFailure(
+          op, "result element types must match the schema");
+
+    return onnx_mlir::expandONNXSchemaFunction(
+        op, op.getSchemaFunctionNode(), op.getOpVersion(), rewriter);
+  }
+};
+
 struct DecomposeONNXToONNXPass
     : public onnx_mlir::impl::DecomposeONNXToONNXPassBase<
           DecomposeONNXToONNXPass> {
@@ -6655,6 +6682,8 @@ void DecomposeONNXToONNXPass::runOnOperation() {
     onnx_mlir::populateDecomposeCausalConvWithStatePattern(patterns);
   if (enableCumProdDecompose)
     onnx_mlir::populateDecomposeCumProdPattern(patterns);
+  if (enableLinearAttentionDecompose)
+    onnx_mlir::populateDecomposeLinearAttentionPattern(patterns);
   if (enableScanToLoop)
     onnx_mlir::populateStaticScanToLoopPattern(patterns);
 
@@ -6829,6 +6858,11 @@ void onnx_mlir::populateDecomposeCausalConvWithStatePattern(
 void onnx_mlir::populateDecomposeCumProdPattern(
     RewritePatternSet &patterns, PatternBenefit benefit) {
   patterns.add<DecomposeCumProdPattern>(patterns.getContext(), benefit);
+}
+
+void onnx_mlir::populateDecomposeLinearAttentionPattern(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  patterns.add<DecomposeLinearAttentionPattern>(patterns.getContext(), benefit);
 }
 
 void onnx_mlir::populateStaticScanToLoopPattern(
