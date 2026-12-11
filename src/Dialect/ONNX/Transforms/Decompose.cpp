@@ -6560,6 +6560,94 @@ struct DecomposeCausalConvWithStatePattern
   }
 };
 
+// Zero starts use Slice to keep the cache suffix and Concat to prepend the
+// update. An update that fills the cache replaces it directly.
+//
+// Indexed writes use ScatterElements with per-batch sequence indices.
+struct DecomposeTensorScatterPattern : OpRewritePattern<ONNXTensorScatterOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXTensorScatterOp op, PatternRewriter &rewriter) const override {
+    if (!onnx_mlir::hasStaticUnquantizedTensors(op) ||
+        op.getPastCache().getType() != op.getPresentCache().getType() ||
+        mlir::getElementTypeOrSelf(op.getPastCache()) !=
+            mlir::getElementTypeOrSelf(op.getUpdate()))
+      return failure();
+    const auto cacheType = cast<RankedTensorType>(op.getPastCache().getType());
+    const auto updateType = cast<RankedTensorType>(op.getUpdate().getType());
+    const int64_t rank = cacheType.getRank();
+    const int64_t axis = *onnx_mlir::normalizeONNXAxisValue(op.getAxis(), rank);
+    const int64_t length = updateType.getDimSize(axis);
+    const int64_t capacity = cacheType.getDimSize(axis);
+    const Value cache = op.getPastCache();
+    const Value update = op.getUpdate();
+    const Value writeIndices = op.getWriteIndices();
+    if (llvm::is_contained(updateType.getShape(), 0)) {
+      rewriter.replaceOp(op, cache);
+      return success();
+    }
+
+    const Location loc = op.getLoc();
+    const onnx_mlir::OnnxBuilder builder(rewriter, loc);
+    const Type element = cacheType.getElementType();
+    const bool hasNarrowFloat =
+        isa<FloatType>(element) && element.getIntOrFloatBitWidth() < 16;
+    const SmallVector<int64_t> constantStarts =
+        onnx_mlir::valToVector(writeIndices);
+    if (onnx_mlir::isNoneValue(writeIndices) ||
+        (!constantStarts.empty() &&
+            llvm::all_of(
+                constantStarts, [](int64_t start) { return start == 0; }))) {
+      if (length != capacity && hasNarrowFloat)
+        return failure();
+      Value result = update;
+      if (length != capacity)
+        result = builder.concat(cacheType,
+            {update, builder.sliceAlongAxis(cache, axis, length, capacity)},
+            axis);
+      rewriter.replaceOp(op, result);
+      return success();
+    }
+
+    // Indexed scatter has a narrower element type set than TensorScatter.
+    if (hasNarrowFloat)
+      return failure();
+    if (const auto integer = dyn_cast<IntegerType>(element);
+        integer && integer.getWidth() > 1 && integer.getWidth() < 8)
+      return failure();
+
+    SmallVector<int64_t> startShape(rank, 1);
+    startShape[0] = cacheType.getDimSize(0);
+    Value starts = builder.reshape(writeIndices, startShape);
+    SmallVector<int64_t> offsetShape(rank, 1);
+    offsetShape[axis] = length;
+    const Type i64 = rewriter.getI64Type();
+    SmallVector<int64_t> offsets(length);
+    std::iota(offsets.begin(), offsets.end(), int64_t{0});
+    Value offset = builder.constant(DenseElementsAttr::get(
+        RankedTensorType::get(offsetShape, i64), ArrayRef<int64_t>(offsets)));
+    if (op.getMode() == "circular") {
+      const Value modulus = builder.constantScalarInt64(capacity);
+      starts = ONNXModOp::create(
+          rewriter, loc, starts.getType(), starts, modulus, int64_t{0});
+      // Subtract capacity from the offset before adding it to the start so
+      // that the addition stays in range when the index wraps.
+      const Value remaining = builder.sub(modulus, starts);
+      const Value wraps = builder.greaterEqual(offset, remaining);
+      offset = builder.where(cast<RankedTensorType>(wraps.getType()).clone(i64),
+          wraps, builder.sub(offset, modulus), offset);
+    }
+    const Value indices =
+        builder.expand(updateType.clone(updateType.getShape(), i64),
+            builder.add(starts, offset),
+            builder.constantInt64(updateType.getShape()));
+    rewriter.replaceOpWithNewOp<ONNXScatterElementsOp>(
+        op, cacheType, cache, indices, update, axis, "none");
+    return success();
+  }
+};
+
 // Convert a forward, axis-zero Scan with one carried tensor and one scan
 // result. Gather feeds one slice of each scan input to the cloned body.
 struct StaticScanToLoopPattern : OpRewritePattern<ONNXScanOp> {
@@ -6717,6 +6805,8 @@ void DecomposeONNXToONNXPass::runOnOperation() {
     onnx_mlir::populateDecomposeSwiGLUPattern(patterns);
   if (enableSwishDecompose)
     onnx_mlir::populateDecomposeSwishPattern(patterns);
+  if (enableTensorScatterDecompose)
+    onnx_mlir::populateDecomposeTensorScatterPattern(patterns);
 
 #ifdef ONNX_MLIR_ENABLE_STABLEHLO
   if (this->target == "stablehlo") {
@@ -6909,6 +6999,11 @@ void onnx_mlir::populateDecomposeSwiGLUPattern(
 void onnx_mlir::populateDecomposeSwishPattern(
     RewritePatternSet &patterns, PatternBenefit benefit) {
   patterns.add<DecomposeSwishPattern>(patterns.getContext(), benefit);
+}
+
+void onnx_mlir::populateDecomposeTensorScatterPattern(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  patterns.add<DecomposeTensorScatterPattern>(patterns.getContext(), benefit);
 }
 
 void onnx_mlir::populateDecomposeDepthToSpacePattern(

@@ -104,6 +104,9 @@ def ONNXDecomposePatternOptions {
       Option<"enableSwishDecompose", "enable-swish-decompose",
           "bool", /*default=*/"false", "Enable decomposition of Swish.">,
 
+      Option<"enableTensorScatterDecompose", "enable-tensorscatter-decompose",
+          "bool", /*default=*/"false", "Enable decomposition of TensorScatter.">,
+
       Option<"enableConvTransposeDecompose",
                               "enable-convtranspose", "bool",
                               /*default=*/"false",
