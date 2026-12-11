@@ -268,7 +268,7 @@ LogicalResult verifyShapeForLayerNorm(OP_TYPE *op) {
 
   // Axis attribute (if specified) must be in the range [-r,r), where r =
   // rank(input).
-  if (!isAxisInRange(axis, XRank))
+  if (!normalizeAxisInPlace(axis, XRank))
     return op->emitOpError("axis must be in [-r, r) range]");
 
   // Check bias B.

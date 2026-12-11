@@ -1101,7 +1101,7 @@ std::optional<int64_t> getONNXAxisNormalizationRank(
 
 std::optional<int64_t> normalizeONNXAxisValue(
     int64_t axis, int64_t rank, bool includeRank) {
-  if (!isAxisInRange(axis, rank, includeRank))
+  if (!normalizeAxisInPlace(axis, rank, includeRank))
     return std::nullopt;
   return axis;
 }
