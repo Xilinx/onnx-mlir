@@ -53,7 +53,7 @@ func.func @zero_extent(%x: tensor<2x0x3xf32>, %y: tensor<0x3xf32>) -> tensor<2x0
 
 // CHECK-LABEL: func.func @non_broadcast_parameters
 func.func @non_broadcast_parameters(%x: tensor<2x3xf32>, %type: tensor<i32>, %bound: tensor<f32>) -> (tensor<2x3xi32>, tensor<2x3xf32>) {
-  // CHECK: "onnx.CastLike"(%arg0, %arg1)
+  // CHECK: onnx.CastLike(%arg0, %arg1)
   // CHECK: "onnx.Clip"(%arg0, %arg2, %arg2)
   %cast = "onnx.CastLike"(%x, %type) : (tensor<2x3xf32>, tensor<i32>) -> tensor<2x3xi32>
   %clip = "onnx.Clip"(%x, %bound, %bound) : (tensor<2x3xf32>, tensor<f32>, tensor<f32>) -> tensor<2x3xf32>

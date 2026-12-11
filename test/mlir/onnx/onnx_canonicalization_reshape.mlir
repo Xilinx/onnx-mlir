@@ -110,7 +110,7 @@ func.func @unsqueeze_cast_squeeze_to_cast(%arg0: tensor<10x10xf32>) -> tensor<10
   %3 = "onnx.Cast"(%2) {to = i64} : (tensor<1x10x1x10xf32>) -> tensor<1x10x1x10xi64>
   %4 = "onnx.Squeeze"(%3, %s_axes) : (tensor<1x10x1x10xi64>, tensor<2xi64>) -> tensor<10x10xi64>
   onnx.Return %4 : tensor<10x10xi64>
-  // CHECK: [[RES:%.+]] = "onnx.Cast"(%arg0) {{.*}} : (tensor<10x10xf32>) -> tensor<10x10xi64>
+  // CHECK: [[RES:%.+]] = onnx.Cast(%arg0) {{.*}} : (tensor<10x10xf32>) -> tensor<10x10xi64>
   // CHECK: onnx.Return [[RES]]
   // CHECK-NOT: "onnx.Unsqueeze"
   // CHECK-NOT: "onnx.Squeeze"

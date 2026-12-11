@@ -353,14 +353,24 @@ bool isNotConvProducer(mlir::Value val) {
   return true; // If no defining op, assume it's safe
 }
 
-// Cast a variadic input using the given `saturate` and `to`.
+bool canMoveCastBeforeConcatOrSlice(TypeAttr to) {
+  Type type = to.getValue();
+  if (auto floatType = dyn_cast<FloatType>(type))
+    return floatType.getWidth() >= 16;
+  if (auto integerType = dyn_cast<IntegerType>(type))
+    return integerType.getWidth() != 2;
+  return true;
+}
+
+// Preserve conversion attributes when casting each variadic input.
 SmallVector<Value, 4> castVariadicInput(PatternRewriter &rewriter, Location loc,
-    ValueRange inputs, IntegerAttr saturate, TypeAttr to) {
+    ValueRange inputs, StringAttr roundMode, IntegerAttr saturate,
+    TypeAttr to) {
   SmallVector<Value, 4> castInputs;
   for (Value inp : inputs) {
     ShapedType inpType = mlir::cast<ShapedType>(inp.getType());
-    ONNXCastOp castOp = ONNXCastOp::create(
-        rewriter, loc, inpType.clone(to.getValue()), inp, saturate, to);
+    ONNXCastOp castOp = ONNXCastOp::create(rewriter, loc,
+        inpType.clone(to.getValue()), inp, roundMode, saturate, to);
     castInputs.emplace_back(castOp.getResult());
   }
   return castInputs;
@@ -5138,7 +5148,8 @@ struct FuseCastBetweenReshapesPattern : public OpRewritePattern<ONNXReshapeOp> {
     Location fusedLoc = rewriter.getFusedLoc(
         {innerReshape.getLoc(), castOp.getLoc(), outerReshape.getLoc()});
     Value newCast = ONNXCastOp::create(rewriter, fusedLoc, outerTy,
-        innerReshape.getData(), castOp.getSaturateAttr(), castOp.getToAttr());
+        innerReshape.getData(), castOp.getRoundModeAttr(),
+        castOp.getSaturateAttr(), castOp.getToAttr());
     rewriter.replaceOp(outerReshape, newCast);
     return success();
   }
@@ -5487,6 +5498,38 @@ struct FuseConv1x1IntoConvPattern : public OpRewritePattern<ONNXConvOp> {
         bf, "NOTSET", ones, /*group=*/1, kernelShape, pads, ones);
 
     rewriter.replaceOp(conv2, fusedConv);
+    return success();
+  }
+};
+
+// Normalize policies that do not affect conversion to the destination type.
+template <typename CastOp>
+struct NormalizeCastPoliciesPattern : public OpRewritePattern<CastOp> {
+  using OpRewritePattern<CastOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      CastOp castOp, PatternRewriter &rewriter) const override {
+    Type target;
+    if constexpr (std::is_same_v<CastOp, ONNXCastOp>)
+      target = castOp.getTo();
+    else
+      target = getElementTypeOrSelf(castOp.getTargetType().getType());
+    auto floatType = dyn_cast<FloatType>(target);
+    const bool resetRoundMode =
+        !isa<Float8E8M0FNUType>(target) && castOp.getRoundMode() != "up";
+    const bool resetSaturate =
+        (!floatType || floatType.getWidth() != 8) && castOp.getSaturate() != 1;
+    if (!resetRoundMode && !resetSaturate)
+      return failure();
+
+    rewriter.modifyOpInPlace(castOp, [&]() {
+      if (resetRoundMode)
+        castOp.setRoundModeAttr(rewriter.getStringAttr("up"));
+      if (resetSaturate)
+        castOp.setSaturateAttr(rewriter.getIntegerAttr(
+            IntegerType::get(rewriter.getContext(), 64, IntegerType::Signed),
+            1));
+    });
     return success();
   }
 };
@@ -6131,7 +6174,14 @@ void ONNXCastOp::getCanonicalizationPatterns(
     result.insert<SwapCastConcatPattern>(context);
     result.insert<SwapCastSlicePattern>(context);
   }
-  result.insert<FoldConsecutiveCastPattern>(context);
+  result.insert<FoldConsecutiveCastPattern,
+      NormalizeCastPoliciesPattern<ONNXCastOp>>(context);
+}
+
+/// on the ONNXCastLikeOp.
+void ONNXCastLikeOp::getCanonicalizationPatterns(
+    RewritePatternSet &result, MLIRContext *context) {
+  result.insert<NormalizeCastPoliciesPattern<ONNXCastLikeOp>>(context);
 }
 
 /// on the ONNXCeilOp.
