@@ -3431,16 +3431,16 @@ func.func @layernorm_with_zero_bias(%arg0: tensor<1x384x768xf32>, %arg1: tensor<
 
 // -----
 
-// Recognize the bias and fold into RMSLayerNorm.
-func.func @rmslayernorm_with_foldable_bias(%arg0: tensor<1x384x768xf32>, %arg1: tensor<768xf32>, %bias: tensor<768xf32>) -> tensor<1x384x768xf32> {
-  %0 = "onnx.NoValue"() {value} : () -> none
-  %NormScaled, %InvStdDev = "onnx.RMSLayerNormalization"(%arg0, %arg1, %0) {axis = 2 : si64, epsilon = 1.200000e+00 : f32, stash_type = 1 : si64} : (tensor<1x384x768xf32>, tensor<768xf32>, none) -> (tensor<1x384x768xf32>, none)
+// Keep the bias as an explicit Add after RMSNormalization.
+func.func @rms_norm_with_bias(%arg0: tensor<1x384x768xf32>, %arg1: tensor<768xf32>, %bias: tensor<768xf32>) -> tensor<1x384x768xf32> {
+  %NormScaled = "onnx.RMSNormalization"(%arg0, %arg1) {axis = 2 : si64, epsilon = 1.200000e+00 : f32, stash_type = 1 : si64} : (tensor<1x384x768xf32>, tensor<768xf32>) -> tensor<1x384x768xf32>
   %Y = "onnx.Add"(%bias, %NormScaled) : (tensor<768xf32>, tensor<1x384x768xf32>) -> tensor<1x384x768xf32>
   return %Y : tensor<1x384x768xf32>
-// CHECK-LABEL:  func.func @rmslayernorm_with_foldable_bias
+// CHECK-LABEL:  func.func @rms_norm_with_bias
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<1x384x768xf32>, [[PARAM_1_:%.+]]: tensor<768xf32>, [[PARAM_2_:%.+]]: tensor<768xf32>) -> tensor<1x384x768xf32> {
-// CHECK:           [[Y_:%.+]],  [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[PARAM_0_]], [[PARAM_1_]], [[PARAM_2_]]) {axis = 2 : si64, epsilon = 1.200000e+00 : f32, stash_type = 1 : si64} : (tensor<1x384x768xf32>, tensor<768xf32>, tensor<768xf32>) -> (tensor<1x384x768xf32>, none)
-// CHECK:           return [[Y_]] : tensor<1x384x768xf32>
+// CHECK:           [[Y_:%.+]] = "onnx.RMSNormalization"([[PARAM_0_]], [[PARAM_1_]]) {axis = 2 : si64, epsilon = 1.200000e+00 : f32, stash_type = 1 : si64} : (tensor<1x384x768xf32>, tensor<768xf32>) -> tensor<1x384x768xf32>
+// CHECK:           [[BIASED:%.+]] = "onnx.Add"([[PARAM_2_]], [[Y_]])
+// CHECK:           return [[BIASED]] : tensor<1x384x768xf32>
 // CHECK:         }
 }
 
@@ -3520,15 +3520,13 @@ func.func @layernorm_broadcast(%arg0: tensor<1x384x768xf32>, %arg1: tensor<768xf
 
 // Recognize the scale and fold into the RMSNorm.
 func.func @rmslayernorm_with_neutral_scale(%arg0: tensor<1x384x768xf32>, %arg1: tensor<768xf32>, %mulVal: tensor<768xf32>) -> tensor<1x384x768xf32> {
-  %0 = "onnx.NoValue"() {value} : () -> none
   %1 = onnx.Constant dense<1.000000e+00> : tensor<768xf32>
-  %NormScaled, %InvStdDev = "onnx.RMSLayerNormalization"(%arg0, %1, %0) {axis = 2 : si64, epsilon = 1.200000e+00 : f32, stash_type = 1 : si64} : (tensor<1x384x768xf32>, tensor<768xf32>, none) -> (tensor<1x384x768xf32>, none)
+  %NormScaled = "onnx.RMSNormalization"(%arg0, %1) {axis = 2 : si64, epsilon = 1.200000e+00 : f32, stash_type = 1 : si64} : (tensor<1x384x768xf32>, tensor<768xf32>) -> tensor<1x384x768xf32>
   %Y = "onnx.Mul"(%mulVal, %NormScaled) : (tensor<768xf32>, tensor<1x384x768xf32>) -> tensor<1x384x768xf32>
   return %Y : tensor<1x384x768xf32>
 // CHECK-LABEL:  func.func @rmslayernorm_with_neutral_scale
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<1x384x768xf32>, [[PARAM_1_:%.+]]: tensor<768xf32>, [[PARAM_2_:%.+]]: tensor<768xf32>) -> tensor<1x384x768xf32> {
-// CHECK:           [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[PARAM_0_]], [[PARAM_2_]], [[VAR_0_]]) {axis = 2 : si64, epsilon = 1.200000e+00 : f32, stash_type = 1 : si64} : (tensor<1x384x768xf32>, tensor<768xf32>, none) -> (tensor<1x384x768xf32>, none)
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.RMSNormalization"([[PARAM_0_]], [[PARAM_2_]]) {axis = 2 : si64, epsilon = 1.200000e+00 : f32, stash_type = 1 : si64} : (tensor<1x384x768xf32>, tensor<768xf32>) -> tensor<1x384x768xf32>
 // CHECK:           return [[VAR_Y_]] : tensor<1x384x768xf32>
 // CHECK:         }
 }
@@ -3656,26 +3654,22 @@ func.func @layernorm_transpose_bias_fusable(%arg0: tensor<1x128x128x4xf32>) -> t
 
 // -----
 
-func.func @rms_layernorm_transpose_bias_fusable(%arg0: tensor<1x128x128x4xf32>) -> tensor<1x4x128x128xf32> {
-  %0 = "onnx.NoValue"() {value} : () -> none
+func.func @rms_norm_transpose_with_bias(%arg0: tensor<1x128x128x4xf32>) -> tensor<1x4x128x128xf32> {
   %1 = onnx.Constant dense<2.000000e-01> : tensor<4x1x1xf32>
   %2 = onnx.Constant dense<1.000000e-01> : tensor<1x1x1x4xf32>
-  %Y, %InvStdDev = "onnx.RMSLayerNormalization"(%arg0, %2, %0) {axis = 3 : si64, epsilon = 9.99999997E-7 : f32, stash_type = 1 : si64} : (tensor<1x128x128x4xf32>, tensor<1x1x1x4xf32>, none) -> (tensor<1x128x128x4xf32>, none)
+  %Y = "onnx.RMSNormalization"(%arg0, %2) {axis = 3 : si64, epsilon = 9.99999997E-7 : f32, stash_type = 1 : si64} : (tensor<1x128x128x4xf32>, tensor<1x1x1x4xf32>) -> tensor<1x128x128x4xf32>
   %3 = "onnx.Transpose"(%Y) {perm = [0, 3, 1, 2]} : (tensor<1x128x128x4xf32>) -> tensor<1x4x128x128xf32>
   %4 = "onnx.Add"(%3, %1) {onnx_node_name = "/mask_downscaling/mask_downscaling.1/Add_1"} : (tensor<1x4x128x128xf32>, tensor<4x1x1xf32>) -> tensor<1x4x128x128xf32>
   return %4 : tensor<1x4x128x128xf32>
 }
-// CHECK-LABEL:  func.func @rms_layernorm_transpose_bias_fusable
-// CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<1x128x128x4xf32>) -> tensor<1x4x128x128xf32> {
-// CHECK-DAG:       [[VAR_0_:%.+]] = onnx.Constant dense<2.000000e-01> : tensor<4x1x1xf32>
-// CHECK-DAG:       [[VAR_1_:%.+]] = onnx.Constant dense<1.000000e-01> : tensor<1x1x1x4xf32>
-// CHECK-DAG:       [[VAR_2_:%.+]] = onnx.Constant dense<[1, 4, 1, 1]> : tensor<4xi64>
-// CHECK:           [[VAR_3_:%.+]] = "onnx.Reshape"([[VAR_0_]], [[VAR_2_]]) {allowzero = 0 : si64} : (tensor<4x1x1xf32>, tensor<4xi64>) -> tensor<1x4x1x1xf32>
-// CHECK:           [[VAR_4_:%.+]] = "onnx.Transpose"([[VAR_3_]]) {perm = [0, 2, 3, 1]} : (tensor<1x4x1x1xf32>) -> tensor<1x1x1x4xf32>
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[PARAM_0_]], [[VAR_1_]], [[VAR_4_]]) {axis = 3 : si64, epsilon = 9.99999997E-7 : f32, stash_type = 1 : si64} : (tensor<1x128x128x4xf32>, tensor<1x1x1x4xf32>, tensor<1x1x1x4xf32>) -> (tensor<1x128x128x4xf32>, none)
-// CHECK:           [[VAR_5_:%.+]] = "onnx.Transpose"([[VAR_Y_]]) {perm = [0, 3, 1, 2]} : (tensor<1x128x128x4xf32>) -> tensor<1x4x128x128xf32>
-// CHECK:           return [[VAR_5_]] : tensor<1x4x128x128xf32>
-// CHECK:         }
+// CHECK-LABEL: func.func @rms_norm_transpose_with_bias
+// CHECK-SAME: ([[INPUT:%.+]]: tensor<1x128x128x4xf32>)
+// CHECK-DAG: [[BIAS:%.+]] = onnx.Constant dense<2.000000e-01> : tensor<4x1x1xf32>
+// CHECK-DAG: [[SCALE:%.+]] = onnx.Constant dense<1.000000e-01> : tensor<1x1x1x4xf32>
+// CHECK:     [[NORMALIZED:%.+]] = "onnx.RMSNormalization"([[INPUT]], [[SCALE]])
+// CHECK:     [[TRANSPOSED:%.+]] = "onnx.Transpose"([[NORMALIZED]]) {perm = [0, 3, 1, 2]}
+// CHECK:     [[OUTPUT:%.+]] = "onnx.Add"([[TRANSPOSED]], [[BIAS]])
+// CHECK: return [[OUTPUT]]
 
 // -----
 

@@ -185,7 +185,6 @@ struct RecomposeLayerNormFromDivPattern : public OpRewritePattern<DivOperator> {
     // Replace
     MultiDialectBuilder<OnnxBuilder> create(
         rewriter, rewriter.getFusedLoc(layerNormLocations));
-    Value noneVal = create.onnx.none();
     Value res;
 
     if constexpr (RecomposeLayernormByTranspose) {
@@ -209,11 +208,10 @@ struct RecomposeLayerNormFromDivPattern : public OpRewritePattern<DivOperator> {
       return failure();
 
     if (isRMSLayerNorm) {
-      res = create.onnx.RMSLayerNorm(
-          x.getType(), x, scale.value(), noneVal, axis, epsilon);
+      res = create.onnx.rmsNorm(x.getType(), x, scale.value(), axis, epsilon);
     } else {
       res = create.onnx.layerNorm(
-          x.getType(), x, scale.value(), noneVal, axis, epsilon);
+          x.getType(), x, scale.value(), create.onnx.none(), axis, epsilon);
     }
 
     if constexpr (RecomposeLayernormByTranspose) {
@@ -405,7 +403,7 @@ struct RecomposeLayerNormFromDivPattern : public OpRewritePattern<DivOperator> {
      y = mul(scale, normalized) (not matched anymore but fused later)
 
 
-  * Second pattern associated with RMSLayerNormalization:
+  * Second pattern associated with RMSNormalization:
 
     var = reduceMean(X * X)
     stdDev = sqrt(var + eps)
@@ -413,7 +411,7 @@ struct RecomposeLayerNormFromDivPattern : public OpRewritePattern<DivOperator> {
 
     Y = mul(scale, normalized) (not matched anymore but fused later)
 
-  * Third pattern associated with RMSLayerNormalization
+  * Third pattern associated with RMSNormalization
 
     var = reduceMean(X * X)
     invStdDev = pow(var + eps, -0.5)

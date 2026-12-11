@@ -11,7 +11,7 @@ func.func @skip_simplified_layernorm_compat_none_bias(%arg0: tensor<1x2x4xf32>, 
 // CHECK-LABEL: func.func @skip_simplified_layernorm_compat_none_bias(
 // CHECK: "onnx.Add"
 // CHECK-NOT: "onnx.Add"
-// CHECK: "onnx.RMSLayerNormalization"
+// CHECK: "onnx.RMSNormalization"
 // CHECK: return
 
 // -----

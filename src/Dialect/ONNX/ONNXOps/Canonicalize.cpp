@@ -3688,8 +3688,9 @@ struct PropagateScaleIntoLayerNormPattern
       /*scale*/ 1>::PropagateBiasOrScaleIntoLayerNormRewritePatternBase;
 
   bool doExisitingScaleAndBiasAllowFusion(LN_TYPE lnOp) const override {
-    if (!isValueNoneOrConstZero(lnOp.getB())) {
-      return false;
+    if constexpr (std::is_same_v<LN_TYPE, ONNXLayerNormalizationOp>) {
+      if (!isValueNoneOrConstZero(lnOp.getB()))
+        return false;
     }
 
     const auto elementsAttr = getElementAttributeFromONNXValue(lnOp.getScale());
@@ -6076,19 +6077,13 @@ void ONNXAddOp::getCanonicalizationPatterns(
   results.insert<PropagateScalarConstantExpandPattern<ONNXAddOp>>(context);
   results.insert<PropagateScaleIntoLayerNormPattern<ONNXLayerNormalizationOp>>(
       context);
-  results
-      .insert<PropagateScaleIntoLayerNormPattern<ONNXRMSLayerNormalizationOp>>(
-          context);
+  results.insert<PropagateScaleIntoLayerNormPattern<ONNXRMSNormalizationOp>>(
+      context);
   results.insert<
       PropagateBiasIntoLayerNormRewritePattern<ONNXLayerNormalizationOp>>(
       context);
-  results.insert<
-      PropagateBiasIntoLayerNormRewritePattern<ONNXRMSLayerNormalizationOp>>(
-      context);
   results.insert<PropagateReshapeThroughBinaryOpPattern<ONNXAddOp>>(context);
   results.insert<BubbleUpBiasForNormOpPattern<ONNXLayerNormalizationOp>>(
-      context);
-  results.insert<BubbleUpBiasForNormOpPattern<ONNXRMSLayerNormalizationOp>>(
       context);
 }
 

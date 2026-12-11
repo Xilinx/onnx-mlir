@@ -41,9 +41,9 @@ func.func @quantized_input_float_affine_qdq(%storage: tensor<1x2x4xi16>, %scale:
 
 // CHECK-LABEL: func.func @rms_float_input_quantized_scale_qdq
 // CHECK-NOT: "onnx.DequantizeLinear"
-// CHECK: "onnx.RMSLayerNormalization"
+// CHECK: "onnx.RMSNormalization"
 // CHECK-SAME: (tensor<1x2x4xf32>, tensor<4x!quant.uniform<i16:f32,
-// CHECK-SAME: none) -> (tensor<1x2x4xf32>, none)
+// CHECK-SAME: ) -> tensor<1x2x4xf32>
 // CHECK-NOT: "onnx.DequantizeLinear"
 // CHECK: return
 func.func @rms_float_input_quantized_scale_qdq(%input: tensor<1x2x4xf32>) -> tensor<1x2x4xf32> {
@@ -51,7 +51,6 @@ func.func @rms_float_input_quantized_scale_qdq(%input: tensor<1x2x4xf32>) -> ten
   %step = onnx.Constant dense<0.5> : tensor<f32>
   %zero = onnx.Constant dense<0> : tensor<i16>
   %scale = "onnx.DequantizeLinear"(%scale_storage, %step, %zero) : (tensor<4xi16>, tensor<f32>, tensor<i16>) -> tensor<4xf32>
-  %absent = "onnx.NoValue"() {value} : () -> none
-  %output, %invstd = "onnx.RMSLayerNormalization"(%input, %scale, %absent) {axis = -1 : si64} : (tensor<1x2x4xf32>, tensor<4xf32>, none) -> (tensor<1x2x4xf32>, none)
+  %output = "onnx.RMSNormalization"(%input, %scale) {axis = -1 : si64} : (tensor<1x2x4xf32>, tensor<4xf32>) -> tensor<1x2x4xf32>
   return %output : tensor<1x2x4xf32>
 }
