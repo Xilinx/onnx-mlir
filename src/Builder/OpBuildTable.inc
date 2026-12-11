@@ -26,6 +26,7 @@ dialect_op_version_map_[""]["Attention"] = {25};
 dialect_op_version_map_[""]["AveragePool"] = {22};
 dialect_op_version_map_[""]["BatchNormalization"] = {15, 9};
 dialect_op_version_map_[""]["Bernoulli"] = {22};
+dialect_op_version_map_[""]["BitCast"] = {26};
 dialect_op_version_map_[""]["BitShift"] = {28};
 dialect_op_version_map_[""]["BitwiseAnd"] = {18};
 dialect_op_version_map_[""]["BitwiseNot"] = {18};
@@ -34,6 +35,7 @@ dialect_op_version_map_[""]["BitwiseXor"] = {18};
 dialect_op_version_map_[""]["BlackmanWindow"] = {17};
 dialect_op_version_map_[""]["Cast"] = {21};
 dialect_op_version_map_[""]["CastLike"] = {21};
+dialect_op_version_map_[""]["CausalConvWithState"] = {27};
 dialect_op_version_map_[""]["Ceil"] = {13};
 dialect_op_version_map_[""]["Celu"] = {28};
 dialect_op_version_map_[""]["CenterCropPad"] = {18};
@@ -49,6 +51,7 @@ dialect_op_version_map_[""]["ConvTranspose"] = {22};
 dialect_op_version_map_[""]["Cos"] = {22};
 dialect_op_version_map_[""]["Cosh"] = {22};
 dialect_op_version_map_[""]["Col2Im"] = {18};
+dialect_op_version_map_[""]["CumProd"] = {26};
 dialect_op_version_map_[""]["CumSum"] = {14};
 dialect_op_version_map_[""]["DeformConv"] = {22};
 dialect_op_version_map_[""]["DepthToSpace"] = {28};
@@ -97,6 +100,7 @@ dialect_op_version_map_[""]["LSTM"] = {22};
 dialect_op_version_map_[""]["LeakyRelu"] = {16};
 dialect_op_version_map_[""]["Less"] = {13};
 dialect_op_version_map_[""]["LessOrEqual"] = {16};
+dialect_op_version_map_[""]["LinearAttention"] = {27};
 dialect_op_version_map_[""]["Log"] = {13};
 dialect_op_version_map_[""]["LogSoftmax"] = {13};
 dialect_op_version_map_[""]["Loop"] = {25};
@@ -192,8 +196,11 @@ dialect_op_version_map_[""]["StringSplit"] = {20};
 dialect_op_version_map_[""]["STFT"] = {17};
 dialect_op_version_map_[""]["Sub"] = {14};
 dialect_op_version_map_[""]["Sum"] = {13};
+dialect_op_version_map_[""]["SwiGLU"] = {28};
+dialect_op_version_map_[""]["Swish"] = {24};
 dialect_op_version_map_[""]["Tan"] = {22};
 dialect_op_version_map_[""]["Tanh"] = {13};
+dialect_op_version_map_[""]["TensorScatter"] = {24};
 dialect_op_version_map_[""]["TfIdfVectorizer"] = {9};
 dialect_op_version_map_[""]["ThresholdedRelu"] = {22};
 dialect_op_version_map_[""]["Tile"] = {13};
@@ -301,6 +308,8 @@ import_handler_map_[""]["BatchNormalizationV9"] =
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXBatchNormalizationV9Op>;
 import_handler_map_[""]["Bernoulli"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXBernoulliOp>;
+import_handler_map_[""]["BitCast"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXBitCastOp>;
 import_handler_map_[""]["BitShift"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXBitShiftOp>;
 import_handler_map_[""]["BitwiseAnd"] = 
@@ -317,6 +326,8 @@ import_handler_map_[""]["Cast"] =
    &onnx_mlir::detail::FrontendGenImpl::ImportNodeCast<mlir::ONNXCastOp>;
 import_handler_map_[""]["CastLike"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCastLikeOp>;
+import_handler_map_[""]["CausalConvWithState"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCausalConvWithStateOp>;
 import_handler_map_[""]["Ceil"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCeilOp>;
 import_handler_map_[""]["Celu"] = 
@@ -353,6 +364,8 @@ import_handler_map_[""]["Cos"] =
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCosOp>;
 import_handler_map_[""]["Cosh"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCoshOp>;
+import_handler_map_[""]["CumProd"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCumProdOp>;
 import_handler_map_[""]["CumSum"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXCumSumOp>;
 import_handler_map_[""]["DFT"] = 
@@ -457,6 +470,8 @@ import_handler_map_[""]["Less"] =
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXLessOp>;
 import_handler_map_[""]["LessOrEqual"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXLessOrEqualOp>;
+import_handler_map_[""]["LinearAttention"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXLinearAttentionOp>;
 import_handler_map_[""]["Log"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXLogOp>;
 import_handler_map_[""]["LogSoftmax"] = 
@@ -699,10 +714,16 @@ import_handler_map_[""]["Sub"] =
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXSubOp>;
 import_handler_map_[""]["Sum"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXSumOp>;
+import_handler_map_[""]["SwiGLU"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXSwiGLUOp>;
+import_handler_map_[""]["Swish"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXSwishOp>;
 import_handler_map_[""]["Tan"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXTanOp>;
 import_handler_map_[""]["Tanh"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXTanhOp>;
+import_handler_map_[""]["TensorScatter"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXTensorScatterOp>;
 import_handler_map_[""]["TfIdfVectorizer"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXTfIdfVectorizerOp>;
 import_handler_map_[""]["ThresholdedRelu"] = 

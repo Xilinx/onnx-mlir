@@ -5707,3 +5707,132 @@ func.func @test_attention_q4_kv3(%q: tensor<2x4x3x8xf32>, %k: tensor<2x5x16xf32>
 // CHECK-LABEL: func.func @test_attention_q4_kv3(
 // CHECK: "onnx.Attention"
 // CHECK-SAME: -> (tensor<2x4x3x6xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, tensor<2x4x3x5xf32>)
+
+// -----
+
+func.func @bitcast_bool(%arg0: tensor<2x?xi8>) -> tensor<*xi1> {
+  %0 = "onnx.BitCast"(%arg0) {to = 9 : si64} : (tensor<2x?xi8>) -> tensor<*xi1>
+  onnx.Return %0 : tensor<*xi1>
+}
+
+// CHECK-LABEL: func.func @bitcast_bool
+// CHECK: %[[RESULT:[0-9]+]] = "onnx.BitCast"(%arg0) {to = 9 : si64} : (tensor<2x?xi8>) -> tensor<2x?xi1>
+// CHECK: onnx.Return %[[RESULT]] : tensor<2x?xi1>
+
+// -----
+
+func.func @cumprod_negative_axis(%arg0: tensor<?x3x2xi64>) -> tensor<*xi64> {
+  %axis = onnx.Constant dense<-3> : tensor<i32>
+  %0 = "onnx.CumProd"(%arg0, %axis) {exclusive = 1 : si64} : (tensor<?x3x2xi64>, tensor<i32>) -> tensor<*xi64>
+  onnx.Return %0 : tensor<*xi64>
+}
+
+// CHECK-LABEL: func.func @cumprod_negative_axis
+// CHECK-DAG: %[[AXIS:[0-9a-z]+]] = onnx.Constant dense<-3> : tensor<i32>
+// CHECK-DAG: %[[RESULT:[0-9]+]] = "onnx.CumProd"(%arg0, %[[AXIS]]) {exclusive = 1 : si64, reverse = 0 : si64} : (tensor<?x3x2xi64>, tensor<i32>) -> tensor<?x3x2xi64>
+// CHECK: onnx.Return %[[RESULT]] : tensor<?x3x2xi64>
+
+// -----
+
+func.func @causal_conv_unit_kernel(%arg0: tensor<?x?x?xf32>, %arg1: tensor<4x1x1xf32>, %arg2: tensor<4xf32>) -> (tensor<*xf32>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %0:2 = "onnx.CausalConvWithState"(%arg0, %arg1, %arg2, %none) : (tensor<?x?x?xf32>, tensor<4x1x1xf32>, tensor<4xf32>, none) -> (tensor<*xf32>, tensor<*xf32>)
+  onnx.Return %0#0, %0#1 : tensor<*xf32>, tensor<*xf32>
+}
+
+// CHECK-LABEL: func.func @causal_conv_unit_kernel
+// CHECK: %[[RESULT:[a-zA-Z0-9_]+]], %[[STATE:[a-zA-Z0-9_]+]] = "onnx.CausalConvWithState"(%arg0, %arg1, %arg2, %{{[0-9]+}}) {activation = "none"} : (tensor<?x?x?xf32>, tensor<4x1x1xf32>, tensor<4xf32>, none) -> (tensor<?x4x?xf32>, tensor<?x4x0xf32>)
+// CHECK: onnx.Return %[[RESULT]], %[[STATE]] : tensor<?x4x?xf32>, tensor<?x4x0xf32>
+
+// -----
+
+func.func @causal_conv_infers_static_results(%input: tensor<2x3x5xf32>, %weight: tensor<3x1x4xf32>, %bias: tensor<3xf32>, %past: tensor<2x3x3xf32>) -> (tensor<?x?x?xf32>, tensor<?x?x?xf32>) {
+  %0:2 = "onnx.CausalConvWithState"(%input, %weight, %bias, %past) : (tensor<2x3x5xf32>, tensor<3x1x4xf32>, tensor<3xf32>, tensor<2x3x3xf32>) -> (tensor<?x?x?xf32>, tensor<?x?x?xf32>)
+  onnx.Return %0#0, %0#1 : tensor<?x?x?xf32>, tensor<?x?x?xf32>
+}
+
+// CHECK-LABEL: func.func @causal_conv_infers_static_results
+// CHECK: %[[RESULT:[a-zA-Z0-9_]+]], %[[STATE:[a-zA-Z0-9_]+]] = "onnx.CausalConvWithState"(%arg0, %arg1, %arg2, %arg3)
+// CHECK-SAME: -> (tensor<2x3x5xf32>, tensor<2x3x3xf32>)
+// CHECK: onnx.Return %[[RESULT]], %[[STATE]] : tensor<2x3x5xf32>, tensor<2x3x3xf32>
+
+// -----
+
+func.func @linear_attention_state_refines_packing(%arg0: tensor<?x?x?xbf16>, %arg1: tensor<?x5x?xbf16>, %arg2: tensor<?x?x?xbf16>, %arg3: tensor<2x2x4x6xf32>, %arg4: tensor<2x5x2xbf16>) -> (tensor<*xbf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %0:2 = "onnx.LinearAttention"(%arg0, %arg1, %arg2, %arg3, %none, %arg4) {kv_num_heads = 2 : si64, q_num_heads = 4 : si64, update_rule = "delta"} : (tensor<?x?x?xbf16>, tensor<?x5x?xbf16>, tensor<?x?x?xbf16>, tensor<2x2x4x6xf32>, none, tensor<2x5x2xbf16>) -> (tensor<*xbf16>, tensor<*xf32>)
+  onnx.Return %0#0, %0#1 : tensor<*xbf16>, tensor<*xf32>
+}
+
+// CHECK-LABEL: func.func @linear_attention_state_refines_packing
+// CHECK: %[[RESULT:[a-zA-Z0-9_]+]], %[[STATE:[a-zA-Z0-9_]+]] = "onnx.LinearAttention"(%arg0, %arg1, %arg2, %arg3, %{{[0-9]+}}, %arg4)
+// CHECK-SAME: -> (tensor<2x5x24xbf16>, tensor<2x2x4x6xf32>)
+// CHECK: onnx.Return %[[RESULT]], %[[STATE]] : tensor<2x5x24xbf16>, tensor<2x2x4x6xf32>
+
+// -----
+
+func.func @linear_attention_infers_static_results(%q: tensor<2x5x16xf16>, %k: tensor<2x5x8xf16>, %v: tensor<2x5x12xf16>, %past: tensor<2x2x4x6xf32>, %decay: tensor<2x5x8xf16>, %beta: tensor<2x5x1xf16>) -> (tensor<?x?x?xf16>, tensor<?x?x?x?xf32>) {
+  %0:2 = "onnx.LinearAttention"(%q, %k, %v, %past, %decay, %beta) {kv_num_heads = 2 : si64, q_num_heads = 4 : si64} : (tensor<2x5x16xf16>, tensor<2x5x8xf16>, tensor<2x5x12xf16>, tensor<2x2x4x6xf32>, tensor<2x5x8xf16>, tensor<2x5x1xf16>) -> (tensor<?x?x?xf16>, tensor<?x?x?x?xf32>)
+  onnx.Return %0#0, %0#1 : tensor<?x?x?xf16>, tensor<?x?x?x?xf32>
+}
+
+// CHECK-LABEL: func.func @linear_attention_infers_static_results
+// CHECK: %[[RESULT:[a-zA-Z0-9_]+]], %[[STATE:[a-zA-Z0-9_]+]] = "onnx.LinearAttention"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5)
+// CHECK-SAME: -> (tensor<2x5x24xf16>, tensor<2x2x4x6xf32>)
+// CHECK: onnx.Return %[[RESULT]], %[[STATE]] : tensor<2x5x24xf16>, tensor<2x2x4x6xf32>
+
+// -----
+
+func.func @swiglu_infers_shape_from_both_inputs(%arg0: tensor<?x4xf64>, %arg1: tensor<3x?xf64>) -> tensor<*xf64> {
+  %0 = "onnx.SwiGLU"(%arg0, %arg1) : (tensor<?x4xf64>, tensor<3x?xf64>) -> tensor<*xf64>
+  onnx.Return %0 : tensor<*xf64>
+}
+
+// CHECK-LABEL: func.func @swiglu_infers_shape_from_both_inputs
+// CHECK: %[[SWIGLU:[0-9]+]] = "onnx.SwiGLU"(%arg0, %arg1) {alpha = 1.000000e+00 : f32} : (tensor<?x4xf64>, tensor<3x?xf64>) -> tensor<3x4xf64>
+// CHECK: onnx.Return %[[SWIGLU]] : tensor<3x4xf64>
+
+// -----
+
+func.func @swish_preserves_input_shape(%arg0: tensor<3x4xf64>) -> tensor<*xf64> {
+  %0 = "onnx.Swish"(%arg0) {alpha = 2.0 : f32} : (tensor<3x4xf64>) -> tensor<*xf64>
+  onnx.Return %0 : tensor<*xf64>
+}
+
+// CHECK-LABEL: func.func @swish_preserves_input_shape
+// CHECK: %[[SWISH:[0-9]+]] = "onnx.Swish"(%arg0) {alpha = 2.000000e+00 : f32} : (tensor<3x4xf64>) -> tensor<3x4xf64>
+// CHECK: onnx.Return %[[SWISH]] : tensor<3x4xf64>
+
+// -----
+
+func.func @tensor_scatter_preserves_capacity(%arg0: tensor<?x2x8x4xf32>, %arg1: tensor<?x2x?x4xf32>, %arg2: tensor<?xi64>) -> tensor<*xf32> {
+  %0 = "onnx.TensorScatter"(%arg0, %arg1, %arg2) : (tensor<?x2x8x4xf32>, tensor<?x2x?x4xf32>, tensor<?xi64>) -> tensor<*xf32>
+  onnx.Return %0 : tensor<*xf32>
+}
+
+// CHECK-LABEL: func.func @tensor_scatter_preserves_capacity
+// CHECK: %[[RESULT:[0-9]+]] = "onnx.TensorScatter"(%arg0, %arg1, %arg2) {axis = -2 : si64, mode = "linear"} : (tensor<?x2x8x4xf32>, tensor<?x2x?x4xf32>, tensor<?xi64>) -> tensor<?x2x8x4xf32>
+// CHECK: onnx.Return %[[RESULT]] : tensor<?x2x8x4xf32>
+
+// -----
+
+func.func @swiglu_infers_shape_from_ranked_value(%gate: tensor<*xf32>, %value: tensor<2x?xf32>) -> tensor<*xf32> {
+  %0 = "onnx.SwiGLU"(%gate, %value) : (tensor<*xf32>, tensor<2x?xf32>) -> tensor<*xf32>
+  onnx.Return %0 : tensor<*xf32>
+}
+
+// CHECK-LABEL: func.func @swiglu_infers_shape_from_ranked_value
+// CHECK: %[[RESULT:[0-9]+]] = "onnx.SwiGLU"(%arg0, %arg1) {alpha = 1.000000e+00 : f32} : (tensor<*xf32>, tensor<2x?xf32>) -> tensor<2x?xf32>
+// CHECK: onnx.Return %[[RESULT]] : tensor<2x?xf32>
+
+// -----
+
+func.func @causal_conv_infers_shape_from_past_state(%input: tensor<?x?x5xf32>, %weight: tensor<?x1x?xf32>, %past: tensor<2x3x4xf32>) -> (tensor<*xf32>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %0:2 = "onnx.CausalConvWithState"(%input, %weight, %none, %past) : (tensor<?x?x5xf32>, tensor<?x1x?xf32>, none, tensor<2x3x4xf32>) -> (tensor<*xf32>, tensor<*xf32>)
+  onnx.Return %0#0, %0#1 : tensor<*xf32>, tensor<*xf32>
+}
+
+// CHECK-LABEL: func.func @causal_conv_infers_shape_from_past_state
+// CHECK: %[[RESULT:[a-zA-Z0-9_]+]], %[[STATE:[a-zA-Z0-9_]+]] = "onnx.CausalConvWithState"(%arg0, %arg1, %{{[0-9]+}}, %arg2) {activation = "none"} : (tensor<?x?x5xf32>, tensor<?x1x?xf32>, none, tensor<2x3x4xf32>) -> (tensor<2x3x5xf32>, tensor<2x3x4xf32>)
+// CHECK: onnx.Return %[[RESULT]], %[[STATE]] : tensor<2x3x5xf32>, tensor<2x3x4xf32>

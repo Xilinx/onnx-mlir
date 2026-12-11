@@ -918,7 +918,8 @@ static std::optional<ONNXAxisFieldConfig> getAxisAttrConfig(Operation *op) {
       name == "onnx.ScatterElements" || name == "onnx.Softmax" ||
       name == "onnx.Split" || name == "onnx.SplitV11" ||
       name == "onnx.SplitV13" || name == "onnx.SplitToSequence" ||
-      name == "onnx.TopK" || name == "onnx.Unique")
+      name == "onnx.TensorScatter" || name == "onnx.TopK" ||
+      name == "onnx.Unique")
     return ONNXAxisFieldConfig{
         ONNXAxisOperandKind::Scalar, ONNXAxisRankKind::FirstOperand};
 
@@ -949,7 +950,7 @@ struct ONNXAxisOperandSpec {
 
 static ONNXAxisOperandSpec getONNXAxisOperandSpec(Operation *op) {
   const StringRef name = op->getName().getStringRef();
-  if (name == "onnx.CumSum")
+  if (name == "onnx.CumSum" || name == "onnx.CumProd")
     return {ONNXAxisOperandKind::Scalar, 1, ONNXAxisRankKind::FirstOperand};
   if (name == "onnx.DFT")
     return {
@@ -1726,6 +1727,10 @@ Type convertONNXTypeToMLIRType(
     Builder &builder, onnx::TensorProto_DataType onnxType) {
   if (onnxType == onnx::TensorProto::STRING)
     return ONNXStringType::get(builder.getContext());
+  if (onnxType == onnx::TensorProto::COMPLEX64)
+    return ComplexType::get(builder.getF32Type());
+  if (onnxType == onnx::TensorProto::COMPLEX128)
+    return ComplexType::get(builder.getF64Type());
   if (Type type =
           mlirTypeOfBType(btypeOfOnnxDataType(onnxType), builder.getContext()))
     return type;

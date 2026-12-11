@@ -1,0 +1,11 @@
+// RUN: onnx-mlir --EmitONNXIR --useOnnxModelTypes=false --printIR %s | FileCheck %s
+
+<ir_version: 11, opset_import: [ "" : 24 ]>
+agraph (float16[2, 3, 1, 4] X) => (float16[2, 3, 1, 4] Y)
+{
+    Y = Swish(X)
+}
+
+// CHECK-LABEL: func.func @main_graph
+// CHECK-DAG: %[[GATE:[0-9]+]] = "onnx.Swish"(%arg0) {alpha = 1.000000e+00 : f32{{[^}]*}}} : (tensor<2x3x1x4xf16>) -> tensor<2x3x1x4xf16>
+// CHECK: return %[[GATE]]

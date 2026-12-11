@@ -71,6 +71,7 @@ add_onnx_mlir_library(
   ONNXOps/Math/RandomUniformLike.cpp
   ONNXOps/Math/Reduction.cpp
   ONNXOps/Math/Scatter.cpp
+  ONNXOps/Math/SwiGLU.cpp
   ONNXOps/Math/TopK.cpp
   ONNXOps/NN/Attention.cpp
   ONNXOps/NN/Conv.cpp
@@ -79,6 +80,7 @@ add_onnx_mlir_library(
   ONNXOps/NN/Pooling.cpp
   ONNXOps/NN/RoiAlign.cpp
   ONNXOps/NN/RotaryEmbedding.cpp
+  ONNXOps/NN/Stateful.cpp
   ONNXOps/ObjectDetection/NonMaxSuppression.cpp
   ONNXOps/Quantize/DequantizeLinear.cpp
   ONNXOps/Quantize/DynamicQuantizeLinear.cpp
@@ -88,6 +90,7 @@ add_onnx_mlir_library(
   ONNXOps/Sequence/SplitToSequence.cpp
   ONNXOps/Tensor/AffineGrid.cpp
   ONNXOps/Tensor/ArgMinMax.cpp
+  ONNXOps/Tensor/BitCast.cpp
   ONNXOps/Tensor/CenterCropPad.cpp
   ONNXOps/Tensor/Col2Im.cpp
   ONNXOps/Tensor/Compress.cpp
@@ -120,6 +123,7 @@ add_onnx_mlir_library(
   ONNXOps/Tensor/Split.cpp
   ONNXOps/Tensor/StringSplit.cpp
   ONNXOps/Tensor/Squeeze.cpp
+  ONNXOps/Tensor/TensorScatter.cpp
   ONNXOps/Tensor/Tile.cpp
   ONNXOps/Tensor/Transpose.cpp
   ONNXOps/Tensor/Unique.cpp

@@ -220,6 +220,35 @@ LogicalResult ONNXCoshOp::inferShapes(
 }
 
 //===----------------------------------------------------------------------===//
+// CumProd
+//===----------------------------------------------------------------------===//
+
+LogicalResult ONNXCumProdOp::verify() {
+  const auto axisType = dyn_cast<RankedTensorType>(getAxis().getType());
+  if (axisType && axisType.getRank() != 0)
+    return emitOpError("axis must be a scalar tensor");
+  if ((getExclusive() != 0 && getExclusive() != 1) ||
+      (getReverse() != 0 && getReverse() != 1))
+    return emitOpError("exclusive and reverse must be 0 or 1");
+
+  if (const auto input = dyn_cast<RankedTensorType>(getX().getType())) {
+    if (input.getRank() == 0)
+      return emitOpError("input must have positive rank");
+    SmallVector<int64_t, 1> axes;
+    if (getI64ValuesFromConstLike(getAxis(), axes) && axes.size() == 1 &&
+        !normalizeONNXAxisValue(axes.front(), input.getRank()))
+      return emitOpError("axis is out of range for the input rank");
+  }
+
+  return success();
+}
+
+LogicalResult ONNXCumProdOp::inferShapes(
+    std::function<void(Region &)> /*doShapeInference*/) {
+  return inferShapeForUnaryOps(getOperation());
+}
+
+//===----------------------------------------------------------------------===//
 // CumSum
 //===----------------------------------------------------------------------===//
 
@@ -590,6 +619,15 @@ LogicalResult ONNXSoftsignOp::inferShapes(
 LogicalResult ONNXSqrtOp::inferShapes(
     std::function<void(Region &)> doShapeInference) {
   return inferShapeForUnaryOps(this->getOperation());
+}
+
+//===----------------------------------------------------------------------===//
+// Swish
+//===----------------------------------------------------------------------===//
+
+LogicalResult ONNXSwishOp::inferShapes(
+    std::function<void(Region &)> /*doShapeInference*/) {
+  return inferShapeForUnaryOps(getOperation());
 }
 
 //===----------------------------------------------------------------------===//
