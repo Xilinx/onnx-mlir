@@ -410,4 +410,20 @@ ArrayBuffer<char> DisposableElementsAttr::getRawBytes() const {
   return std::move(dstBytes);
 }
 
+ArrayBuffer<char> DisposableElementsAttr::getRawSplatBytes() const {
+  assert(isSplat() && getNumElements() > 0);
+  unsigned byteWidth = bytewidthOfBType(getBType());
+  if (!isTransformedOrCast())
+    return getBufferBytes().take_front(byteWidth);
+  ArrayBuffer<char>::Vector bytes;
+  bytes.resize_for_overwrite(byteWidth);
+  if (!isTransformed() && isPackedBType(getBufferBType())) {
+    unpackNibbles(getBufferBytes(), bytes);
+  } else {
+    WideNum value = atFlatIndex(0);
+    narrowArray(getBType(), ArrayRef<WideNum>(value), bytes);
+  }
+  return std::move(bytes);
+}
+
 } // namespace mlir

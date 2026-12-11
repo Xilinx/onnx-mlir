@@ -84,7 +84,30 @@ def SharedDecomposeRecomposePatternOptions {
 }
 
 def ONNXDecomposePatternOptions {
-  list<Option> options = [Option<"enableConvTransposeDecompose",
+  list<Option> options = [
+      Option<"enableCausalConvWithStateDecompose", "enable-causalconvwithstate-decompose",
+          "bool", /*default=*/"false", "Enable decomposition of CausalConvWithState.">,
+
+      Option<"enableCumProdDecompose", "enable-cumprod-decompose",
+          "bool", /*default=*/"false", "Enable decomposition of CumProd.">,
+
+      Option<"enableLinearAttentionDecompose", "enable-linearattention-decompose",
+          "bool", /*default=*/"false", "Enable decomposition of LinearAttention.">,
+
+      Option<"enableScanToLoop", "enable-scan-to-loop",
+          "bool", /*default=*/"false",
+          "Convert static forward axis-zero Scan to Loop.">,
+
+      Option<"enableSwiGLUDecompose", "enable-swiglu-decompose",
+          "bool", /*default=*/"false", "Enable decomposition of SwiGLU.">,
+
+      Option<"enableSwishDecompose", "enable-swish-decompose",
+          "bool", /*default=*/"false", "Enable decomposition of Swish.">,
+
+      Option<"enableTensorScatterDecompose", "enable-tensorscatter-decompose",
+          "bool", /*default=*/"false", "Enable decomposition of TensorScatter.">,
+
+      Option<"enableConvTransposeDecompose",
                               "enable-convtranspose", "bool",
                               /*default=*/"false",
                               "Enable decomposition of ConvTranspose.">,
@@ -248,6 +271,8 @@ def ONNXHybridTransformOptions {
     Option<"constantPropagation", "constant-propagation",
            "bool", /*default=*/"true",
            "Enable constant propagation in hybrid transform.">,
+    Option<"maxLoopUnrollCount", "max-loop-unroll-count", "int64_t", "64",
+           "Maximum constant onnx.Loop trip count to unroll.">,
     Option<"qdqConstProp", "qdq-const-prop",
            "bool", /*default=*/"false",
            "Enable constant propagation for QDQ.">,

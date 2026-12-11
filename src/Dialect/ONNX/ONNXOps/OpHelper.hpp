@@ -734,6 +734,13 @@ bool hasQuantizedElementType(mlir::Value value);
 /// false.
 bool hasQuantizedOperandsOrResults(mlir::Operation *op);
 
+/// Return true if any ranked tensor operand or result has a zero dimension.
+bool hasEmptyTensor(mlir::Operation *op);
+
+// Require static, unencoded tensor types and exclude quantized types. Optional
+// None values do not participate in the shape check.
+bool hasStaticUnquantizedTensors(mlir::Operation *op);
+
 /// Whether an intermediate element-type cast is unobservable in
 /// `src -> mid -> dst` and may therefore be removed.
 bool canElideIntermediateCast(mlir::Type src, mlir::Type mid, mlir::Type dst);

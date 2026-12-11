@@ -36,7 +36,7 @@ namespace onnx_mlir {
 
 // Check if axis is in [-rank, rank), or [-rank, rank] when includeRank is true.
 // Return false when not in range; set axis to positive value when in range.
-bool isAxisInRange(int64_t &axis, int64_t rank, bool includeRank) {
+bool normalizeAxisInPlace(int64_t &axis, int64_t rank, bool includeRank) {
   int64_t ub = includeRank ? rank + 1 : rank;
   if (axis < -rank || axis >= ub)
     return false;
@@ -45,21 +45,25 @@ bool isAxisInRange(int64_t &axis, int64_t rank, bool includeRank) {
   return true;
 }
 
-bool isAxisInRange(int64_t &axis, Value val, bool includeRank) {
+bool normalizeAxisInPlace(int64_t &axis, Value val, bool includeRank) {
   ShapedType shapedType = mlir::cast<ShapedType>(val.getType());
   assert(shapedType && "expected a shaped type to determine the rank for axis");
-  return isAxisInRange(axis, shapedType.getRank(), includeRank);
+  return normalizeAxisInPlace(axis, shapedType.getRank(), includeRank);
 }
 
 // Check if axis is in [-rank, rank), or [-rank, rank] when includeRank is
 // true.  Assert when not in range. Return positive axis.
 int64_t getAxisInRange(int64_t axis, int64_t rank, bool includeRank) {
-  assert(isAxisInRange(axis, rank, includeRank) && "expected axis in range");
+  [[maybe_unused]] const bool valid =
+      normalizeAxisInPlace(axis, rank, includeRank);
+  assert(valid && "expected axis in range");
   return axis;
 }
 
 int64_t getAxisInRange(int64_t axis, Value val, bool includeRank) {
-  assert(isAxisInRange(axis, val, includeRank) && "expected axis in range");
+  [[maybe_unused]] const bool valid =
+      normalizeAxisInPlace(axis, val, includeRank);
+  assert(valid && "expected axis in range");
   return axis;
 }
 

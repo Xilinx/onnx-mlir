@@ -119,7 +119,7 @@ struct ONNXHybridTransformPass
 
     if (constantPropagation) {
       getConstPropONNXToONNXPatterns(cumulativePatterns, qdqConstProp,
-          quantConstFold, /*maxLoopUnrollCount=*/64, dequantConstFold,
+          quantConstFold, maxLoopUnrollCount, dequantConstFold,
           dequantConstFoldWeights);
     }
 
@@ -136,6 +136,21 @@ struct ONNXHybridTransformPass
           enableHardSwishDecompose, enableDepthToSpaceDecompose,
           enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
           enableLstmDecompose, /*lstmDecompositionPredicate=*/{});
+
+      if (enableCausalConvWithStateDecompose)
+        populateDecomposeCausalConvWithStatePattern(cumulativePatterns);
+      if (enableCumProdDecompose)
+        populateDecomposeCumProdPattern(cumulativePatterns);
+      if (enableLinearAttentionDecompose)
+        populateDecomposeLinearAttentionPattern(cumulativePatterns);
+      if (enableScanToLoop)
+        populateStaticScanToLoopPattern(cumulativePatterns);
+      if (enableSwiGLUDecompose)
+        populateDecomposeSwiGLUPattern(cumulativePatterns);
+      if (enableSwishDecompose)
+        populateDecomposeSwishPattern(cumulativePatterns);
+      if (enableTensorScatterDecompose)
+        populateDecomposeTensorScatterPattern(cumulativePatterns);
 
 #ifdef ONNX_MLIR_ENABLE_STABLEHLO
       if (target == "stablehlo") {

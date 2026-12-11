@@ -25,6 +25,8 @@
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/BuiltinTypeInterfaces.h"
 #include "mlir/IR/Diagnostics.h"
+#include "mlir/IR/IRMapping.h"
+#include "mlir/IR/PatternMatch.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Support/FileUtilities.h"
 #include "llvm/ADT/ScopeExit.h"
@@ -232,6 +234,71 @@ public:
           "onnx.metadata_props", metadataProps.getDictionary(&context_));
     }
     return module_;
+  }
+
+  LogicalResult expandSchemaFunction(Operation *op, onnx::NodeProto node,
+      int opset, PatternRewriter &rewriter) {
+    OwningOpRef<ModuleOp> scratchModule(module_);
+    opset_map_[canonicalizeDomain(node.domain())] = opset;
+    const auto *schema = GetOpSchema(node);
+    if (!schema ||
+        !(schema->HasFunction() || schema->HasContextDependentFunction()))
+      return failure();
+
+    // Import into a temporary block so a failed expansion cannot leave
+    // partially imported ops in the caller's IR.
+    Block body;
+    builder_.setInsertionPointToStart(&body);
+    frontend_symbols_.pushScope("schema_function");
+    onnx_type_map.pushScope("schema_function");
+    node.clear_input();
+    node.clear_output();
+    IRMapping mapping;
+    for (auto [index, operand] : llvm::enumerate(op->getOperands())) {
+      if (!isa<TensorType, NoneType>(operand.getType()))
+        return failure();
+      if (isNoneValue(operand)) {
+        node.add_input("");
+        continue;
+      }
+      std::string name = "input" + std::to_string(index);
+      node.add_input(name);
+      BlockArgument argument =
+          body.addArgument(operand.getType(), op->getLoc());
+      BindOnnxName(name, argument);
+      mapping.map(argument, operand);
+    }
+    for (auto [index, type] : llvm::enumerate(op->getResultTypes())) {
+      if (!isa<TensorType>(type))
+        return failure();
+      std::string name = "output" + std::to_string(index);
+      node.add_output(name);
+      onnx::ValueInfoProto info;
+      info.set_name(name);
+      *info.mutable_type() = fromMlirToONNXType(type);
+      AddValueInfo(info);
+    }
+    std::string errorMessage;
+    if (ImportFunctionCallNode(node, schema, nullptr, errorMessage,
+            /*forRewrite=*/true))
+      return rewriter.notifyMatchFailure(op, errorMessage);
+
+    SmallVector<Value> results;
+    for (auto [name, type] : llvm::zip(node.output(), op->getResultTypes())) {
+      const Value *value = frontend_symbols_.GetByOnnxName(name);
+      if (!value || value->getType() != type)
+        return rewriter.notifyMatchFailure(
+            op, "schema function result type mismatch");
+      results.push_back(*value);
+    }
+    for (Operation &expanded : body) {
+      Operation *cloned = rewriter.clone(expanded, mapping);
+      cloned->setLoc(op->getLoc());
+    }
+    for (Value &result : results)
+      result = mapping.lookupOrDefault(result);
+    rewriter.replaceOp(op, results);
+    return success();
   }
 
 private:
@@ -1801,8 +1868,8 @@ private:
   // Case 2: modelLocalFunction is null, schema has the function decomposition.
   [[nodiscard]] std::error_code ImportFunctionCallNode(
       const onnx::NodeProto &node, const onnx::OpSchema *schema,
-      const onnx::FunctionProto *modelLocalFunction,
-      std::string &errorMessage) {
+      const onnx::FunctionProto *modelLocalFunction, std::string &errorMessage,
+      bool forRewrite = false) {
     assert((schema != nullptr) != (modelLocalFunction != nullptr) &&
            "pass either schema or modelLocalFunction, not both");
 
@@ -1837,8 +1904,11 @@ private:
         // Generate a context-dependent function body:
         onnx::FunctionBodyBuildContextImpl onnxFunContext(node, inputOnnxTypes);
         if (!schema->BuildContextDependentFunction(
-                onnxFunContext, functionProto))
-          llvm_unreachable("failed to generate context dependent function");
+                onnxFunContext, functionProto)) {
+          errorMessage =
+              "Failed to generate ONNX function for " + node.op_type();
+          return InvalidOnnxFormat;
+        }
       }
     } else {
       functionProto = *modelLocalFunction; // Model local function.
@@ -1851,7 +1921,7 @@ private:
 
     // Construct a graph with the function parameters and body so that
     // we can call onnx::shape_inference::InferShapes(&graph,..) which
-    // will populate grap.value_info() with more information than we can
+    // will populate graph.value_info() with more information than we can
     // get from InferShapeForFunctionNode(functionProto,..).
     onnx::GraphProto graph;
 
@@ -1904,8 +1974,13 @@ private:
     try {
       onnx::shape_inference::InferShapes(&graph, function_opset_map,
           onnx::OpSchemaRegistry::Instance(),
-          /*options=*/onnx::ShapeInferenceOptions(), in_model_functions_);
+          onnx::ShapeInferenceOptions(false, 0, /*data_prop_val=*/forRewrite),
+          in_model_functions_);
     } catch (const std::exception &e) {
+      if (forRewrite) {
+        errorMessage = e.what();
+        return InvalidOnnxFormat;
+      }
       llvm::errs() << "Warning: Caught exception running onnx shape inference "
                       "to populate graph.value_info: "
                    << e.what() << "\n";
@@ -2486,6 +2561,14 @@ static std::error_code importFrontendModel(const onnx::ModelProto &model,
     std::string &errorMessage, const ImportOptions &options) {
   return importFrontendModel(model, context, module, errorMessage, options,
       /*referenceCallerOwnedTensors=*/true);
+}
+
+LogicalResult expandONNXSchemaFunction(
+    Operation *op, onnx::NodeProto node, int opset, PatternRewriter &rewriter) {
+  ImportOptions options;
+  detail::FrontendGenImpl importer(*op->getContext(), options,
+      /*referenceCallerOwnedTensors=*/false);
+  return importer.expandSchemaFunction(op, std::move(node), opset, rewriter);
 }
 
 } // namespace onnx_mlir

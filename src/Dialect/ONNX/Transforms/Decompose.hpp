@@ -93,6 +93,22 @@ void getDecomposeONNXToONNXPatterns(mlir::RewritePatternSet &patterns,
     bool enableConvTransposeToResize = false, bool enableLstmDecompose = false,
     LSTMDecompositionPredicate lstmDecompositionPredicate = {});
 
+void populateDecomposeCausalConvWithStatePattern(
+    mlir::RewritePatternSet &patterns,
+    mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
+void populateDecomposeCumProdPattern(mlir::RewritePatternSet &patterns,
+    mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
+void populateDecomposeLinearAttentionPattern(mlir::RewritePatternSet &patterns,
+    mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
+void populateStaticScanToLoopPattern(mlir::RewritePatternSet &patterns,
+    mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
+void populateDecomposeSwiGLUPattern(mlir::RewritePatternSet &patterns,
+    mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
+void populateDecomposeSwishPattern(mlir::RewritePatternSet &patterns,
+    mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
+void populateDecomposeTensorScatterPattern(mlir::RewritePatternSet &patterns,
+    mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
+
 // Decompose onnx.DepthToSpace (DCR and CRD) into Reshape/Transpose/Reshape
 void populateDecomposeDepthToSpacePattern(mlir::RewritePatternSet &patterns,
     mlir::PatternBenefit benefit = mlir::PatternBenefit(1));

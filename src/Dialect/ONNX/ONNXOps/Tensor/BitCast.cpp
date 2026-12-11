@@ -1,3 +1,4 @@
+#include "mlir/IR/PatternMatch.h"
 #include "mlir/IR/TypeUtilities.h"
 
 #include "src/Dialect/ONNX/ElementsAttr/BType.hpp"
@@ -36,6 +37,19 @@ unsigned getBitCastWidth(Type type) {
   return type.isIntOrFloat() ? type.getIntOrFloatBitWidth() : 0;
 }
 
+struct CanonicalizeBitCast : OpRewritePattern<ONNXBitCastOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXBitCastOp op, PatternRewriter &rewriter) const override {
+    Value input = op.getInput();
+    if (input.getType() != op.getOutput().getType())
+      return failure();
+    rewriter.replaceOp(op, input);
+    return success();
+  }
+};
+
 } // namespace
 
 LogicalResult ONNXBitCastOp::verify() {
@@ -62,4 +76,9 @@ std::vector<Type> ONNXBitCastOp::resultTypeInference() {
 LogicalResult ONNXBitCastOp::inferShapes(
     std::function<void(Region &)> /*doShapeInference*/) {
   return inferShapeForUnaryOps(getOperation(), getBitCastTarget(*this));
+}
+
+void ONNXBitCastOp::getCanonicalizationPatterns(
+    RewritePatternSet &results, MLIRContext *context) {
+  results.add<CanonicalizeBitCast>(context);
 }

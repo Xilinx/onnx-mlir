@@ -28,6 +28,7 @@
 #include "src/Interface/DequantizationOpInterface.hpp"
 #include "src/Interface/HasOnnxSubgraphOpInterface.hpp"
 #include "src/Interface/ResultTypeInferenceOpInterface.hpp"
+#include "src/Interface/SchemaFunctionOpInterface.hpp"
 #include "src/Interface/ShapeInferenceOpInterface.hpp"
 #include "src/Interface/StructuralOperandOpInterface.hpp"
 

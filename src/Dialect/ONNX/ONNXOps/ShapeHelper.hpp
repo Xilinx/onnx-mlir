@@ -49,8 +49,10 @@ int64_t getAxisInRange(int64_t axis, int64_t rank, bool includeRank = false);
 int64_t getAxisInRange(int64_t axis, mlir::Value val, bool includeRank = false);
 // Check if axis is in [-rank, rank), or [-rank, rank] when includeRank is true.
 // Return false when not in range; set axis to positive value when in range.
-bool isAxisInRange(int64_t &axis, int64_t rank, bool includeRank = false);
-bool isAxisInRange(int64_t &axis, mlir::Value val, bool includeRank = false);
+[[nodiscard]] bool normalizeAxisInPlace(
+    int64_t &axis, int64_t rank, bool includeRank = false);
+[[nodiscard]] bool normalizeAxisInPlace(
+    int64_t &axis, mlir::Value val, bool includeRank = false);
 
 //===----------------------------------------------------------------------===//
 // Support functions.

@@ -32,6 +32,7 @@ include "src/Interface/ShapeHelperOpInterface.td"
 include "src/Interface/ShapeInferenceOpInterface.td"
 include "src/Interface/StructuralOperandOpInterface.td"
 include "src/Interface/ResultTypeInferenceOpInterface.td"
+include "src/Interface/SchemaFunctionOpInterface.td"
 include "src/Interface/HasOnnxSubgraphOpInterface.td"
 include "src/IR/AttrBase.td"
 

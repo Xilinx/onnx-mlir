@@ -832,6 +832,7 @@ OpsWithCanonicalizer = [
     "AveragePool",
     "BatchNormalization",
     "BatchNormalizationV9",
+    "BitCast",
     "BitwiseNot",
     "Cast",
     "Ceil",
@@ -1192,6 +1193,9 @@ OpsWithHelpers = {
     mlir::Operation::result_range scan_outputs();
   """,
 }
+
+# Ops that use their ONNX schema function body in a decomposition pattern.
+OpsWithSchemaFunction = {"CausalConvWithState", "LinearAttention", "SwiGLU", "Swish"}
 
 # Type inference are usually done with the type string for Op definition.
 # This dictionary provides special code for type inference for some Ops.
@@ -2100,6 +2104,42 @@ def gen_op_name(schema, with_version):
     return schema.name
 
 
+def gen_schema_function_node(schema, indent):
+    """Emit a schema node using ODS getters so default attributes are included."""
+    attribute_suffix = {
+        OpSchema.AttrType.FLOAT: ".convertToFloat()",
+        OpSchema.AttrType.INT: "",
+        OpSchema.AttrType.STRING: ".str()",
+    }
+    lines = [
+        "::onnx::NodeProto $cppClass::getSchemaFunctionNode() {",
+        "  ::onnx::NodeProto node;",
+        f'  node.set_op_type("{schema.name}");',
+    ]
+    for name, attr in sorted(schema.attributes.items()):
+        if (
+            attr.type not in attribute_suffix
+            or f"{schema.name}.{name}" in special_attr_types
+            or (
+                not attr.required
+                and attr.default_value.type == onnx.AttributeProto.UNDEFINED
+            )
+        ):
+            raise ValueError(
+                f"Unsupported schema-function attribute {schema.name}.{name}"
+            )
+        getter = "get" + "".join(part.capitalize() for part in name.split("_"))
+        value = f"{getter}(){attribute_suffix[attr.type]}"
+        lines.extend(
+            [
+                "  *node.add_attribute() =",
+                f'      ::onnx::MakeAttribute("{name}", {value});',
+            ]
+        )
+    lines.extend(["  return node;", "}"])
+    return "".join(f"{indent}{line}\n" for line in lines)
+
+
 # Generate entry for a given operation given by opName (from schema).
 def gen_op_def(schema, with_version=False):
     indent = inc_indent()
@@ -2175,6 +2215,9 @@ def gen_op_def(schema, with_version=False):
         traits.append("DeclareOpInterfaceMethods<StructuralOperandOpInterface>")
     if mlir_op_name in OpsWithResultTypeInference:
         traits.append("DeclareOpInterfaceMethods<ResultTypeInferenceOpInterface>")
+    has_schema_function = domain == "" and mlir_op_name in OpsWithSchemaFunction
+    if has_schema_function:
+        traits.append("DeclareOpInterfaceMethods<SchemaFunctionOpInterface>")
     if len(regions):
         traits.append('OpInterface<"HasOnnxSubgraphOpInterface">')
     s += inc_indent(indent) + "[{}]> {{\n".format(join_args(traits))
@@ -2356,6 +2399,9 @@ def gen_op_def(schema, with_version=False):
 
     # Generate shape helper code
     s = gen_shape_helper_code(s, indent, opName, schema.domain)
+
+    if has_schema_function:
+        s += gen_schema_function_node(schema, inc_indent(indent))
 
     if structural_indices:
         conditions = " || ".join("index == {}".format(i) for i in structural_indices)

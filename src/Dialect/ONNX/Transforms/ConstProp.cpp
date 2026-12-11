@@ -31,6 +31,7 @@
 #include "llvm/Support/Debug.h"
 
 #include "src/Dialect/ONNX/DialectBuilder.hpp"
+#include "src/Dialect/ONNX/ElementsAttr/ElementsAttrBuilder.hpp"
 #include "src/Dialect/ONNX/ElementsAttr/ElementsAttrHelper.hpp"
 #include "src/Dialect/ONNX/ElementsAttr/WideNum.hpp"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
@@ -2153,6 +2154,41 @@ public:
   }
 };
 
+struct BitCastOfConst : OpRewritePattern<ONNXBitCastOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXBitCastOp op, PatternRewriter &rewriter) const override {
+    Value input = op.getInput();
+    Type outputType = op.getOutput().getType();
+    Type from = getElementTypeOrSelf(input);
+    Type to = getElementTypeOrSelf(outputType);
+    // Dense boolean storage is packed, whereas ONNX BitCast uses bytes.
+    if (!from.isIntOrFloat() || !to.isIntOrFloat() ||
+        from.getIntOrFloatBitWidth() != to.getIntOrFloatBitWidth())
+      return failure();
+    auto elements = getDenseOrDisposableConstLikeElements(input);
+    if (!elements ||
+        cast<ShapedType>(elements.getType()).clone(to) != outputType)
+      return failure();
+    DenseElementsAttr bits;
+    if (auto disposable = dyn_cast<DisposableElementsAttr>(elements);
+        disposable && !from.isInteger(1)) {
+      // Materializing a floating-point splat through WideNum can quiet NaNs.
+      auto bytes = disposable.isSplat() && disposable.getNumElements() > 0
+                       ? disposable.getRawSplatBytes()
+                       : disposable.getRawBytes();
+      bits = DenseElementsAttr::getFromRawBuffer(
+          cast<ShapedType>(outputType), bytes.get());
+    } else {
+      bits = ElementsAttrBuilder::toDenseElementsAttr(elements).bitcast(to);
+    }
+    OnnxBuilder builder(rewriter, op.getLoc());
+    rewriter.replaceOp(op, builder.constant(bits));
+    return success();
+  }
+};
+
 class IfOfConst : public OpRewritePattern<ONNXIfOp> {
 public:
   using OpRewritePattern<ONNXIfOp>::OpRewritePattern;
@@ -2975,6 +3011,8 @@ void onnx_mlir::getConstPropONNXToONNXPatterns(RewritePatternSet &patterns,
     patterns.insert<CommuteConstantToRhs<ONNXMulOp>>(patterns.getContext());
   if (isNotDisabled("SplitOfConst"))
     patterns.insert<SplitOfConst>(patterns.getContext());
+  if (isNotDisabled("BitCastOfConst"))
+    patterns.insert<BitCastOfConst>(patterns.getContext());
   patterns.insert<IfOfConst>(patterns.getContext());
   patterns.insert<LoopUnroll>(patterns.getContext(), maxLoopUnrollCount);
   patterns.insert<ConstPropConcatFromSequence>(patterns.getContext());

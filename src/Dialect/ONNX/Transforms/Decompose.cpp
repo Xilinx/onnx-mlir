@@ -35,8 +35,10 @@
 #include "mlir/IR/Attributes.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinTypes.h"
+#include "mlir/IR/IRMapping.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/IR/TypeRange.h"
+#include "mlir/IR/TypeUtilities.h"
 #include "mlir/IR/Value.h"
 #include "mlir/IR/Verifier.h"
 #include "mlir/Pass/Pass.h"
@@ -44,6 +46,7 @@
 #include "mlir/Transforms/DialectConversion.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 
+#include "src/Builder/FrontendDialectTransformer.hpp"
 #include "src/Compiler/CompilerOptions.hpp"
 #include "src/Dialect/ONNX/DialectBuilder.hpp"
 #include "src/Dialect/ONNX/ElementsAttr/DisposableElementsAttr.hpp"
@@ -6394,36 +6397,371 @@ public:
       return failure();
     auto idx = onnx_mlir::getScalarValue<int64_t>(indicesConstOp);
 
-    const int64_t inputRank = inputType.getRank();
-    if (axis < 0)
-      axis += inputRank;
-
-    ArrayRef<int64_t> inputShape = inputType.getShape();
-
+    const auto normalizedAxis =
+        onnx_mlir::normalizeONNXAxisValue(axis, inputType.getRank());
+    if (!normalizedAxis)
+      return failure();
+    const int64_t size = inputType.getDimSize(*normalizedAxis);
     if (idx < 0)
-      idx += inputShape[axis];
+      idx += size;
+    if (idx < 0 || idx >= size)
+      return rewriter.notifyMatchFailure(gatherOp, "index is out of bounds");
 
     onnx_mlir::OnnxBuilder createONNX(rewriter, loc);
 
-    Value starts = createONNX.constantInt64({idx});
-    Value ends = createONNX.constantInt64({idx + 1});
-    Value axes = createONNX.constantInt64({axis});
-    Value steps = createONNX.constantInt64({1});
+    const Value sliceOp =
+        createONNX.sliceAlongAxis(data, *normalizedAxis, idx, idx + 1);
 
-    SmallVector<int64_t, 4> sliceShape(inputShape.begin(), inputShape.end());
-    sliceShape[axis] = 1;
-    auto sliceType =
-        RankedTensorType::get(sliceShape, inputType.getElementType());
-
-    Value sliceOp =
-        createONNX.slice(sliceType, data, starts, ends, axes, steps);
-
-    Value shapeConst = createONNX.constantInt64(
-        SmallVector<int64_t>(gatherOutputType.getShape()));
-    Value reshapeOp = createONNX.reshape(gatherOutputType, sliceOp, shapeConst);
+    const Value shapeConst =
+        createONNX.constantInt64(gatherOutputType.getShape());
+    const Value reshapeOp =
+        createONNX.reshape(gatherOutputType, sliceOp, shapeConst);
     rewriter.replaceOp(gatherOp, reshapeOp);
 
     return success();
+  }
+};
+
+struct DecomposeSwishPattern : OpRewritePattern<ONNXSwishOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXSwishOp op, PatternRewriter &rewriter) const override {
+    if (!onnx_mlir::hasStaticUnquantizedTensors(op) ||
+        op.getX().getType() != op.getY().getType())
+      return failure();
+    return onnx_mlir::expandONNXSchemaFunction(
+        op, op.getSchemaFunctionNode(), op.getOpVersion(), rewriter);
+  }
+};
+
+struct DecomposeSwiGLUPattern : OpRewritePattern<ONNXSwiGLUOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXSwiGLUOp op, PatternRewriter &rewriter) const override {
+    if (!onnx_mlir::hasStaticUnquantizedTensors(op) ||
+        op.getA().getType() != op.getY().getType() ||
+        op.getB().getType() != op.getY().getType())
+      return failure();
+    return onnx_mlir::expandONNXSchemaFunction(
+        op, op.getSchemaFunctionNode(), op.getOpVersion(), rewriter);
+  }
+};
+
+// Use a forward, axis-zero Scan so the same lowering handles CumProd and
+// the Scan from the LinearAttention schema function.
+struct DecomposeCumProdPattern : OpRewritePattern<ONNXCumProdOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  static Value buildScan(
+      PatternRewriter &rewriter, ONNXCumProdOp op, int64_t axis) {
+    const Location loc = op.getLoc();
+    const onnx_mlir::OnnxBuilder builder(rewriter, loc);
+    Value input = op.getX();
+    const auto type = cast<RankedTensorType>(input.getType());
+    if (type.getDimSize(axis) == 1)
+      return op.getExclusive() ? builder.constant(rewriter.getOneAttr(type))
+                               : input;
+
+    SmallVector<int64_t> permutation(type.getRank());
+    std::iota(permutation.begin(), permutation.end(), int64_t{0});
+    std::swap(permutation[0], permutation[axis]);
+    if (axis != 0)
+      input = builder.transposeInt64(input, permutation);
+    const auto scanType = cast<RankedTensorType>(input.getType());
+    const int64_t length = scanType.getDimSize(0);
+    const auto reverse = [&](Value value) {
+      return builder.slice(
+          scanType, value, length - 1, std::numeric_limits<int64_t>::min(), -1);
+    };
+    if (op.getReverse())
+      input = reverse(input);
+
+    // Seed the product from the first slice so inclusive mode copies it
+    // exactly, including any floating-point NaN payload.
+    const Value first = builder.sliceAlongAxis(input, 0, 0, 1);
+    const Value tail = builder.sliceAlongAxis(input, 0, 1, length);
+    const auto stateShape = scanType.getShape().drop_front();
+    const auto stateType = scanType.clone(stateShape);
+    const Value initial =
+        builder.reshape(stateType, first, builder.constantInt64(stateShape));
+    auto scan = ONNXScanOp::create(rewriter, loc,
+        TypeRange{stateType, tail.getType()}, ValueRange{initial, tail},
+        int64_t{1}, ArrayAttr{}, ArrayAttr{}, ArrayAttr{}, ArrayAttr{});
+    {
+      OpBuilder::InsertionGuard guard(rewriter);
+      Region &body = scan.getBody();
+      Block *block = rewriter.createBlock(
+          &body, body.end(), {stateType, stateType}, {loc, loc});
+      const Value product = block->getArgument(0);
+      const Value next = builder.mul(product, block->getArgument(1));
+      ONNXYieldOp::create(
+          rewriter, loc, ValueRange{next, op.getExclusive() ? product : next});
+    }
+
+    Value prefix = first;
+    if (op.getExclusive())
+      prefix = builder.constant(rewriter.getOneAttr(first.getType()));
+    Value output = builder.concat(scanType, {prefix, scan.getResult(1)}, 0);
+    if (op.getReverse())
+      output = reverse(output);
+    return axis == 0 ? output : builder.transposeInt64(output, permutation);
+  }
+
+  LogicalResult matchAndRewrite(
+      ONNXCumProdOp op, PatternRewriter &rewriter) const override {
+    if (!onnx_mlir::hasStaticUnquantizedTensors(op) ||
+        op.getX().getType() != op.getY().getType())
+      return failure();
+    const SmallVector<int64_t> axes = onnx_mlir::valToVector(op.getAxis());
+    if (axes.size() != 1)
+      return rewriter.notifyMatchFailure(op, "requires a constant axis");
+    const auto type = cast<RankedTensorType>(op.getX().getType());
+    const auto axis =
+        onnx_mlir::normalizeONNXAxisValue(axes.front(), type.getRank());
+    if (!axis)
+      return rewriter.notifyMatchFailure(op, "axis is out of range");
+
+    if (llvm::is_contained(type.getShape(), 0))
+      return rewriter.notifyMatchFailure(op, "requires a nonempty input");
+    rewriter.replaceOp(op, buildScan(rewriter, op, *axis));
+    return success();
+  }
+};
+
+// Expand the ONNX reference body into Concat, grouped Conv, optional f32
+// SiLU (Cast, Sigmoid, Mul, CastLike), and Slice.
+struct DecomposeCausalConvWithStatePattern
+    : OpRewritePattern<ONNXCausalConvWithStateOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXCausalConvWithStateOp op, PatternRewriter &rewriter) const override {
+    if (!onnx_mlir::hasStaticUnquantizedTensors(op))
+      return failure();
+    const auto inputType = cast<RankedTensorType>(op.getInput().getType());
+    if (llvm::is_contained(inputType.getShape(), 0))
+      return failure();
+    const auto stateType =
+        cast<RankedTensorType>(op.getPresentState().getType());
+    const Type element = inputType.getElementType();
+    if (llvm::any_of(op->getOperands(),
+            [&](Value value) {
+              return !onnx_mlir::isNoneValue(value) &&
+                     mlir::getElementTypeOrSelf(value) != element;
+            }) ||
+        op.getOutput().getType() != inputType ||
+        stateType.getElementType() != element)
+      return failure();
+
+    return onnx_mlir::expandONNXSchemaFunction(
+        op, op.getSchemaFunctionNode(), op.getOpVersion(), rewriter);
+  }
+};
+
+// Zero starts use Slice to keep the cache suffix and Concat to prepend the
+// update. An update that fills the cache replaces it directly.
+//
+// Indexed writes use ScatterElements with per-batch sequence indices.
+struct DecomposeTensorScatterPattern : OpRewritePattern<ONNXTensorScatterOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXTensorScatterOp op, PatternRewriter &rewriter) const override {
+    if (!onnx_mlir::hasStaticUnquantizedTensors(op) ||
+        op.getPastCache().getType() != op.getPresentCache().getType() ||
+        mlir::getElementTypeOrSelf(op.getPastCache()) !=
+            mlir::getElementTypeOrSelf(op.getUpdate()))
+      return failure();
+    const auto cacheType = cast<RankedTensorType>(op.getPastCache().getType());
+    const auto updateType = cast<RankedTensorType>(op.getUpdate().getType());
+    const int64_t rank = cacheType.getRank();
+    const int64_t axis = *onnx_mlir::normalizeONNXAxisValue(op.getAxis(), rank);
+    const int64_t length = updateType.getDimSize(axis);
+    const int64_t capacity = cacheType.getDimSize(axis);
+    const Value cache = op.getPastCache();
+    const Value update = op.getUpdate();
+    const Value writeIndices = op.getWriteIndices();
+    if (llvm::is_contained(updateType.getShape(), 0)) {
+      rewriter.replaceOp(op, cache);
+      return success();
+    }
+
+    const Location loc = op.getLoc();
+    const onnx_mlir::OnnxBuilder builder(rewriter, loc);
+    const Type element = cacheType.getElementType();
+    const bool hasNarrowFloat =
+        isa<FloatType>(element) && element.getIntOrFloatBitWidth() < 16;
+    const SmallVector<int64_t> constantStarts =
+        onnx_mlir::valToVector(writeIndices);
+    if (onnx_mlir::isNoneValue(writeIndices) ||
+        (!constantStarts.empty() &&
+            llvm::all_of(
+                constantStarts, [](int64_t start) { return start == 0; }))) {
+      if (length != capacity && hasNarrowFloat)
+        return failure();
+      Value result = update;
+      if (length != capacity)
+        result = builder.concat(cacheType,
+            {update, builder.sliceAlongAxis(cache, axis, length, capacity)},
+            axis);
+      rewriter.replaceOp(op, result);
+      return success();
+    }
+
+    // Indexed scatter has a narrower element type set than TensorScatter.
+    if (hasNarrowFloat)
+      return failure();
+    if (const auto integer = dyn_cast<IntegerType>(element);
+        integer && integer.getWidth() > 1 && integer.getWidth() < 8)
+      return failure();
+
+    SmallVector<int64_t> startShape(rank, 1);
+    startShape[0] = cacheType.getDimSize(0);
+    Value starts = builder.reshape(writeIndices, startShape);
+    SmallVector<int64_t> offsetShape(rank, 1);
+    offsetShape[axis] = length;
+    const Type i64 = rewriter.getI64Type();
+    SmallVector<int64_t> offsets(length);
+    std::iota(offsets.begin(), offsets.end(), int64_t{0});
+    Value offset = builder.constant(DenseElementsAttr::get(
+        RankedTensorType::get(offsetShape, i64), ArrayRef<int64_t>(offsets)));
+    if (op.getMode() == "circular") {
+      const Value modulus = builder.constantScalarInt64(capacity);
+      starts = ONNXModOp::create(
+          rewriter, loc, starts.getType(), starts, modulus, int64_t{0});
+      // Subtract capacity from the offset before adding it to the start so
+      // that the addition stays in range when the index wraps.
+      const Value remaining = builder.sub(modulus, starts);
+      const Value wraps = builder.greaterEqual(offset, remaining);
+      offset = builder.where(cast<RankedTensorType>(wraps.getType()).clone(i64),
+          wraps, builder.sub(offset, modulus), offset);
+    }
+    const Value indices =
+        builder.expand(updateType.clone(updateType.getShape(), i64),
+            builder.add(starts, offset),
+            builder.constantInt64(updateType.getShape()));
+    rewriter.replaceOpWithNewOp<ONNXScatterElementsOp>(
+        op, cacheType, cache, indices, update, axis, "none");
+    return success();
+  }
+};
+
+// Convert a forward, axis-zero Scan with one carried tensor and one scan
+// result. Gather feeds one slice of each scan input to the cloned body.
+struct StaticScanToLoopPattern : OpRewritePattern<ONNXScanOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXScanOp scan, PatternRewriter &rewriter) const override {
+    if (!onnx_mlir::hasStaticUnquantizedTensors(scan) ||
+        onnx_mlir::hasEmptyTensor(scan))
+      return rewriter.notifyMatchFailure(
+          scan, "requires nonempty static unquantized tensors");
+    const bool hasOneCarriedState =
+        scan.getNumScanInputs() > 0 &&
+        scan.getNumScanInputs() == scan.getNumOperands() - 1;
+    const bool hasOneScanOutput = scan.getNumResults() == 2;
+    const bool usesDefaultAxesAndDirections =
+        !scan.getScanInputAxes() && !scan.getScanOutputAxes() &&
+        !scan.getScanInputDirections() && !scan.getScanOutputDirections();
+    if (!hasOneCarriedState || !hasOneScanOutput ||
+        !usesDefaultAxesAndDirections || !scan.getRegion().hasOneBlock())
+      return rewriter.notifyMatchFailure(scan,
+          "requires one state, one scan output, default axes and directions, "
+          "and a single-block body");
+
+    Block &scanBody = scan.getRegion().front();
+    const auto yield = dyn_cast_or_null<ONNXYieldOp>(scanBody.getTerminator());
+    const Value initial = scan.getVInitial().front();
+    const Type stateType = initial.getType();
+    const auto scanType =
+        cast<RankedTensorType>(scan.scan_outputs().front().getType());
+    if (scanType.getRank() == 0 ||
+        scanBody.getNumArguments() != scan.getNumOperands() || !yield ||
+        yield->getNumOperands() != 2)
+      return rewriter.notifyMatchFailure(scan, "incompatible body signature");
+
+    // The Loop state type must match at entry and exit. The scan result
+    // adds a leading dimension to the type yielded by each iteration.
+    const auto scanSliceType = scanType.clone(scanType.getShape().drop_front());
+    if (scanBody.getArgument(0).getType() != stateType ||
+        scan.v_final().front().getType() != stateType ||
+        yield->getOperand(0).getType() != stateType ||
+        yield->getOperand(1).getType() != scanSliceType)
+      return rewriter.notifyMatchFailure(
+          scan, "incompatible state or result type");
+
+    const int64_t tripCount = scanType.getDimSize(0);
+    const auto scanArgs = scanBody.getArguments().drop_front();
+    for (auto [input, arg] : llvm::zip(scan.scan_inputs(), scanArgs)) {
+      const auto type = cast<RankedTensorType>(input.getType());
+      if (type.getRank() == 0 || type.getDimSize(0) != tripCount ||
+          arg.getType() != type.clone(type.getShape().drop_front()))
+        return rewriter.notifyMatchFailure(
+            scan, "scan inputs must have matching trip counts and slice types");
+    }
+
+    const Location loc = scan.getLoc();
+    const onnx_mlir::OnnxBuilder builder(rewriter, loc);
+    auto loop = ONNXLoopOp::create(rewriter, loc, scan->getResultTypes(),
+        builder.constantScalarInt64(tripCount), builder.none(),
+        ValueRange{initial});
+    {
+      OpBuilder::InsertionGuard guard(rewriter);
+      const auto indexType = RankedTensorType::get({}, rewriter.getI64Type());
+      const auto conditionType =
+          RankedTensorType::get({}, rewriter.getI1Type());
+      Region &body = loop.getBody();
+      Block &loopBody = *rewriter.createBlock(&body, body.end(),
+          {indexType, conditionType, stateType}, {loc, loc, loc});
+      const Value index = loopBody.getArgument(0);
+      IRMapping mapping;
+      mapping.map(scanBody.getArgument(0), loopBody.getArgument(2));
+      for (auto [input, arg] : llvm::zip(scan.scan_inputs(), scanArgs)) {
+        const Value slice = builder.createTypedOpAndInferShapes<ONNXGatherOp>(
+            arg.getType(), input, index, int64_t{0});
+        mapping.map(arg, slice);
+      }
+      for (Operation &bodyOp : scanBody.without_terminator())
+        rewriter.clone(bodyOp, mapping);
+      const auto outputs = yield->getOperands();
+      const Value keepGoing = builder.constant(
+          DenseElementsAttr::get(conditionType, rewriter.getBoolAttr(true)));
+      ONNXYieldOp::create(rewriter, loc,
+          ValueRange{keepGoing, mapping.lookupOrDefault(outputs[0]),
+              mapping.lookupOrDefault(outputs[1])});
+    }
+    rewriter.replaceOp(scan, loop.getResults());
+    return success();
+  }
+};
+
+// Import the ONNX reference decomposition, which uses a time-major Scan.
+struct DecomposeLinearAttentionPattern
+    : OpRewritePattern<ONNXLinearAttentionOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXLinearAttentionOp op, PatternRewriter &rewriter) const override {
+    if (!onnx_mlir::hasStaticUnquantizedTensors(op))
+      return failure();
+    if (onnx_mlir::hasEmptyTensor(op))
+      return rewriter.notifyMatchFailure(op, "requires nonempty tensors");
+
+    const Type queryElement = mlir::getElementTypeOrSelf(op.getQuery());
+    const Value past = op.getPastState();
+    const Type stateElement = onnx_mlir::isNoneValue(past)
+                                  ? queryElement
+                                  : mlir::getElementTypeOrSelf(past);
+    if (mlir::getElementTypeOrSelf(op.getOutput()) != queryElement ||
+        mlir::getElementTypeOrSelf(op.getPresentState()) != stateElement)
+      return rewriter.notifyMatchFailure(
+          op, "result element types must match the schema");
+
+    return onnx_mlir::expandONNXSchemaFunction(
+        op, op.getSchemaFunctionNode(), op.getOpVersion(), rewriter);
   }
 };
 
@@ -6454,6 +6792,21 @@ void DecomposeONNXToONNXPass::runOnOperation() {
       enableHardSwishDecompose, enableDepthToSpaceDecompose,
       enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
       enableLstmDecompose, /*lstmDecompositionPredicate=*/{});
+
+  if (enableCausalConvWithStateDecompose)
+    onnx_mlir::populateDecomposeCausalConvWithStatePattern(patterns);
+  if (enableCumProdDecompose)
+    onnx_mlir::populateDecomposeCumProdPattern(patterns);
+  if (enableLinearAttentionDecompose)
+    onnx_mlir::populateDecomposeLinearAttentionPattern(patterns);
+  if (enableScanToLoop)
+    onnx_mlir::populateStaticScanToLoopPattern(patterns);
+  if (enableSwiGLUDecompose)
+    onnx_mlir::populateDecomposeSwiGLUPattern(patterns);
+  if (enableSwishDecompose)
+    onnx_mlir::populateDecomposeSwishPattern(patterns);
+  if (enableTensorScatterDecompose)
+    onnx_mlir::populateDecomposeTensorScatterPattern(patterns);
 
 #ifdef ONNX_MLIR_ENABLE_STABLEHLO
   if (this->target == "stablehlo") {
@@ -6615,6 +6968,42 @@ void onnx_mlir::getDecomposeONNXToONNXPatterns(
   patterns.insert<ReplaceCastLikeByCastPattern>(context);
 
   // TODO: consider whether to include SoftmaxPattern here
+}
+
+void onnx_mlir::populateDecomposeCausalConvWithStatePattern(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  patterns.add<DecomposeCausalConvWithStatePattern>(
+      patterns.getContext(), benefit);
+}
+
+void onnx_mlir::populateDecomposeCumProdPattern(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  patterns.add<DecomposeCumProdPattern>(patterns.getContext(), benefit);
+}
+
+void onnx_mlir::populateDecomposeLinearAttentionPattern(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  patterns.add<DecomposeLinearAttentionPattern>(patterns.getContext(), benefit);
+}
+
+void onnx_mlir::populateStaticScanToLoopPattern(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  patterns.add<StaticScanToLoopPattern>(patterns.getContext(), benefit);
+}
+
+void onnx_mlir::populateDecomposeSwiGLUPattern(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  patterns.add<DecomposeSwiGLUPattern>(patterns.getContext(), benefit);
+}
+
+void onnx_mlir::populateDecomposeSwishPattern(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  patterns.add<DecomposeSwishPattern>(patterns.getContext(), benefit);
+}
+
+void onnx_mlir::populateDecomposeTensorScatterPattern(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  patterns.add<DecomposeTensorScatterPattern>(patterns.getContext(), benefit);
 }
 
 void onnx_mlir::populateDecomposeDepthToSpacePattern(

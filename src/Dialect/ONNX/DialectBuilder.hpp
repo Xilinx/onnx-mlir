@@ -76,6 +76,8 @@ struct OnnxBuilder : DialectBuilder {
   // ONNXConstantOp
   mlir::Value constant(mlir::Attribute denseAttr) const;
   mlir::Value constantInt64(const mlir::ArrayRef<int64_t> intVals) const;
+  // Create a rank-zero tensor<i64> constant.
+  mlir::Value constantScalarInt64(int64_t value) const;
   mlir::Value constantFloat32(const mlir::ArrayRef<float> floatVals) const;
 
   // ONNXConvOp
@@ -227,6 +229,10 @@ struct OnnxBuilder : DialectBuilder {
       llvm::ArrayRef<int64_t> sizes) const;
   mlir::Value slice(mlir::Type outputType, mlir::Value input, int64_t start,
       int64_t end, int64_t step = 1) const; // 1D slice
+  // Slice a ranked tensor over the half-open interval [start, end) on a
+  // normalized axis. The endpoints are in bounds and the step is one.
+  mlir::Value sliceAlongAxis(
+      mlir::Value input, int64_t axis, int64_t start, int64_t end) const;
 
   // ONNXSoftmaxOp
   mlir::Value softmax(

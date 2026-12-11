@@ -1101,7 +1101,7 @@ std::optional<int64_t> getONNXAxisNormalizationRank(
 
 std::optional<int64_t> normalizeONNXAxisValue(
     int64_t axis, int64_t rank, bool includeRank) {
-  if (!isAxisInRange(axis, rank, includeRank))
+  if (!normalizeAxisInPlace(axis, rank, includeRank))
     return std::nullopt;
   return axis;
 }
@@ -2200,6 +2200,27 @@ bool hasQuantizedOperandsOrResults(Operation *op) {
     if (hasQuantizedElementType(result))
       return true;
   return false;
+}
+
+bool hasEmptyTensor(Operation *op) {
+  const auto isEmpty = [](Type type) {
+    const auto tensor = dyn_cast<RankedTensorType>(type);
+    return tensor && llvm::is_contained(tensor.getShape(), 0);
+  };
+  return llvm::any_of(op->getOperandTypes(), isEmpty) ||
+         llvm::any_of(op->getResultTypes(), isEmpty);
+}
+
+bool hasStaticUnquantizedTensors(Operation *op) {
+  const auto isStatic = [](Value value) {
+    if (isNoneValue(value))
+      return true;
+    const auto type = dyn_cast<RankedTensorType>(value.getType());
+    return type && type.hasStaticShape() && !type.getEncoding();
+  };
+  return llvm::all_of(op->getOperands(), isStatic) &&
+         llvm::all_of(op->getResults(), isStatic) &&
+         !hasQuantizedOperandsOrResults(op);
 }
 
 //===----------------------------------------------------------------------===//
