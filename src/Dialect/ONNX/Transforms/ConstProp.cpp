@@ -2618,8 +2618,10 @@ private:
     });
   }
 
-  // Writes the f32 result directly instead of keeping the generic path's f64
-  // buffer alive. Null if the result is not f32.
+  // Dequantizes to f32 without the generic path's f64 buffer. A per-axis
+  // result is written directly. A per-tensor result stays lazy on x's buffer,
+  // so that a slice or split of it later copies only its part of x and the
+  // dequantized tensor is not kept in memory. Null if the result is not f32.
   static ElementsAttr dequantizeDirect(OnnxElementsAttrBuilder &builder,
       ElementsAttr xElems, ElementsAttr scaleElems, ElementsAttr zpElems,
       int64_t axis, ShapedType yType) {
@@ -2634,11 +2636,19 @@ private:
                       builder.castToFPElementType(zpElems, f64))
                 : ArrayBuffer<double>(ArrayRef<double>(zero));
 
-    int64_t axisDim = 1, inner = yType.getNumElements();
-    if (scales.get().size() > 1 || zps.get().size() > 1) {
-      axisDim = yType.getDimSize(axis);
-      inner = ShapedType::getNumElements(yType.getShape().drop_front(axis + 1));
+    // Per-tensor: dequantize lazily on x's buffer, rounding each element to
+    // f32 like the direct path below.
+    if (scales.get().size() == 1 && zps.get().size() == 1) {
+      BType xBType = btypeOfMlirType(xElems.getElementType());
+      double scale = scales.get()[0], zeroPoint = zps.get()[0];
+      return builder.transform(xElems, yType.getElementType(), [=](WideNum n) {
+        return WideNum::widen<BType::DOUBLE>(
+            static_cast<float>((n.to<double>(xBType) - zeroPoint) * scale));
+      });
     }
+    int64_t axisDim = yType.getDimSize(axis);
+    int64_t inner =
+        ShapedType::getNumElements(yType.getShape().drop_front(axis + 1));
     return dispatchByBType(
         btypeOfMlirType(xElems.getElementType()), [&](auto xTag) {
           return dequantizeTyped<decltype(xTag)::value>(
