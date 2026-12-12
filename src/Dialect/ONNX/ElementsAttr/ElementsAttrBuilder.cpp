@@ -893,6 +893,20 @@ std::vector<ElementsAttr> ElementsAttrBuilder::split(
     return results;
   }
 
+  // Each part of a DisposableElementsAttr is a slice along axis, which copies
+  // just that part from the buffer instead of widening the whole tensor.
+  if (mlir::isa<DisposableElementsAttr>(elms)) {
+    SmallVector<int64_t, 4> partShape(shape);
+    SmallVector<int64_t, 4> starts(shape.size(), 0);
+    SmallVector<int64_t, 4> steps(shape.size(), 1);
+    for (int64_t size : sizes) {
+      partShape[axis] = size;
+      results.push_back(slice(elms, partShape, starts, steps));
+      starts[axis] += size;
+    }
+    return results;
+  }
+
   ArrayBuffer<WideNum> data = getElementsWideNums(elms);
   size_t stride = ShapedType::getNumElements(shape.drop_front(axis));
   size_t substride = stride / axisSize;
@@ -969,6 +983,31 @@ ElementsAttr ElementsAttrBuilder::slice(ElementsAttr elms,
     ArrayRef<int64_t> shape, ArrayRef<int64_t> starts,
     ArrayRef<int64_t> steps) {
   ShapedType outType = elms.getShapedType().clone(shape);
+  auto disp = mlir::dyn_cast<DisposableElementsAttr>(elms);
+  bool positiveSteps =
+      llvm::all_of(steps, [](int64_t step) { return step > 0; });
+
+  // A transformed or cast constant is sliced on its buffer, and the slice keeps
+  // the transformer and the cast. A transformer acts on each element on its
+  // own, so this gives the same elements, but copies only the selected ones
+  // instead of widening and transforming the whole source tensor. The buffer is
+  // sliced through an untransformed view of its own element type (int4/uint4
+  // for a packed buffer), which takes one of the paths below.
+  if (disp && positiveSteps &&
+      (disp.isTransformed() || (!isPackedBType(disp.getBufferBType()) &&
+                                   disp.getBType() != disp.getBufferBType()))) {
+    BType bufferBType = disp.getBufferBType();
+    BType bufferElementBType = bufferBType == BType::PACKED_INT4 ? BType::INT4
+                               : bufferBType == BType::PACKED_UINT4
+                                   ? BType::UINT4
+                                   : bufferBType;
+    ShapedType bufferType = disp.getType().clone(
+        mlirTypeOfBType(bufferElementBType, disp.getContext()));
+    ElementsAttr bufferView =
+        create(bufferType, bufferBType, disp.getStrides(), disp.getBuffer());
+    return doTransform(slice(bufferView, shape, starts, steps),
+        outType.getElementType(), disp.getTransformer());
+  }
 
   // Copy the selected elements straight from the buffer bytes instead of first
   // widening the whole source tensor to WideNums, which dominated
@@ -976,9 +1015,7 @@ ElementsAttr ElementsAttrBuilder::slice(ElementsAttr elms,
   // This applies when the buffer holds the elements as they are: no
   // transformer, no cast, and no packed layout (which has no per-element
   // bytewidth; see below).
-  auto disp = mlir::dyn_cast<DisposableElementsAttr>(elms);
-  if (disp && !disp.isTransformedOrCast() &&
-      llvm::all_of(steps, [](int64_t step) { return step > 0; })) {
+  if (disp && !disp.isTransformedOrCast() && positiveSteps) {
     return fromRawBytes(
         outType, disp.getBufferBType(), [&](MutableArrayRef<char> dst) {
           // An empty slice may start beyond the end of the buffer.
@@ -1000,7 +1037,7 @@ ElementsAttr ElementsAttrBuilder::slice(ElementsAttr elms,
   // to take a slice would need 8 bytes per element of the whole tensor. The
   // result holds one element per byte.
   if (disp && !disp.isTransformed() && isPackedBType(disp.getBufferBType()) &&
-      llvm::all_of(steps, [](int64_t step) { return step > 0; })) {
+      positiveSteps) {
     ArrayRef<char> packed = disp.getBufferBytes();
     SmallVector<int64_t> strides(disp.getStrides());
     int64_t startOffset = 0;
