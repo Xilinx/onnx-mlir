@@ -14,6 +14,7 @@
 #include "src/Support/Arrays.hpp"
 
 #include <algorithm>
+#include <cstring>
 
 // SSE2 is part of the x86-64 ABI baseline (guaranteed present on every
 // x86-64 target, unlike AVX2/AVX-512), so this needs no runtime CPU-feature
@@ -304,6 +305,42 @@ bool restrideByteMatrixTranspose(ArrayRef<int64_t> shape,
   return true;
 }
 
+// Like restrideByteMatrixTranspose for wider elements, in cache-sized tiles:
+// copying a transposed matrix element by element misses the cache on every
+// read or every write.
+template <typename T>
+bool restrideMatrixTranspose(ArrayRef<int64_t> shape,
+    ArrayRef<int64_t> srcStrides, ArrayRef<T> src, MutableArrayRef<T> dst) {
+  int64_t rows = 0;
+  int64_t columns = 0;
+  for (size_t axis = 0; axis < shape.size(); ++axis) {
+    if (shape[axis] == 1)
+      continue;
+    if (shape[axis] <= 0)
+      return false;
+    if (rows == 0 && srcStrides[axis] == 1)
+      rows = shape[axis];
+    else if (rows != 0 && columns == 0 && srcStrides[axis] == rows)
+      columns = shape[axis];
+    else
+      return false;
+  }
+  if (columns == 0 || src.size() != static_cast<uint64_t>(rows) * columns ||
+      dst.size() != src.size())
+    return false;
+  constexpr int64_t tileSize = 32;
+  for (int64_t rowBase = 0; rowBase < rows; rowBase += tileSize) {
+    const int64_t rowEnd = std::min(rowBase + tileSize, rows);
+    for (int64_t columnBase = 0; columnBase < columns; columnBase += tileSize) {
+      const int64_t columnEnd = std::min(columnBase + tileSize, columns);
+      for (int64_t row = rowBase; row < rowEnd; ++row)
+        for (int64_t column = columnBase; column < columnEnd; ++column)
+          dst[row * columns + column] = src[column * rows + row];
+    }
+  }
+  return true;
+}
+
 template <typename T>
 void restrideArrayImpl(unsigned elementBytewidth, ArrayRef<int64_t> shape,
     ArrayRef<int64_t> srcStrides, ArrayRef<char> src,
@@ -311,6 +348,8 @@ void restrideArrayImpl(unsigned elementBytewidth, ArrayRef<int64_t> shape,
   assert(sizeof(T) == elementBytewidth && "dispatch safety check");
   ArrayRef<T> srcT = castArrayRef<T>(src);
   MutableArrayRef<T> dstT = castMutableArrayRef<T>(dst);
+  if (sizeof(T) > 1 && restrideMatrixTranspose(shape, srcStrides, srcT, dstT))
+    return;
   for (auto &idxoffs : StridesRange<1>(shape, {srcStrides}))
     dstT[idxoffs.flattenedIndex] = srcT[idxoffs[0]];
 }
@@ -323,6 +362,17 @@ void restrideArray(unsigned elementBytewidth, ArrayRef<int64_t> shape,
   if (elementBytewidth == 1 &&
       restrideByteMatrixTranspose(shape, xpSrcStrides, src, dst))
     return;
+  // Rows that are contiguous in the source, as in a slice of the outer axes or
+  // a column range, are copied whole instead of element by element.
+  if (shape.size() >= 2 && xpSrcStrides.back() == 1 && shape.back() > 1) {
+    const size_t rowBytes = shape.back() * elementBytewidth;
+    SmallVector<int64_t> outerStrides(
+        xpSrcStrides.begin(), xpSrcStrides.end() - 1);
+    for (auto &idxoffs : StridesRange<1>(shape.drop_back(), {outerStrides}))
+      std::memcpy(dst.data() + idxoffs.flattenedIndex * rowBytes,
+          src.data() + idxoffs[0] * elementBytewidth, rowBytes);
+    return;
+  }
   // clang-format off
   switch (elementBytewidth) {
   case 1: return restrideArrayImpl<uint8_t> (1, shape, xpSrcStrides, src, dst);

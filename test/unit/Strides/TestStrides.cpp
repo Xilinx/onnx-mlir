@@ -76,6 +76,38 @@ public:
     return failures;
   }
 
+  // Rows contiguous in the source are copied whole: column ranges, outer
+  // slices with steps, and broadcast outer axes.
+  int test_restrideArray_wide_transpose() {
+    std::cout << "test_restrideArray_wide_transpose:" << std::endl;
+    int failures = 0;
+    for (int64_t rows : {2, 31, 32, 33, 65}) {
+      for (int64_t columns : {2, 17, 32, 33, 129}) {
+        failures +=
+            test_restrideArray<uint16_t>({rows, columns}, {1, rows}, 65535);
+        failures += test_restrideArray<uint32_t>(
+            {1, rows, 1, columns}, {0, 1, 0, rows}, 0xffffffff);
+        failures += test_restrideArray<uint64_t>(
+            {rows, columns}, {1, rows}, ~uint64_t(0));
+      }
+    }
+    return failures;
+  }
+
+  int test_restrideArray_contiguous_rows() {
+    std::cout << "test_restrideArray_contiguous_rows:" << std::endl;
+    int failures = 0;
+    failures += test_restrideArray<uint8_t>({7, 13}, {20, 1});
+    failures += test_restrideArray<uint16_t>({7, 13}, {20, 1}, 65535);
+    failures += test_restrideArray<uint32_t>({3, 5, 4}, {60, 8, 1}, 0xffffff);
+    failures += test_restrideArray<uint64_t>({5, 2}, {6, 1}, ~uint64_t(0));
+    failures += test_restrideArray<uint8_t>({4, 3, 9}, {0, 9, 1});
+    failures += test_restrideArray<uint32_t>({4, 6}, {0, 1}, 0xffffff);
+    failures += test_restrideArray<uint8_t>({0, 9}, {9, 1});
+    failures += test_restrideArray<uint8_t>({1, 1, 9}, {0, 0, 1});
+    return failures;
+  }
+
   int test_restrideArray_fallback() {
     std::cout << "test_restrideArray_fallback:" << std::endl;
     int failures = 0;
@@ -152,6 +184,8 @@ int main(int argc, char *argv[]) {
   Test test;
   int failures = 0;
   failures += test.test_restrideArray_transpose();
+  failures += test.test_restrideArray_wide_transpose();
+  failures += test.test_restrideArray_contiguous_rows();
   failures += test.test_restrideArray_fallback();
   failures += test.test_reshapeStrides_success();
   failures += test.test_reshapeStrides_unsqueeze_last();

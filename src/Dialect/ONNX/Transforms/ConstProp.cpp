@@ -2618,8 +2618,10 @@ private:
     });
   }
 
-  // Writes the f32 result directly instead of keeping the generic path's f64
-  // buffer alive. Null if the result is not f32.
+  // Dequantizes to f32 without the generic path's f64 buffer. A per-axis
+  // result is written directly. A per-tensor result stays lazy on x's buffer,
+  // so that a slice or split of it later copies only its part of x and the
+  // dequantized tensor is not kept in memory. Null if the result is not f32.
   static ElementsAttr dequantizeDirect(OnnxElementsAttrBuilder &builder,
       ElementsAttr xElems, ElementsAttr scaleElems, ElementsAttr zpElems,
       int64_t axis, ShapedType yType) {
@@ -2634,11 +2636,19 @@ private:
                       builder.castToFPElementType(zpElems, f64))
                 : ArrayBuffer<double>(ArrayRef<double>(zero));
 
-    int64_t axisDim = 1, inner = yType.getNumElements();
-    if (scales.get().size() > 1 || zps.get().size() > 1) {
-      axisDim = yType.getDimSize(axis);
-      inner = ShapedType::getNumElements(yType.getShape().drop_front(axis + 1));
+    // Per-tensor: dequantize lazily on x's buffer, rounding each element to
+    // f32 like the direct path below.
+    if (scales.get().size() == 1 && zps.get().size() == 1) {
+      BType xBType = btypeOfMlirType(xElems.getElementType());
+      double scale = scales.get()[0], zeroPoint = zps.get()[0];
+      return builder.transform(xElems, yType.getElementType(), [=](WideNum n) {
+        return WideNum::widen<BType::DOUBLE>(
+            static_cast<float>((n.to<double>(xBType) - zeroPoint) * scale));
+      });
     }
+    int64_t axisDim = yType.getDimSize(axis);
+    int64_t inner =
+        ShapedType::getNumElements(yType.getShape().drop_front(axis + 1));
     return dispatchByBType(
         btypeOfMlirType(xElems.getElementType()), [&](auto xTag) {
           return dequantizeTyped<decltype(xTag)::value>(
@@ -2777,6 +2787,136 @@ public:
   }
 };
 
+// Skip the dequantize-requantize round trip around a data movement op on a
+// constant when the const folds are on. Pattern:
+//   Const(intT) -> DQ(s, z) -> Op -> Q(s', z', intT)
+// is rewritten to:
+//   Const(intT) -> Op
+// where (s', z') hold the same per-tensor values as (s, z), possibly in
+// different constants. The DQ and Q const folds would compute the same
+// constant, but through a dequantized copy of the whole input; Op then folds on
+// the integer constant instead. Op is Slice, Transpose, Reshape, Squeeze,
+// Unsqueeze, Flatten or Gather, with constant operands besides the data.
+//
+// The result equals the folded one only when the round trip gives back every
+// integer: with x - z of at most 16 bits and a normal f32 or f64 scale, the
+// dequantized value (x - z) * s is off by at most 2^-24 relative, so dividing
+// by s rounds back to x - z. A per-axis scale is left alone: after a movement
+// op the Q may read another channel's scale than the DQ did. Like the DQ fold,
+// this only applies within a constant island unless foldWeights is set.
+//
+// It matches the DQ, with a higher benefit than the DQ fold, so that it runs
+// before the DQ fold replaces the DQ with its dequantized constant. Other users
+// of the DQ are left to the DQ fold.
+class SkipQDQRoundTripOnConst
+    : public OpRewritePattern<ONNXDequantizeLinearOp> {
+public:
+  SkipQDQRoundTripOnConst(MLIRContext *context, bool foldWeights)
+      : OpRewritePattern<ONNXDequantizeLinearOp>(context, /*benefit=*/2),
+        foldWeights(foldWeights) {}
+
+  LogicalResult matchAndRewrite(
+      ONNXDequantizeLinearOp dqOp, PatternRewriter &rewriter) const override {
+    if (!dqOp.getX().getDefiningOp<ONNXConstantOp>())
+      return rewriter.notifyMatchFailure(dqOp, "DQ input is not a constant");
+    if (failed(checkDequantize(dqOp)))
+      return rewriter.notifyMatchFailure(dqOp, "round trip may not be exact");
+
+    // The Q users of movement ops that can skip the round trip.
+    SmallVector<std::pair<Operation *, ONNXQuantizeLinearOp>> roundTrips;
+    for (Operation *op : dqOp.getY().getUsers()) {
+      if (!isa<ONNXSliceOp, ONNXTransposeOp, ONNXReshapeOp, ONNXSqueezeOp,
+              ONNXUnsqueezeOp, ONNXFlattenOp, ONNXGatherOp>(op) ||
+          op->getOperand(0) != dqOp.getY())
+        continue;
+      Value result = op->getResult(0);
+      if (!result.hasOneUse())
+        continue;
+      auto qOp = dyn_cast<ONNXQuantizeLinearOp>(*result.user_begin());
+      if (!qOp || failed(checkRequantize(dqOp, qOp)))
+        continue;
+      if (llvm::any_of(op->getOperands().drop_front(), [](Value operand) {
+            return !isNoneValue(operand) &&
+                   !getDenseOrDisposableConstLikeElements(operand);
+          }))
+        continue;
+      roundTrips.emplace_back(op, qOp);
+    }
+    if (roundTrips.empty())
+      return rewriter.notifyMatchFailure(dqOp, "no round trip to skip");
+
+    if (!foldWeights && !onlyFeedsConstantIsland(dqOp.getY()))
+      return rewriter.notifyMatchFailure(
+          dqOp, "not confined to a constant island");
+
+    for (auto [op, qOp] : roundTrips) {
+      OperationState state(op->getLoc(), op->getName());
+      state.addOperands(op->getOperands());
+      state.operands[0] = dqOp.getX();
+      state.addTypes(qOp.getY().getType());
+      for (NamedAttribute attr : op->getAttrs()) {
+        StringRef name = attr.getName().strref();
+        if (name != "onnx_node_name" && name != "ResultNames")
+          state.addAttribute(attr.getName(), attr.getValue());
+      }
+      rewriter.replaceOp(qOp, rewriter.create(state)->getResults());
+    }
+    return success();
+  }
+
+private:
+  // The value of a single-element constant, if v is one.
+  static std::optional<double> getScalarConstant(Value v) {
+    ElementsAttr elems = getDenseOrDisposableConstLikeElements(v);
+    if (!elems || cast<ShapedType>(elems.getType()).getNumElements() != 1)
+      return std::nullopt;
+    BType btype = btypeOfMlirType(elems.getElementType());
+    return getElementsWideNums(elems).get()[0].to<double>(btype);
+  }
+
+  // Whether the DQ's integers come back unchanged from a Q with the same
+  // scale and zero point.
+  static LogicalResult checkDequantize(ONNXDequantizeLinearOp dqOp) {
+    if (dqOp.getBlockSize() != 0)
+      return failure();
+    auto intType = dyn_cast<IntegerType>(getElementTypeOrSelf(dqOp.getX()));
+    if (!intType || intType.getWidth() > 16)
+      return failure();
+    Type floatType = getElementTypeOrSelf(dqOp.getY());
+    if (!floatType.isF32() && !floatType.isF64())
+      return failure();
+    std::optional<double> scale = getScalarConstant(dqOp.getXScale());
+    if (!scale)
+      return failure();
+    // (x - z) * s must stay normal and finite in f32.
+    if (std::fpclassify(static_cast<float>(*scale)) != FP_NORMAL ||
+        !std::isfinite(static_cast<float>(std::fabs(*scale) * 65536.0)))
+      return failure();
+    Value zp = dqOp.getXZeroPoint();
+    if (!isNoneValue(zp) && !getScalarConstant(zp))
+      return failure();
+    return success();
+  }
+
+  // Whether the Q uses the DQ's type, scale and zero point.
+  static LogicalResult checkRequantize(
+      ONNXDequantizeLinearOp dqOp, ONNXQuantizeLinearOp qOp) {
+    if (qOp.getBlockSize() != 0 ||
+        getElementTypeOrSelf(qOp.getY()) != getElementTypeOrSelf(dqOp.getX()))
+      return failure();
+    if (getScalarConstant(qOp.getYScale()) !=
+        getScalarConstant(dqOp.getXScale()))
+      return failure();
+    Value dqZp = dqOp.getXZeroPoint();
+    Value qZp = qOp.getYZeroPoint();
+    if (isNoneValue(dqZp) || isNoneValue(qZp))
+      return success(isNoneValue(dqZp) && isNoneValue(qZp));
+    return success(getScalarConstant(qZp) == getScalarConstant(dqZp));
+  }
+
+  bool foldWeights;
+};
+
 //===----------------------------------------------------------------------===//
 // Code to manage the pass.
 //===----------------------------------------------------------------------===//
@@ -2833,6 +2973,10 @@ void onnx_mlir::getConstPropONNXToONNXPatterns(RewritePatternSet &patterns,
     patterns.add<ConstFoldQuantizeLinearOnConst>(patterns.getContext());
   if (enableDequantConstFold || enableDequantConstFoldWeights)
     patterns.add<ConstFoldDequantizeLinearOnConst>(
+        patterns.getContext(), enableDequantConstFoldWeights);
+  if (enableQuantConstFold &&
+      (enableDequantConstFold || enableDequantConstFoldWeights))
+    patterns.add<SkipQDQRoundTripOnConst>(
         patterns.getContext(), enableDequantConstFoldWeights);
 }
 
