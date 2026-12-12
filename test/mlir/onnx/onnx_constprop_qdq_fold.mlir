@@ -257,3 +257,95 @@ func.func @fold_compute_before_requantize_into_activation(%act: tensor<3xf32>) -
 // CHECK: onnx.Constant dense<[2, 1, 0]> : tensor<3xui8>
 // CHECK: onnx.DequantizeLinear
 // CHECK: onnx.Mul
+
+// -----
+
+// A dequantize-slice-requantize round trip with the same scale and zero point,
+// held in different constants, slices the integer constant directly.
+func.func @skip_qdq_round_trip_slice() -> tensor<2x2xui16> {
+  %x = onnx.Constant dense<[[0, 1, 2], [65535, 40000, 7]]> : tensor<2x3xui16>
+  %s1 = onnx.Constant dense<1.000000e-03> : tensor<f32>
+  %z1 = onnx.Constant dense<32768> : tensor<ui16>
+  %s2 = onnx.Constant dense<1.000000e-03> : tensor<f32>
+  %z2 = onnx.Constant dense<32768> : tensor<ui16>
+  %starts = onnx.Constant dense<1> : tensor<1xi64>
+  %ends = onnx.Constant dense<3> : tensor<1xi64>
+  %axes = onnx.Constant dense<1> : tensor<1xi64>
+  %dq = "onnx.DequantizeLinear"(%x, %s1, %z1) {axis = 1 : si64, block_size = 0 : si64} : (tensor<2x3xui16>, tensor<f32>, tensor<ui16>) -> tensor<2x3xf32>
+  %sl = "onnx.Slice"(%dq, %starts, %ends, %axes, %axes) : (tensor<2x3xf32>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>) -> tensor<2x2xf32>
+  %q = "onnx.QuantizeLinear"(%sl, %s2, %z2) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<2x2xf32>, tensor<f32>, tensor<ui16>) -> tensor<2x2xui16>
+  return %q : tensor<2x2xui16>
+}
+
+// CHECK-LABEL: @skip_qdq_round_trip_slice
+// CHECK-NOT: onnx.DequantizeLinear
+// CHECK-NOT: onnx.QuantizeLinear
+// CHECK: onnx.Constant dense<{{\[}}[1, 2], [40000, 7]]> : tensor<2x2xui16>
+
+// DISABLED-LABEL: @skip_qdq_round_trip_slice
+// DISABLED: onnx.DequantizeLinear
+// DISABLED: onnx.QuantizeLinear
+
+// -----
+
+// The round trip is skipped for one user of the DQ and the DQ fold handles the
+// other, which requantizes with another scale: 2 * 0.5 / 0.25 = 4.
+func.func @skip_qdq_round_trip_one_of_two_users() -> (tensor<2x2xi8>, tensor<2x2xi8>) {
+  %x = onnx.Constant dense<[[1, 2], [3, 4]]> : tensor<2x2xi8>
+  %s = onnx.Constant dense<5.000000e-01> : tensor<f32>
+  %s2 = onnx.Constant dense<2.500000e-01> : tensor<f32>
+  %z = onnx.Constant dense<0> : tensor<i8>
+  %dq = "onnx.DequantizeLinear"(%x, %s, %z) {axis = 1 : si64, block_size = 0 : si64} : (tensor<2x2xi8>, tensor<f32>, tensor<i8>) -> tensor<2x2xf32>
+  %t1 = "onnx.Transpose"(%dq) {perm = [1, 0]} : (tensor<2x2xf32>) -> tensor<2x2xf32>
+  %q1 = "onnx.QuantizeLinear"(%t1, %s, %z) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<2x2xf32>, tensor<f32>, tensor<i8>) -> tensor<2x2xi8>
+  %t2 = "onnx.Transpose"(%dq) {perm = [1, 0]} : (tensor<2x2xf32>) -> tensor<2x2xf32>
+  %q2 = "onnx.QuantizeLinear"(%t2, %s2, %z) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<2x2xf32>, tensor<f32>, tensor<i8>) -> tensor<2x2xi8>
+  return %q1, %q2 : tensor<2x2xi8>, tensor<2x2xi8>
+}
+
+// CHECK-LABEL: @skip_qdq_round_trip_one_of_two_users
+// CHECK-NOT: onnx.DequantizeLinear
+// CHECK-NOT: onnx.QuantizeLinear
+// CHECK-DAG: onnx.Constant dense<{{\[}}[1, 3], [2, 4]]> : tensor<2x2xi8>
+// CHECK-DAG: onnx.Constant dense<{{\[}}[2, 6], [4, 8]]> : tensor<2x2xi8>
+
+// -----
+
+// A per-axis scale is not skipped: after the transpose the Q reads another
+// channel's scale. The folds give round(x * s[i] / s[j]) instead:
+// [[1*0.5/0.5, 3*0.25/0.5], [2*0.5/0.25, 4*0.25/0.25]] = [[1, 2], [4, 4]]
+// (1.5 rounds to 2).
+func.func @no_skip_qdq_round_trip_per_axis() -> tensor<2x2xi8> {
+  %x = onnx.Constant dense<[[1, 2], [3, 4]]> : tensor<2x2xi8>
+  %s = onnx.Constant dense<[5.000000e-01, 2.500000e-01]> : tensor<2xf32>
+  %z = onnx.Constant dense<0> : tensor<2xi8>
+  %dq = "onnx.DequantizeLinear"(%x, %s, %z) {axis = 0 : si64, block_size = 0 : si64} : (tensor<2x2xi8>, tensor<2xf32>, tensor<2xi8>) -> tensor<2x2xf32>
+  %t = "onnx.Transpose"(%dq) {perm = [1, 0]} : (tensor<2x2xf32>) -> tensor<2x2xf32>
+  %q = "onnx.QuantizeLinear"(%t, %s, %z) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<2x2xf32>, tensor<2xf32>, tensor<2xi8>) -> tensor<2x2xi8>
+  return %q : tensor<2x2xi8>
+}
+
+// CHECK-LABEL: @no_skip_qdq_round_trip_per_axis
+// CHECK-NOT: onnx.QuantizeLinear
+// CHECK: onnx.Constant dense<{{\[}}[1, 2], [4, 4]]> : tensor<2x2xi8>
+
+// -----
+
+// A round trip that does not stay in a constant island is left alone, like
+// the DQ fold: the requantized weight feeds an activation through a DQ.
+func.func @no_skip_qdq_round_trip_into_activation(%act: tensor<2x2xf32>) -> tensor<2x2xf32> {
+  %x = onnx.Constant dense<[[1, 2], [3, 4]]> : tensor<2x2xi8>
+  %s = onnx.Constant dense<5.000000e-01> : tensor<f32>
+  %z = onnx.Constant dense<0> : tensor<i8>
+  %dq = "onnx.DequantizeLinear"(%x, %s, %z) {axis = 1 : si64, block_size = 0 : si64} : (tensor<2x2xi8>, tensor<f32>, tensor<i8>) -> tensor<2x2xf32>
+  %t = "onnx.Transpose"(%dq) {perm = [1, 0]} : (tensor<2x2xf32>) -> tensor<2x2xf32>
+  %q = "onnx.QuantizeLinear"(%t, %s, %z) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<2x2xf32>, tensor<f32>, tensor<i8>) -> tensor<2x2xi8>
+  %dq2 = "onnx.DequantizeLinear"(%q, %s, %z) {axis = 1 : si64, block_size = 0 : si64} : (tensor<2x2xi8>, tensor<f32>, tensor<i8>) -> tensor<2x2xf32>
+  %mm = "onnx.MatMul"(%act, %dq2) : (tensor<2x2xf32>, tensor<2x2xf32>) -> tensor<2x2xf32>
+  return %mm : tensor<2x2xf32>
+}
+
+// CHECK-LABEL: @no_skip_qdq_round_trip_into_activation
+// CHECK: onnx.DequantizeLinear
+// CHECK: onnx.Transpose
+// CHECK: onnx.QuantizeLinear
