@@ -68,7 +68,7 @@ module {
 // ALL-LABEL: func.func @nondeterministic_structural_operand
 // ALL: name = "RandomShapeSeed"
 // ALL: "onnx.RandomNormalLike"
-// ALL: "onnx.Cast"
+// ALL: onnx.Cast(
 // ALL: "onnx.Reshape"
 // NAMED: name = "W0"
 // NAMED: name = "W1"

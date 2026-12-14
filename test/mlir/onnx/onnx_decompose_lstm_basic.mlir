@@ -154,7 +154,7 @@ func.func @forward_seq4_masked(
 // LOOP-DAG:         [[VAR_59_:%.+]] = "onnx.Sigmoid"([[VAR_58_]]) : (tensor<3x3xf32>) -> tensor<3x3xf32>
 // LOOP-DAG:         [[VAR_60_:%.+]] = "onnx.Tanh"([[VAR_56_]]) : (tensor<3x3xf32>) -> tensor<3x3xf32>
 // LOOP-DAG:         [[VAR_61_:%.+]] = "onnx.Mul"([[VAR_59_]], [[VAR_60_]]) : (tensor<3x3xf32>, tensor<3x3xf32>) -> tensor<3x3xf32>
-// LOOP-DAG:         [[VAR_62_:%.+]] = "onnx.Cast"([[LOOP_ITER]]) {saturate = 1 : si64, to = i32} : (tensor<i64>) -> tensor<i32>
+// LOOP-DAG:         [[VAR_62_:%.+]] = onnx.Cast([[LOOP_ITER]]) {to = i32} : (tensor<i64>) -> tensor<i32>
 // LOOP:             [[VAR_63_:%.+]] = "onnx.Less"([[VAR_62_]], [[PARAM_3_]]) : (tensor<i32>, tensor<3xi32>) -> tensor<3xi1>
 // LOOP:             [[VAR_64_:%.+]] = "onnx.Unsqueeze"([[VAR_63_]], [[VAR_13_]]) : (tensor<3xi1>, tensor<1xi64>) -> tensor<3x1xi1>
 // LOOP-DAG:         [[VAR_65_:%.+]] = "onnx.Where"([[VAR_64_]], [[VAR_61_]], [[LOOP_H]]) : (tensor<3x1xi1>, tensor<3x3xf32>, tensor<3x3xf32>) -> tensor<3x3xf32>
@@ -581,14 +581,14 @@ func.func @reverse_sequence_lens(%x: tensor<4x2x2xf32>,
 // REVERSE-LENS-DAG: [[INITIAL_MASK:%.+]] = "onnx.Less"({{.*}}, {{.*}}) : (tensor<i32>, tensor<2xi32>) -> tensor<2xi1>
 // REVERSE-LENS: [[LOOP:%.+]]:3 = "onnx.Loop"({{.*}}) ({
 // REVERSE-LENS: ^bb0([[ITER:%.+]]: tensor<i64>, {{.*}}):
-// REVERSE-LENS: [[ITER_I32:%.+]] = "onnx.Cast"([[ITER]]) {{.*}} -> tensor<i32>
+// REVERSE-LENS: [[ITER_I32:%.+]] = onnx.Cast([[ITER]]) {{.*}} -> tensor<i32>
 // REVERSE-LENS: [[BATCH_INDEX:%.+]] = "onnx.Max"({{.*}}) : (tensor<2xi32>, tensor<i32>) -> tensor<2xi32>
 // REVERSE-LENS: [[EXPANDED_INDEX:%.+]] = "onnx.Expand"({{.*}}) : (tensor<2x1x1xi32>, tensor<3xi64>) -> tensor<2x1x12xi32>
 // REVERSE-LENS: [[SELECTED:%.+]] = "onnx.GatherElements"([[BATCH_MAJOR]], [[EXPANDED_INDEX]]) {axis = 1 : si64} : (tensor<2x4x12xf32>, tensor<2x1x12xi32>) -> tensor<2x1x12xf32>
 // REVERSE-LENS: "onnx.Squeeze"([[SELECTED]]{{.*}}) : (tensor<2x1x12xf32>, tensor<1xi64>) -> tensor<2x12xf32>
 // REVERSE-LENS: onnx.Yield {{.*}}
 // REVERSE-LENS: }) {{.*}} -> (tensor<2x3xf32>, tensor<2x3xf32>, tensor<4x2x3xf32>)
-// REVERSE-LENS: [[LENS_I64:%.+]] = "onnx.Cast"({{.*}}) {{.*}} -> tensor<2xi64>
+// REVERSE-LENS: [[LENS_I64:%.+]] = onnx.Cast({{.*}}) {{.*}} -> tensor<2xi64>
 // REVERSE-LENS: [[RESTORED:%.+]] = "onnx.ReverseSequence"([[LOOP]]#2, [[LENS_I64]]) {batch_axis = 1 : si64, time_axis = 0 : si64} : (tensor<4x2x3xf32>, tensor<2xi64>) -> tensor<4x2x3xf32>
 // REVERSE-LENS: "onnx.Unsqueeze"([[RESTORED]]{{.*}}) : (tensor<4x2x3xf32>, tensor<1xi64>) -> tensor<4x1x2x3xf32>
 
