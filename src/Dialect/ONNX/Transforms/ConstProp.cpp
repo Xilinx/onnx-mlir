@@ -686,6 +686,21 @@ struct ElementWiseUnaryOpImpl<ONNXSigmoidOp, T, EnableFloatingPoint<T>> {
 };
 
 template <typename T>
+struct ElementWiseUnaryOpImpl<ONNXSignOp, T, EnableNotBool<T>> {
+  static T eval(T val) {
+    if constexpr (std::is_unsigned_v<T>) {
+      return val != 0;
+    } else {
+      if constexpr (std::is_floating_point_v<T>) {
+        if (std::isnan(val))
+          return val;
+      }
+      return static_cast<T>((T(0) < val) - (val < T(0)));
+    }
+  }
+};
+
+template <typename T>
 struct ElementWiseUnaryOpImpl<ONNXSinOp, T, EnableFloatingPoint<T>> {
   static T eval(T val) { return sin(val); }
 };
@@ -1182,6 +1197,38 @@ Value ConstPropSqueeze(
   ElementsAttr reshapedElements =
       ConstPropReshapeImpl(rewriter, replacingValue, input, reshapedShape);
   return createReplacingConstantOp(rewriter, replacingValue, reshapedElements);
+}
+
+//===----------------------------------------------------------------------===//
+// Code to perform constant propagation for GatherND.
+//===----------------------------------------------------------------------===//
+
+Value ConstPropGatherND(PatternRewriter &rewriter, Value replacingValue,
+    Value data, Value indices) {
+  OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
+  ElementsAttr dataElements = getConstValueElements(data);
+  ElementsAttr indicesElements = getConstValueElements(indices);
+  ElementsAttr gatheredElements =
+      elementsBuilder.gatherND(dataElements, indicesElements);
+  return createReplacingConstantOp(rewriter, replacingValue, gatheredElements);
+}
+
+//===----------------------------------------------------------------------===//
+// Code to perform constant propagation for CumSum.
+//===----------------------------------------------------------------------===//
+
+Value ConstPropCumSum(PatternRewriter &rewriter, Value replacingValue, Value x,
+    Value axis, IntegerAttr exclusive, IntegerAttr reverse) {
+  ElementsAttr xElements = getConstValueElements(x);
+  int64_t rank = xElements.getShapedType().getRank();
+  int64_t axisVal = getScalarNum(axis).i64;
+  if (axisVal < 0)
+    axisVal += rank;
+  OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
+  ElementsAttr summed = elementsBuilder.cumSum(xElements, axisVal,
+      exclusive.getSInt() != 0, reverse.getSInt() != 0,
+      addCombiner(xElements.getElementType()));
+  return createReplacingConstantOp(rewriter, replacingValue, summed);
 }
 
 //===----------------------------------------------------------------------===//

@@ -3588,6 +3588,18 @@ func.func @test_reshape_i2() -> tensor<2x2xi2> {
 
 // -----
 
+// CHECK-LABEL: @test_cumsum_default
+func.func @test_cumsum_default() -> tensor<2x3xi32> {
+  %0 = onnx.Constant dense<[[1, 2, 3], [4, 5, 6]]> : tensor<2x3xi32>
+  %1 = onnx.Constant dense<1> : tensor<i64>
+  %2 = "onnx.CumSum"(%0, %1) {exclusive = 0 : si64, reverse = 0 : si64} : (tensor<2x3xi32>, tensor<i64>) -> tensor<2x3xi32>
+  "onnx.Return"(%2) : (tensor<2x3xi32>) -> ()
+  // CHECK: onnx.Constant dense<{{\[\[}}1, 3, 6], [4, 9, 15]]> : tensor<2x3xi32>
+  // CHECK-NOT: "onnx.CumSum"
+}
+
+// -----
+
 func.func @test_transpose_i2() -> tensor<4x1xi2> {
   %data = onnx.Constant dense<[[-2, -1, 0, 1]]> : tensor<1x4xi2>
   %result = "onnx.Transpose"(%data) {perm = [1, 0]} : (tensor<1x4xi2>) -> tensor<4x1xi2>
@@ -3599,6 +3611,18 @@ func.func @test_transpose_i2() -> tensor<4x1xi2> {
 
 // -----
 
+// CHECK-LABEL: @test_cumsum_exclusive_reverse_neg_axis
+func.func @test_cumsum_exclusive_reverse_neg_axis() -> tensor<2x3xi32> {
+  %0 = onnx.Constant dense<[[1, 2, 3], [4, 5, 6]]> : tensor<2x3xi32>
+  %1 = onnx.Constant dense<-1> : tensor<i32>
+  %2 = "onnx.CumSum"(%0, %1) {exclusive = 1 : si64, reverse = 1 : si64} : (tensor<2x3xi32>, tensor<i32>) -> tensor<2x3xi32>
+  "onnx.Return"(%2) : (tensor<2x3xi32>) -> ()
+  // CHECK: onnx.Constant dense<{{\[\[}}5, 3, 0], [11, 6, 0]]> : tensor<2x3xi32>
+  // CHECK-NOT: "onnx.CumSum"
+}
+
+// -----
+
 func.func @test_constant_of_shape_i2() -> tensor<4xi2> {
   %shape = onnx.Constant dense<[4]> : tensor<1xi64>
   %result = "onnx.ConstantOfShape"(%shape) {value = dense<1> : tensor<1xi2>} : (tensor<1xi64>) -> tensor<4xi2>
@@ -3606,6 +3630,18 @@ func.func @test_constant_of_shape_i2() -> tensor<4xi2> {
   // CHECK-LABEL: @test_constant_of_shape_i2
   // CHECK: %[[RESULT:.*]] = onnx.Constant dense<1> : tensor<4xi2>
   // CHECK: return %[[RESULT]] : tensor<4xi2>
+}
+
+// -----
+
+// CHECK-LABEL: @test_cumsum_float_axis0
+func.func @test_cumsum_float_axis0() -> tensor<3x2xf32> {
+  %0 = onnx.Constant dense<[[0.5, 1.0], [1.5, 2.0], [2.0, 4.0]]> : tensor<3x2xf32>
+  %1 = onnx.Constant dense<0> : tensor<i64>
+  %2 = "onnx.CumSum"(%0, %1) {exclusive = 0 : si64, reverse = 0 : si64} : (tensor<3x2xf32>, tensor<i64>) -> tensor<3x2xf32>
+  "onnx.Return"(%2) : (tensor<3x2xf32>) -> ()
+  // CHECK: onnx.Constant dense<{{\[\[}}5.000000e-01, 1.000000e+00], [2.000000e+00, 3.000000e+00], [4.000000e+00, 7.000000e+00]]> : tensor<3x2xf32>
+  // CHECK-NOT: "onnx.CumSum"
 }
 
 // -----
@@ -3622,6 +3658,17 @@ func.func @test_reshape_ui2() -> tensor<2x2xui2> {
 
 // -----
 
+// No fold: non-constant input.
+// CHECK-LABEL: @test_cumsum_no_fold_non_const
+func.func @test_cumsum_no_fold_non_const(%arg0: tensor<3xi32>) -> tensor<3xi32> {
+  %1 = onnx.Constant dense<0> : tensor<i64>
+  %2 = "onnx.CumSum"(%arg0, %1) {exclusive = 0 : si64, reverse = 0 : si64} : (tensor<3xi32>, tensor<i64>) -> tensor<3xi32>
+  "onnx.Return"(%2) : (tensor<3xi32>) -> ()
+  // CHECK: "onnx.CumSum"
+}
+
+// -----
+
 func.func @test_transpose_fp4() -> tensor<2x2xf4E2M1FN> {
   %data = onnx.Constant dense<[[0.5, 1.0], [-2.0, 6.0]]> : tensor<2x2xf4E2M1FN>
   %result = "onnx.Transpose"(%data) {perm = [1, 0]} : (tensor<2x2xf4E2M1FN>) -> tensor<2x2xf4E2M1FN>
@@ -3629,6 +3676,23 @@ func.func @test_transpose_fp4() -> tensor<2x2xf4E2M1FN> {
   // CHECK-LABEL: @test_transpose_fp4
   // CHECK: %[[RESULT:.*]] = onnx.Constant dense<{{\[\[5.000000e-01, -2.000000e\+00\], \[1.000000e\+00, 6.000000e\+00\]\]}}> : tensor<2x2xf4E2M1FN>
   // CHECK: return %[[RESULT]] : tensor<2x2xf4E2M1FN>
+}
+
+// -----
+
+// CHECK-LABEL: @test_sign
+func.func @test_sign() -> (tensor<3xi32>, tensor<4xf32>, tensor<3xui8>) {
+  %0 = onnx.Constant dense<[-7, 0, 3]> : tensor<3xi32>
+  %1 = "onnx.Sign"(%0) : (tensor<3xi32>) -> tensor<3xi32>
+  %2 = onnx.Constant dense<[-2.5, 0.0, 4.0, -0.5]> : tensor<4xf32>
+  %3 = "onnx.Sign"(%2) : (tensor<4xf32>) -> tensor<4xf32>
+  %4 = onnx.Constant dense<[0, 5, 255]> : tensor<3xui8>
+  %5 = "onnx.Sign"(%4) : (tensor<3xui8>) -> tensor<3xui8>
+  "onnx.Return"(%1, %3, %5) : (tensor<3xi32>, tensor<4xf32>, tensor<3xui8>) -> ()
+  // CHECK-DAG: onnx.Constant dense<[-1, 0, 1]> : tensor<3xi32>
+  // CHECK-DAG: onnx.Constant dense<[-1.000000e+00, 0.000000e+00, 1.000000e+00, -1.000000e+00]> : tensor<4xf32>
+  // CHECK-DAG: onnx.Constant dense<[0, 1, 1]> : tensor<3xui8>
+  // CHECK-NOT: "onnx.Sign"
 }
 
 // -----
@@ -3643,4 +3707,40 @@ func.func @test_pad_fp8e8m0() -> tensor<4xf8E8M0FNU> {
   // CHECK-LABEL: @test_pad_fp8e8m0
   // CHECK: %[[RESULT:.*]] = onnx.Constant dense<[4.000000e+00, 1.000000e+00, 2.000000e+00, 4.000000e+00]> : tensor<4xf8E8M0FNU>
   // CHECK: return %[[RESULT]] : tensor<4xf8E8M0FNU>
+}
+
+// -----
+
+// CHECK-LABEL: @test_gathernd_rows
+func.func @test_gathernd_rows() -> tensor<2x2xi32> {
+  %0 = onnx.Constant dense<[[1, 2], [3, 4], [5, 6]]> : tensor<3x2xi32>
+  %1 = onnx.Constant dense<[[2], [0]]> : tensor<2x1xi64>
+  %2 = "onnx.GatherND"(%0, %1) {batch_dims = 0 : si64} : (tensor<3x2xi32>, tensor<2x1xi64>) -> tensor<2x2xi32>
+  "onnx.Return"(%2) : (tensor<2x2xi32>) -> ()
+  // CHECK: onnx.Constant dense<{{\[\[}}5, 6], [1, 2]]> : tensor<2x2xi32>
+  // CHECK-NOT: "onnx.GatherND"
+}
+
+// -----
+
+// CHECK-LABEL: @test_gathernd_elements_negative_index
+func.func @test_gathernd_elements_negative_index() -> tensor<2xf32> {
+  %0 = onnx.Constant dense<[[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]> : tensor<3x2xf32>
+  %1 = onnx.Constant dense<[[1, 1], [-1, 0]]> : tensor<2x2xi64>
+  %2 = "onnx.GatherND"(%0, %1) {batch_dims = 0 : si64} : (tensor<3x2xf32>, tensor<2x2xi64>) -> tensor<2xf32>
+  "onnx.Return"(%2) : (tensor<2xf32>) -> ()
+  // CHECK: onnx.Constant dense<[4.000000e+00, 5.000000e+00]> : tensor<2xf32>
+  // CHECK-NOT: "onnx.GatherND"
+}
+
+// -----
+
+// No fold: batch_dims != 0 is not handled.
+// CHECK-LABEL: @test_gathernd_no_fold_batch_dims
+func.func @test_gathernd_no_fold_batch_dims() -> tensor<2xi32> {
+  %0 = onnx.Constant dense<[[1, 2], [3, 4]]> : tensor<2x2xi32>
+  %1 = onnx.Constant dense<[[1], [0]]> : tensor<2x1xi64>
+  %2 = "onnx.GatherND"(%0, %1) {batch_dims = 1 : si64} : (tensor<2x2xi32>, tensor<2x1xi64>) -> tensor<2xi32>
+  "onnx.Return"(%2) : (tensor<2xi32>) -> ()
+  // CHECK: "onnx.GatherND"
 }

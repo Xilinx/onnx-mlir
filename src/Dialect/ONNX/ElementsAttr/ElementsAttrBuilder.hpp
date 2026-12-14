@@ -211,6 +211,16 @@ public:
   mlir::ElementsAttr gather(
       mlir::ElementsAttr input, mlir::ElementsAttr indices, unsigned axis);
 
+  // Gathers slices of input given by a tensor of index tuples (batch_dims = 0).
+  // Follows the specification of the onnx GatherND operation.
+  mlir::ElementsAttr gatherND(
+      mlir::ElementsAttr input, mlir::ElementsAttr indices);
+
+  // Cumulative sum along axis, using adder to accumulate elements.
+  // Follows the specification of the onnx CumSum operation.
+  mlir::ElementsAttr cumSum(mlir::ElementsAttr input, unsigned axis,
+      bool exclusive, bool reverse, WideNum (*adder)(WideNum, WideNum));
+
   // Returns copy of input with updates from a tensor of update values at the
   // index positions given by a tensor of indices.
   // Follows the specification of the onnx ScatterND operation.
