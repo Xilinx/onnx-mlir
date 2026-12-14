@@ -1102,9 +1102,9 @@ Value ConstPropCumSum(PatternRewriter &rewriter, Value replacingValue, Value x,
   if (axisVal < 0)
     axisVal += rank;
   OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
-  ElementsAttr summed = elementsBuilder.cumSum(xElements, axisVal,
-      exclusive.getSInt() != 0, reverse.getSInt() != 0,
-      addCombiner(xElements.getElementType()));
+  ElementsAttr summed =
+      elementsBuilder.cumSum(xElements, axisVal, exclusive.getSInt() != 0,
+          reverse.getSInt() != 0, addCombiner(xElements.getElementType()));
   return createReplacingConstantOp(rewriter, replacingValue, summed);
 }
 
