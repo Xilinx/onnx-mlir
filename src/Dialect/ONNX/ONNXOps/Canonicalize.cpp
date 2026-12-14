@@ -2917,6 +2917,42 @@ struct ConcatSingleOperandPattern : public OpRewritePattern<ONNXConcatOp> {
   }
 };
 
+// Concatenating n copies of the same value along an axis repeats the whole
+// value n times along that axis, which is `Tile` with repeat n on the axis and
+// 1 elsewhere. Constants are left to constant propagation, and concats of
+// dimension sizes stay concats because shape patterns match them. Operands
+// that are empty along the axis are dropped by
+// `RemoveEmptyConcatOperandsPattern` instead.
+struct ConcatSameOperandToTilePattern : public OpRewritePattern<ONNXConcatOp> {
+  using OpRewritePattern<ONNXConcatOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXConcatOp concatOp, PatternRewriter &rewriter) const final {
+    ValueRange operands = concatOp.getOperands();
+    if (operands.size() < 2 || !llvm::all_equal(operands))
+      return failure();
+    Value input = operands.front();
+    auto inputType = mlir::dyn_cast<RankedTensorType>(input.getType());
+    if (!inputType || inputType.getRank() == 0 || isConstLikeValue(input) ||
+        areAllDimSizes(input))
+      return failure();
+
+    int64_t rank = inputType.getRank();
+    int64_t axis = concatOp.getAxis();
+    if (axis < 0)
+      axis += rank;
+    if (inputType.getDimSize(axis) == 0)
+      return failure();
+
+    SmallVector<int64_t> repeats(rank, 1);
+    repeats[axis] = operands.size();
+    OnnxBuilder create(rewriter, concatOp.getLoc());
+    rewriter.replaceOpWithNewOp<ONNXTileOp>(
+        concatOp, concatOp.getType(), input, create.constantInt64(repeats));
+    return success();
+  }
+};
+
 // Walk upward through zero-or-more `onnx.Transpose`s, each consumed by a
 // single user, appending them to `chain` in walk order (closest-to-`v`
 // first). The returned `Value` is the source-side input to the chain (i.e.
@@ -6151,6 +6187,7 @@ void ONNXConcatOp::getCanonicalizationPatterns(
   results.insert<RecomposeConcatPattern>(context);
   results.insert<RemoveEmptyConcatOperandsPattern>(context);
   results.insert<ConcatSingleOperandPattern>(context);
+  results.insert<ConcatSameOperandToTilePattern>(context);
   results.insert<EliminateCarveOutAroundRotaryEmbeddingPattern>(context);
   results.insert<GroupConsecutiveConstantConcatOperandsPattern>(context);
 }
