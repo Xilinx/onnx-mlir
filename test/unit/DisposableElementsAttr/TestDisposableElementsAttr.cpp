@@ -300,6 +300,71 @@ public:
     return 0;
   }
 
+  int test_pack_int4_nibbles() {
+    std::cout << "test_pack_int4_nibbles:" << std::endl;
+
+    // Packing undoes unpacking for any count, around the 32-element steps of
+    // the SSE2 loop, and ignores the high nibble of each source byte.
+    std::vector<char> values(100);
+    for (size_t i = 0; i < values.size(); ++i)
+      values[i] = static_cast<char>((i * 29 + 3) | 0xA0);
+    for (size_t count : {0, 1, 2, 3, 31, 32, 33, 63, 64, 65, 66, 99, 100}) {
+      const size_t numBytes = (count + 1) / 2;
+      std::vector<char> packed(numBytes + 1, 0x55);
+      packInt4Nibbles(values.data(), count, packed.data());
+      // Nothing is written past the packed bytes.
+      assert(packed[numBytes] == 0x55);
+      std::vector<char> unpacked(count);
+      unpackInt4Nibbles(packed.data(), 0, count, unpacked.data());
+      for (size_t i = 0; i < count; ++i)
+        assert(unpacked[i] == (values[i] & 0x0F));
+      // An odd last value leaves the high nibble zero.
+      if (count % 2)
+        assert((static_cast<uint8_t>(packed[numBytes - 1]) >> 4) == 0);
+    }
+
+    // A lazy constant gives its elements packed, from its buffer when that
+    // holds them so and otherwise from a copy.
+    {
+      std::vector<uint8_t> bytes = {0xE1, 0x83, 0x07};
+      auto i4 = mlir::cast<DisposableElementsAttr>(
+          elmsBuilder.fromPackedInt4MemoryBuffer(RankedTensorType::get({6}, I4),
+              BType::PACKED_INT4, buffer<uint8_t>(bytes)));
+      ArrayBuffer<char> packed = i4.getPackedNibbleBytes();
+      assert(packed.get().size() == 3);
+      for (size_t i = 0; i < 3; ++i)
+        assert(static_cast<uint8_t>(packed.get()[i]) == bytes[i]);
+
+      // An odd count with a nonzero high nibble past the last element.
+      auto odd = mlir::cast<DisposableElementsAttr>(
+          elmsBuilder.fromPackedInt4MemoryBuffer(RankedTensorType::get({5}, I4),
+              BType::PACKED_INT4, buffer<uint8_t>({0xE1, 0x83, 0xF7})));
+      ArrayBuffer<char> oddPacked = odd.getPackedNibbleBytes();
+      assert(oddPacked.get().size() == 3);
+      assert(static_cast<uint8_t>(oddPacked.get()[2]) == 0x07);
+
+      // A transposed view: [[1, -2, 3], [-8, 7, 0]] -> [[1, -8], [-2, 7],
+      // [3, 0]].
+      auto transposed = mlir::cast<DisposableElementsAttr>(
+          elmsBuilder.transpose(elmsBuilder.reshape(i4, {2, 3}), {1, 0}));
+      ArrayBuffer<char> transposedPacked = transposed.getPackedNibbleBytes();
+      std::vector<uint8_t> expected = {0x81, 0x7E, 0x03};
+      assert(transposedPacked.get().size() == 3);
+      for (size_t i = 0; i < 3; ++i)
+        assert(static_cast<uint8_t>(transposedPacked.get()[i]) == expected[i]);
+
+      // A slice starting at an odd element.
+      auto sliced = mlir::cast<DisposableElementsAttr>(
+          elmsBuilder.slice(i4, {3}, {1}, {1}));
+      ArrayBuffer<char> slicedPacked = sliced.getPackedNibbleBytes();
+      assert(slicedPacked.get().size() == 2);
+      assert(static_cast<uint8_t>(slicedPacked.get()[0]) == 0x3E);
+      assert(static_cast<uint8_t>(slicedPacked.get()[1]) == 0x08);
+    }
+
+    return 0;
+  }
+
   int test_slice() {
     std::cout << "test_slice:" << std::endl;
 
@@ -804,6 +869,7 @@ int main(int argc, char *argv[]) {
   failures += test.test_scrub_packed_int4();
   failures += test.test_scrub_preserve_predicate();
   failures += test.test_unpack_int4_nibbles();
+  failures += test.test_pack_int4_nibbles();
   failures += test.test_slice();
   failures += test.test_small_types();
   failures += test.test_cast();

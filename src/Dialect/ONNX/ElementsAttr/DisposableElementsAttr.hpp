@@ -266,6 +266,13 @@ public:
   // bool (contrary to how DenseElementsAttr::getRawData() bit packs bools).
   onnx_mlir::ArrayBuffer<char> getRawBytes() const;
 
+  // For an int4 or uint4 element type: the elements packed two per byte, the
+  // first one in the low nibble (the ONNX layout), (getNumElements() + 1) / 2
+  // bytes. An odd last element leaves the high nibble of the last byte zero.
+  // Returns a pointer to the underlying data if it is already laid out so,
+  // otherwise makes and returns a copy.
+  onnx_mlir::ArrayBuffer<char> getPackedNibbleBytes() const;
+
   // Returns a pointer to the underlying data as a flat WideNum array, if
   // everything aligns, otherwise makes and returns a copy.
   onnx_mlir::ArrayBuffer<WideNum> getWideNums() const;
