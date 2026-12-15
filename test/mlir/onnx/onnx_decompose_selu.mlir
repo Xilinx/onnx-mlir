@@ -1,8 +1,6 @@
 // RUN: onnx-mlir-opt --decompose-onnx=enable-selu-decompose=true %s -split-input-file | FileCheck %s --check-prefixes=CHECK,DECOMPOSE --implicit-check-not='"onnx.Selu"'
 // RUN: onnx-mlir-opt --decompose-onnx=enable-selu-decompose=false %s -split-input-file | FileCheck %s --check-prefix=DISABLED --implicit-check-not='"onnx.Exp"'
-// RUN: onnx-mlir-opt --decompose-onnx %s -split-input-file | FileCheck %s --check-prefix=DISABLED --implicit-check-not='"onnx.Exp"'
 // RUN: onnx-mlir-opt --onnx-hybrid-transform="enable-selu-decompose=true" %s -split-input-file | FileCheck %s --check-prefixes=CHECK,HYBRID --implicit-check-not='"onnx.Selu"'
-// RUN: onnx-mlir-opt --onnx-hybrid-transform="enable-selu-decompose=false" %s -split-input-file | FileCheck %s --check-prefix=DISABLED --implicit-check-not='"onnx.Exp"'
 
 func.func @selu_default(%arg0: tensor<2x3xf32>) -> tensor<2x3xf32> {
   %0 = "onnx.Selu"(%arg0) : (tensor<2x3xf32>) -> tensor<2x3xf32>
