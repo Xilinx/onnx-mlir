@@ -318,6 +318,68 @@ public:
     auto empty = elmsBuilder.slice(e, {0, 2}, {2, 1}, {1, 1});
     assert(empty.getNumElements() == 0);
 
+    // A transformed constant is sliced on its buffer and keeps the transformer.
+    // e = [[0, 1, 2], [3, 4, 5]], so f = e * 0.5 + 1 as f32.
+    ElementsAttr f = elmsBuilder.transform(e, F32, [](WideNum n) {
+      return WideNum::widen<BType::DOUBLE>(
+          static_cast<double>(n.narrow<BType::UINT64>()) * 0.5 + 1);
+    });
+    {
+      auto sf = elmsBuilder.slice(f, {2, 2}, {0, 1}, {1, 1});
+      assert(sf.getElementType() == F32);
+      std::vector<float> expected = {1.5, 2, 3, 3.5};
+      for (size_t i = 0; i < 4; ++i)
+        assert(sf.getValues<float>()[i] == expected[i]);
+      assert(
+          elmsBuilder.slice(f, {0, 2}, {2, 1}, {1, 1}).getNumElements() == 0);
+    }
+
+    // A transformed view with strides: transpose to [[0, 3], [1, 4], [2, 5]]
+    // and take rows 0 and 2.
+    {
+      auto t = elmsBuilder.transpose(f, {1, 0});
+      auto st = elmsBuilder.slice(t, {2, 2}, {0, 0}, {2, 1});
+      std::vector<float> expected = {1, 2.5, 2, 3.5};
+      for (size_t i = 0; i < 4; ++i)
+        assert(st.getValues<float>()[i] == expected[i]);
+    }
+
+    // A cast without a transformer (ui8 to ui16 share a wide type).
+    {
+      auto c = elmsBuilder.castToIntElementType(e, getUInt(16));
+      auto sc = elmsBuilder.slice(c, {1, 3}, {1, 0}, {1, 1});
+      assert(sc.getElementType() == getUInt(16));
+      for (size_t i = 0; i < 3; ++i)
+        assert(
+            mlir::cast<DisposableElementsAttr>(sc).getValues<uint16_t>()[i] ==
+            3 + i);
+    }
+
+    // Split slices each part: f = [[1, 1.5, 2], [2.5, 3, 3.5]] along axis 1.
+    {
+      auto parts = elmsBuilder.split(f, 1, {1, 2});
+      assert(parts.size() == 2);
+      assert(parts[0].getShapedType().getShape() == ArrayRef<int64_t>({2, 1}));
+      assert(parts[0].getValues<float>()[0] == 1);
+      assert(parts[0].getValues<float>()[1] == 2.5);
+      std::vector<float> expected = {1.5, 2, 3, 3.5};
+      for (size_t i = 0; i < 4; ++i)
+        assert(parts[1].getValues<float>()[i] == expected[i]);
+    }
+
+    // A transformed packed int4 buffer: [1, -2, 3, -8, 7, 0] as f32.
+    {
+      ElementsAttr packed =
+          elmsBuilder.fromPackedInt4MemoryBuffer(RankedTensorType::get({6}, I4),
+              BType::PACKED_INT4, buffer<uint8_t>({0xE1, 0x83, 0x07}));
+      ElementsAttr pf =
+          elmsBuilder.castToFPElementType(packed, mlir::cast<FloatType>(F32));
+      auto sp = elmsBuilder.slice(pf, {3}, {1}, {2});
+      std::vector<float> expected = {-2, -8, 0};
+      for (size_t i = 0; i < 3; ++i)
+        assert(sp.getValues<float>()[i] == expected[i]);
+    }
+
     return 0;
   }
 
