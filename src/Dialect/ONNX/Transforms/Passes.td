@@ -280,6 +280,11 @@ def ConstPropONNXToONNXPass : Pass<"constprop-onnx", "::mlir::func::FuncOp"> {
            "bool", "false",
            "Allow folding of quantized weights and biases, not just constant "
            "islands. Implies enable-dequant-const-fold.">,
+    ListOption<"dequantConstFoldConsumers", "dequant-const-fold-consumers",
+           "std::string",
+           "Op names (e.g. onnx.Softmax). A constant DequantizeLinear whose "
+           "users are all in this list is folded, even when it is a weight "
+           "or bias. Implies enable-dequant-const-fold.">,
     Option<"maxLoopUnrollCount", "max-loop-unroll-count", "int64_t", "64",
            "Maximum constant onnx.Loop trip count to unroll.">
   ];
