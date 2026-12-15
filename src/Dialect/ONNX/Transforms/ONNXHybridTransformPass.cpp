@@ -136,6 +136,8 @@ struct ONNXHybridTransformPass
           enableHardSwishDecompose, enableDepthToSpaceDecompose,
           enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
           enableLstmDecompose, /*lstmDecompositionPredicate=*/{});
+      if (enableSpaceToDepthDecompose)
+        populateDecomposeSpaceToDepthPattern(cumulativePatterns);
 
 #ifdef ONNX_MLIR_ENABLE_STABLEHLO
       if (target == "stablehlo") {

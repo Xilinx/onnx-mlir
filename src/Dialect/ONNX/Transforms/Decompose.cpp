@@ -5989,6 +5989,54 @@ struct DecomposeDepthToSpacePattern
   }
 };
 
+struct DecomposeSpaceToDepthPattern
+    : public OpRewritePattern<ONNXSpaceToDepthOp> {
+  using OpRewritePattern<ONNXSpaceToDepthOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXSpaceToDepthOp op, PatternRewriter &rewriter) const final {
+    const Value input = op.getInput();
+    const auto inputType = mlir::dyn_cast<RankedTensorType>(input.getType());
+    const auto outputType =
+        mlir::dyn_cast<RankedTensorType>(op.getResult().getType());
+    if (!inputType || !inputType.hasStaticShape() || !outputType ||
+        !outputType.hasStaticShape())
+      return rewriter.notifyMatchFailure(
+          op, "expected static input and output");
+    if (onnx_mlir::hasQuantizedOperandsOrResults(op.getOperation()))
+      return rewriter.notifyMatchFailure(
+          op, "unsupported quantized element type");
+
+    const StringRef mode = op.getMode();
+    assert((mode == "DCR" || mode == "CRD") && "invalid SpaceToDepth mode");
+
+    const int64_t bs = op.getBlocksize();
+    const int64_t blockArea = bs * bs;
+
+    assert(inputType.getRank() == 4 && "expected rank-four input");
+    const ArrayRef<int64_t> dims = inputType.getShape();
+    const int64_t n = dims[0];
+    const int64_t c = dims[1];
+    const int64_t h = dims[2];
+    const int64_t w = dims[3];
+
+    const int64_t outC = c * blockArea;
+    const int64_t outH = h / bs;
+    const int64_t outW = w / bs;
+    const SmallVector<int64_t, 6> splitShape{n, c, outH, bs, outW, bs};
+    const SmallVector<int64_t, 4> outputShape{n, outC, outH, outW};
+    const SmallVector<int64_t, 6> perm =
+        mode == "DCR" ? SmallVector<int64_t, 6>{0, 3, 5, 1, 2, 4}
+                      : SmallVector<int64_t, 6>{0, 1, 3, 5, 2, 4};
+    onnx_mlir::OnnxBuilder create(rewriter, op.getLoc());
+    const Value split = create.reshape(input, splitShape);
+    const Value transposed = create.transposeInt64(split, perm);
+    const Value result = create.reshape(transposed, outputShape);
+    rewriter.replaceOp(op, result);
+    return success();
+  }
+};
+
 // =============================================================================
 // Decompose InstanceNormalization to LayerNormalization
 // =============================================================================
@@ -6453,6 +6501,8 @@ void DecomposeONNXToONNXPass::runOnOperation() {
       enableHardSwishDecompose, enableDepthToSpaceDecompose,
       enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
       enableLstmDecompose, /*lstmDecompositionPredicate=*/{});
+  if (enableSpaceToDepthDecompose)
+    onnx_mlir::populateDecomposeSpaceToDepthPattern(patterns);
 
 #ifdef ONNX_MLIR_ENABLE_STABLEHLO
   if (this->target == "stablehlo") {
@@ -6619,6 +6669,11 @@ void onnx_mlir::getDecomposeONNXToONNXPatterns(
 void onnx_mlir::populateDecomposeDepthToSpacePattern(
     mlir::RewritePatternSet &patterns, mlir::PatternBenefit benefit) {
   patterns.insert<DecomposeDepthToSpacePattern>(patterns.getContext(), benefit);
+}
+
+void onnx_mlir::populateDecomposeSpaceToDepthPattern(
+    mlir::RewritePatternSet &patterns, mlir::PatternBenefit benefit) {
+  patterns.insert<DecomposeSpaceToDepthPattern>(patterns.getContext(), benefit);
 }
 
 void onnx_mlir::populateConvTransposeToConvDepthToSpacePatterns(

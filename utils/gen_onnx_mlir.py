@@ -282,7 +282,7 @@ version_dict = {
         "SoftmaxCrossEntropyLoss": [13],
         "Softplus": [22],
         "Softsign": [22],
-        "SpaceToDepth": [13],
+        "SpaceToDepth": [28],
         "Split": [18, 13, 11],
         "SplitToSequence": [24],
         "Sqrt": [13],

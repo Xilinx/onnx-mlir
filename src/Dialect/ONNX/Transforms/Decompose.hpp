@@ -97,6 +97,11 @@ void getDecomposeONNXToONNXPatterns(mlir::RewritePatternSet &patterns,
 void populateDecomposeDepthToSpacePattern(mlir::RewritePatternSet &patterns,
     mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
 
+// Decompose static-shaped onnx.SpaceToDepth in either mode into
+// Reshape/Transpose/Reshape.
+void populateDecomposeSpaceToDepthPattern(mlir::RewritePatternSet &patterns,
+    mlir::PatternBenefit benefit = mlir::PatternBenefit(1));
+
 // Decompose ConvTranspose (phased) into Conv + DepthToSpace
 void populateConvTransposeToConvDepthToSpacePatterns(
     mlir::RewritePatternSet &patterns);
