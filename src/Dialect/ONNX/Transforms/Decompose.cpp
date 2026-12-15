@@ -6540,10 +6540,9 @@ void DecomposeONNXToONNXPass::runOnOperation() {
       enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
       enableLstmDecompose, /*lstmDecompositionPredicate=*/{},
       enableSeluDecompose);
-  
+
   if (enableSpaceToDepthDecompose)
     onnx_mlir::populateDecomposeSpaceToDepthPattern(patterns);
-
 
 #ifdef ONNX_MLIR_ENABLE_STABLEHLO
   if (this->target == "stablehlo") {

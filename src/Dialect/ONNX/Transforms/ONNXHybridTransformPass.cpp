@@ -141,7 +141,6 @@ struct ONNXHybridTransformPass
       if (enableSpaceToDepthDecompose)
         populateDecomposeSpaceToDepthPattern(cumulativePatterns);
 
-
 #ifdef ONNX_MLIR_ENABLE_STABLEHLO
       if (target == "stablehlo") {
         populateDecomposingONNXBeforeStablehloPatterns(
