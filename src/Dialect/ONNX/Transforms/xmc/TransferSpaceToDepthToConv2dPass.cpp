@@ -43,10 +43,8 @@ struct TransferSpaceToDepthToConv2dPattern : public RewritePattern {
 
   LogicalResult matchAndRewrite(
       Operation *op, PatternRewriter &rewriter) const override {
-    // Match SpaceToDepth op.
-    if (op->getName().getStringRef() != "onnx.SpaceToDepth")
-      return failure();
-    if (op->getNumOperands() < 1 || op->getNumResults() < 1)
+    auto s2dOp = dyn_cast<ONNXSpaceToDepthOp>(op);
+    if (!s2dOp || s2dOp.getMode() != "DCR")
       return failure();
 
     Value spaceToDepthInput = op->getOperand(0);

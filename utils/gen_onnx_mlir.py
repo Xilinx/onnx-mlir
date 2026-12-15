@@ -133,8 +133,8 @@ version_dict = {
         "BitwiseOr": [18],
         "BitwiseXor": [18],
         "BlackmanWindow": [17],
-        "Cast": [21],
-        "CastLike": [21],
+        "Cast": [28],
+        "CastLike": [25],
         "Ceil": [13],
         "Celu": [28],
         "CenterCropPad": [18],
@@ -282,7 +282,7 @@ version_dict = {
         "SoftmaxCrossEntropyLoss": [13],
         "Softplus": [22],
         "Softsign": [22],
-        "SpaceToDepth": [13],
+        "SpaceToDepth": [28],
         "Split": [18, 13, 11],
         "SplitToSequence": [24],
         "Sqrt": [13],
@@ -596,6 +596,9 @@ narrow_integer_data_types = [
 # Values are dicts of type_param -> extra allowed type strings:
 #   "*" applies to all type params, named keys (e.g. "T4") target one param.
 special_type_constraints = {
+    "Shrink": {
+        "T": ["tensor(bfloat16)"],
+    },
     "QLinearConv": {
         "*": ["tensor(uint16)"],
         "T4": ["tensor(int16)", "tensor(int8)"],
@@ -803,6 +806,8 @@ special_op_handler = dict(
 
 # Operations with custom assembly format (alphabetical order).
 OpsWithCustomAssemblyFormat = [
+    "Cast",
+    "CastLike",
     "Constant",
     "ConstantOfShape",
 ]
@@ -827,6 +832,7 @@ OpsWithCanonicalizer = [
     "BatchNormalizationV9",
     "BitwiseNot",
     "Cast",
+    "CastLike",
     "Ceil",
     "Clip",
     "Concat",
@@ -1291,7 +1297,17 @@ custom_definition_misc = dict(
             """   let builders = [
   OpBuilder<(ins "Value":$input, "IntegerAttr":$saturate, "TypeAttr":$to), [{
    auto resultType = mlir::UnrankedTensorType::get(to.getValue());
-   build($_builder, $_state, resultType, input, saturate, to);
+   build($_builder, $_state, resultType, input, StringAttr(), saturate, to);
+  }] >,
+  OpBuilder<(ins "Value":$input, "StringAttr":$round_mode, "IntegerAttr":$saturate, "TypeAttr":$to), [{
+   auto resultType = mlir::UnrankedTensorType::get(to.getValue());
+   build($_builder, $_state, resultType, input, round_mode, saturate, to);
+  }] >,
+  OpBuilder<(ins "Type":$outputType, "Value":$input, "IntegerAttr":$saturate, "TypeAttr":$to), [{
+   build($_builder, $_state, outputType, input, StringAttr(), saturate, to);
+  }] >,
+  OpBuilder<(ins "Type":$outputType, "Value":$input, "int64_t":$saturate, "Type":$to), [{
+   build($_builder, $_state, outputType, input, "up", saturate, to);
   }] >
   ];""",
         ),

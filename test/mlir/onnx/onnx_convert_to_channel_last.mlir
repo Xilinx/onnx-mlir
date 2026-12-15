@@ -366,6 +366,17 @@ func.func @test_space_to_depth_to_channel_last(%arg0: tensor<1x4x8x8xf32>) -> te
 
 // -----
 
+// CHECK-LABEL: func.func @test_keep_space_to_depth_crd
+func.func @test_keep_space_to_depth_crd(%arg0: tensor<1x4x8x8xf32>) -> tensor<1x16x4x4xf32> {
+  %0 = "onnx.SpaceToDepth"(%arg0) {blocksize = 2 : si64, mode = "CRD"} : (tensor<1x4x8x8xf32>) -> tensor<1x16x4x4xf32>
+  onnx.Return %0 : tensor<1x16x4x4xf32>
+
+  // CHECK: [[RESULT:%.+]] = "onnx.SpaceToDepth"(%arg0) {blocksize = 2 : si64, mode = "CRD"}
+  // CHECK: onnx.Return [[RESULT]] : tensor<1x16x4x4xf32>
+}
+
+// -----
+
 //===----------------------------------------------------------------------===//
 /// Resize Conversion Tests
 //===----------------------------------------------------------------------===//

@@ -46,8 +46,8 @@ public:
       return rewriter.notifyMatchFailure(op, "Only int and float supported");
     }
 
-    rewriter.replaceOpWithNewOp<mlir::tosa::ConstOp>(
-        op, convertedType, replacementAttr);
+    tosa::replaceOpWithNewOpPreservingResultNames<mlir::tosa::ConstOp>(
+        rewriter, op, convertedType, replacementAttr);
     return success();
   }
 

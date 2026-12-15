@@ -9,5 +9,5 @@ func.func @quark_cast(%x: tensor<2xbf16>) -> tensor<2xi1> {
   return %out : tensor<2xi1>
 }
 // CAST-LABEL: func.func @quark_cast
-// CAST: %[[MASK:.*]] = "onnx.Cast"(%arg0) {ResultNames = ["mask"], {{.*}}to = i1}
+// CAST: %[[MASK:.*]] = onnx.Cast(%arg0) {ResultNames = ["mask"], to = i1}
 // CAST-NEXT: return %[[MASK]]

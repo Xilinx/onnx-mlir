@@ -41,6 +41,29 @@
 namespace onnx_mlir {
 namespace tosa {
 
+/// Replace the source results with freshly created single-result ops.
+/// Copy each recorded name if the matching endpoint has the same type and
+/// has no name of its own.
+void replaceOpPreservingResultNames(mlir::ConversionPatternRewriter &rewriter,
+    mlir::Operation *source, mlir::ValueRange endpoints);
+
+template <typename TosaOp, typename... Args>
+void replaceOpWithNewOpPreservingResultNames(
+    mlir::ConversionPatternRewriter &rewriter, mlir::Operation *source,
+    Args &&...args) {
+  auto endpoint =
+      TosaOp::create(rewriter, source->getLoc(), std::forward<Args>(args)...);
+  replaceOpPreservingResultNames(rewriter, source, endpoint->getResults());
+}
+
+template <typename TosaOp, typename... Args>
+void CreateReplaceOpAndInfer(mlir::ConversionPatternRewriter &rewriter,
+    mlir::Operation *op, mlir::Type result_ty, Args &&...args) {
+  auto result =
+      CreateOpAndInfer<TosaOp>(rewriter, op->getLoc(), result_ty, args...);
+  replaceOpPreservingResultNames(rewriter, op, result->getResults());
+}
+
 /// Require static tensor operands and results.
 mlir::LogicalResult checkStaticTensorShapes(
     mlir::Operation *op, mlir::PatternRewriter &rewriter);

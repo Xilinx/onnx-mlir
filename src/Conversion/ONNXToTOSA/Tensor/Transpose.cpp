@@ -75,7 +75,7 @@ public:
 
     Value transposeOp = tosaBuilder.transpose(input, permVectorI32);
 
-    rewriter.replaceOp(op, transposeOp);
+    tosa::replaceOpPreservingResultNames(rewriter, op, transposeOp);
 
     return success();
   }

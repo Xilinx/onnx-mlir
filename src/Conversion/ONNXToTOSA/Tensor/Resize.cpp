@@ -326,7 +326,7 @@ public:
     // Convert output [N,OH,OW,OC] -> [N,OC,OH,OW]
     Value newOutput = create.onnx.transposeInt64(resize, {0, 3, 1, 2});
 
-    rewriter.replaceOp(resizeOp, newOutput);
+    tosa::replaceOpPreservingResultNames(rewriter, resizeOp, newOutput);
 
     return success();
   }

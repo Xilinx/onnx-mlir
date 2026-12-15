@@ -1,0 +1,13 @@
+// RUN: onnx-mlir --EmitONNXBasic --printIR %s | FileCheck %s
+
+<ir_version: 11, opset_import: [ "" : 28 ]>
+agraph (float[1, 2, 4, 4] X) => (float[1, 8, 2, 2] Y, float[1, 8, 2, 2] Z)
+{
+    Y = SpaceToDepth<blocksize=2> (X)
+    Z = SpaceToDepth<blocksize=2, mode="CRD"> (X)
+}
+
+// CHECK-LABEL: func.func @main_graph
+// CHECK-DAG: %[[DEFAULT:.*]] = "onnx.SpaceToDepth"(%arg0) {blocksize = 2 : si64, mode = "DCR"} : (tensor<1x2x4x4xf32>) -> tensor<1x8x2x2xf32>
+// CHECK-DAG: %[[CRD:.*]] = "onnx.SpaceToDepth"(%arg0) {blocksize = 2 : si64, mode = "CRD"} : (tensor<1x2x4x4xf32>) -> tensor<1x8x2x2xf32>
+// CHECK: onnx.Return %[[DEFAULT]], %[[CRD]]

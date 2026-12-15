@@ -353,14 +353,24 @@ bool isNotConvProducer(mlir::Value val) {
   return true; // If no defining op, assume it's safe
 }
 
-// Cast a variadic input using the given `saturate` and `to`.
+bool canMoveCastBeforeConcatOrSlice(TypeAttr to) {
+  Type type = to.getValue();
+  if (auto floatType = dyn_cast<FloatType>(type))
+    return floatType.getWidth() >= 16;
+  if (auto integerType = dyn_cast<IntegerType>(type))
+    return integerType.getWidth() != 2;
+  return true;
+}
+
+// Preserve conversion attributes when casting each variadic input.
 SmallVector<Value, 4> castVariadicInput(PatternRewriter &rewriter, Location loc,
-    ValueRange inputs, IntegerAttr saturate, TypeAttr to) {
+    ValueRange inputs, StringAttr roundMode, IntegerAttr saturate,
+    TypeAttr to) {
   SmallVector<Value, 4> castInputs;
   for (Value inp : inputs) {
     ShapedType inpType = mlir::cast<ShapedType>(inp.getType());
-    ONNXCastOp castOp = ONNXCastOp::create(
-        rewriter, loc, inpType.clone(to.getValue()), inp, saturate, to);
+    ONNXCastOp castOp = ONNXCastOp::create(rewriter, loc,
+        inpType.clone(to.getValue()), inp, roundMode, saturate, to);
     castInputs.emplace_back(castOp.getResult());
   }
   return castInputs;
@@ -2917,6 +2927,42 @@ struct ConcatSingleOperandPattern : public OpRewritePattern<ONNXConcatOp> {
   }
 };
 
+// Concatenating n copies of the same value along an axis repeats the whole
+// value n times along that axis, which is `Tile` with repeat n on the axis and
+// 1 elsewhere. Constants are left to constant propagation, and concats of
+// dimension sizes stay concats because shape patterns match them. Operands
+// that are empty along the axis are dropped by
+// `RemoveEmptyConcatOperandsPattern` instead.
+struct ConcatSameOperandToTilePattern : public OpRewritePattern<ONNXConcatOp> {
+  using OpRewritePattern<ONNXConcatOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXConcatOp concatOp, PatternRewriter &rewriter) const final {
+    ValueRange operands = concatOp.getOperands();
+    if (operands.size() < 2 || !llvm::all_equal(operands))
+      return failure();
+    Value input = operands.front();
+    auto inputType = mlir::dyn_cast<RankedTensorType>(input.getType());
+    if (!inputType || inputType.getRank() == 0 || isConstLikeValue(input) ||
+        areAllDimSizes(input))
+      return failure();
+
+    int64_t rank = inputType.getRank();
+    int64_t axis = concatOp.getAxis();
+    if (axis < 0)
+      axis += rank;
+    if (inputType.getDimSize(axis) == 0)
+      return failure();
+
+    SmallVector<int64_t> repeats(rank, 1);
+    repeats[axis] = operands.size();
+    OnnxBuilder create(rewriter, concatOp.getLoc());
+    rewriter.replaceOpWithNewOp<ONNXTileOp>(
+        concatOp, concatOp.getType(), input, create.constantInt64(repeats));
+    return success();
+  }
+};
+
 // Walk upward through zero-or-more `onnx.Transpose`s, each consumed by a
 // single user, appending them to `chain` in walk order (closest-to-`v`
 // first). The returned `Value` is the source-side input to the chain (i.e.
@@ -5138,7 +5184,8 @@ struct FuseCastBetweenReshapesPattern : public OpRewritePattern<ONNXReshapeOp> {
     Location fusedLoc = rewriter.getFusedLoc(
         {innerReshape.getLoc(), castOp.getLoc(), outerReshape.getLoc()});
     Value newCast = ONNXCastOp::create(rewriter, fusedLoc, outerTy,
-        innerReshape.getData(), castOp.getSaturateAttr(), castOp.getToAttr());
+        innerReshape.getData(), castOp.getRoundModeAttr(),
+        castOp.getSaturateAttr(), castOp.getToAttr());
     rewriter.replaceOp(outerReshape, newCast);
     return success();
   }
@@ -5487,6 +5534,38 @@ struct FuseConv1x1IntoConvPattern : public OpRewritePattern<ONNXConvOp> {
         bf, "NOTSET", ones, /*group=*/1, kernelShape, pads, ones);
 
     rewriter.replaceOp(conv2, fusedConv);
+    return success();
+  }
+};
+
+// Normalize policies that do not affect conversion to the destination type.
+template <typename CastOp>
+struct NormalizeCastPoliciesPattern : public OpRewritePattern<CastOp> {
+  using OpRewritePattern<CastOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      CastOp castOp, PatternRewriter &rewriter) const override {
+    Type target;
+    if constexpr (std::is_same_v<CastOp, ONNXCastOp>)
+      target = castOp.getTo();
+    else
+      target = getElementTypeOrSelf(castOp.getTargetType().getType());
+    auto floatType = dyn_cast<FloatType>(target);
+    const bool resetRoundMode =
+        !isa<Float8E8M0FNUType>(target) && castOp.getRoundMode() != "up";
+    const bool resetSaturate =
+        (!floatType || floatType.getWidth() != 8) && castOp.getSaturate() != 1;
+    if (!resetRoundMode && !resetSaturate)
+      return failure();
+
+    rewriter.modifyOpInPlace(castOp, [&]() {
+      if (resetRoundMode)
+        castOp.setRoundModeAttr(rewriter.getStringAttr("up"));
+      if (resetSaturate)
+        castOp.setSaturateAttr(rewriter.getIntegerAttr(
+            IntegerType::get(rewriter.getContext(), 64, IntegerType::Signed),
+            1));
+    });
     return success();
   }
 };
@@ -6131,7 +6210,14 @@ void ONNXCastOp::getCanonicalizationPatterns(
     result.insert<SwapCastConcatPattern>(context);
     result.insert<SwapCastSlicePattern>(context);
   }
-  result.insert<FoldConsecutiveCastPattern>(context);
+  result.insert<FoldConsecutiveCastPattern,
+      NormalizeCastPoliciesPattern<ONNXCastOp>>(context);
+}
+
+/// on the ONNXCastLikeOp.
+void ONNXCastLikeOp::getCanonicalizationPatterns(
+    RewritePatternSet &result, MLIRContext *context) {
+  result.insert<NormalizeCastPoliciesPattern<ONNXCastLikeOp>>(context);
 }
 
 /// on the ONNXCeilOp.
@@ -6151,6 +6237,7 @@ void ONNXConcatOp::getCanonicalizationPatterns(
   results.insert<RecomposeConcatPattern>(context);
   results.insert<RemoveEmptyConcatOperandsPattern>(context);
   results.insert<ConcatSingleOperandPattern>(context);
+  results.insert<ConcatSameOperandToTilePattern>(context);
   results.insert<EliminateCarveOutAroundRotaryEmbeddingPattern>(context);
   results.insert<GroupConsecutiveConstantConcatOperandsPattern>(context);
 }

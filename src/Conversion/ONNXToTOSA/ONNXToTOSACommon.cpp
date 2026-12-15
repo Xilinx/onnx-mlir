@@ -25,6 +25,25 @@ using namespace mlir;
 namespace onnx_mlir {
 namespace tosa {
 
+void replaceOpPreservingResultNames(ConversionPatternRewriter &rewriter,
+    Operation *source, ValueRange endpoints) {
+  assert(source->getNumResults() == endpoints.size());
+  if (auto names = source->getAttrOfType<ArrayAttr>("ResultNames")) {
+    for (auto [result, endpoint, name] :
+        llvm::zip(source->getResults(), endpoints, names)) {
+      Operation *owner = endpoint.getDefiningOp();
+      assert(owner && owner->getNumResults() == 1);
+      if (result.getType() != endpoint.getType() ||
+          owner->hasAttr("ResultNames"))
+        continue;
+      rewriter.modifyOpInPlace(owner, [&] {
+        owner->setAttr("ResultNames", rewriter.getArrayAttr({name}));
+      });
+    }
+  }
+  rewriter.replaceOp(source, endpoints);
+}
+
 LogicalResult checkStaticTensorShapes(
     Operation *op, PatternRewriter &rewriter) {
   auto isStatic = [](Type type) {

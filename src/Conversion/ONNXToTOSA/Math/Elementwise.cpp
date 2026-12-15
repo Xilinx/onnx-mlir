@@ -138,8 +138,8 @@ public:
     if (failed(InputType::checkType(rewriter, outputElementType, op)))
       return failure();
 
-    rewriter.replaceOpWithNewOp<ElementwiseUnaryOpTOSA>(
-        op, op.getType(), *adaptor.getODSOperands(0).begin());
+    tosa::replaceOpWithNewOpPreservingResultNames<ElementwiseUnaryOpTOSA>(
+        rewriter, op, op.getType(), *adaptor.getODSOperands(0).begin());
     return success();
   }
 };
@@ -169,7 +169,8 @@ public:
       tosa::equalizeRanks(onnxBuilder, lhs, rhs);
     }
 
-    rewriter.replaceOpWithNewOp<TosaOpT>(op, op.getType(), lhs, rhs);
+    tosa::replaceOpWithNewOpPreservingResultNames<TosaOpT>(
+        rewriter, op, op.getType(), lhs, rhs);
 
     return success();
   }
@@ -196,7 +197,7 @@ public:
     tosa::equalizeRanks(create.onnx, lhs, rhs);
     Value mulOp = create.tosa.mul(lhs, rhs);
     copySingleResultType(op, mulOp);
-    rewriter.replaceOp(op, {mulOp});
+    tosa::replaceOpPreservingResultNames(rewriter, op, mulOp);
 
     return success();
   }
@@ -242,8 +243,8 @@ public:
     Value evenNeighbour = create.mul(floored, two);
 
     Value isTie = create.createOpAndInferShapes<ONNXEqualOp>(r, half);
-    rewriter.replaceOp(
-        op, create.where(input.getType(), isTie, evenNeighbour, nearest));
+    Value result = create.where(input.getType(), isTie, evenNeighbour, nearest);
+    tosa::replaceOpPreservingResultNames(rewriter, op, result);
     return success();
   }
 };
@@ -259,8 +260,8 @@ public:
     // Quantized types are not supported right now (in type conversion).
     // Once they are, the input should be rescaled for quantized types. (TBD)
     // Maps to `tosa.clamp` which has both int and fp limits.
-    rewriter.replaceOpWithNewOp<mlir::tosa::ClampOp>(op, op.getType(), input,
-        rewriter.getI64IntegerAttr(0),
+    tosa::replaceOpWithNewOpPreservingResultNames<mlir::tosa::ClampOp>(rewriter,
+        op, op.getType(), input, rewriter.getI64IntegerAttr(0),
         rewriter.getI64IntegerAttr(std::numeric_limits<int32_t>::max()),
         rewriter.getF32FloatAttr(0.0f),
         rewriter.getF32FloatAttr(std::numeric_limits<float>::max()));
@@ -270,7 +271,7 @@ public:
 
 // Support for prelu/leakyrelu adapted from tensorflow to tosa implementation
 static LogicalResult legalizeFloatingPointPrelu(Operation *op,
-    PatternRewriter &rewriter, Value input, Value alphaOrSlope,
+    ConversionPatternRewriter &rewriter, Value input, Value alphaOrSlope,
     TensorType outputType) {
   auto loc = op->getLoc();
   MultiDialectBuilder<TosaBuilder, OnnxBuilder> create(rewriter, loc);
@@ -282,7 +283,7 @@ static LogicalResult legalizeFloatingPointPrelu(Operation *op,
   Value greaterEqual = create.onnx.greaterEqual(input, constZero);
   auto select = create.onnx.where(outputType, greaterEqual, input, mul);
   copySingleResultType(op, select);
-  rewriter.replaceOp(op, {select});
+  tosa::replaceOpPreservingResultNames(rewriter, op, select);
   return success();
 }
 
@@ -360,7 +361,7 @@ public:
       res = create.tosa.less(input1, input2);
     }
     copySingleResultType(op, res);
-    rewriter.replaceOp(op, {res});
+    tosa::replaceOpPreservingResultNames(rewriter, op, res);
     return success();
   }
 };
@@ -419,8 +420,8 @@ public:
     auto [isSplatConstMin, minInt, minFloat] = matchIntOrFloat(min);
     auto [isSplatConstMax, maxInt, maxFloat] = matchIntOrFloat(max);
     if (isSplatConstMin && isSplatConstMax) {
-      rewriter.replaceOpWithNewOp<mlir::tosa::ClampOp>(op, op.getType(), res,
-          rewriter.getI64IntegerAttr(minInt),
+      tosa::replaceOpWithNewOpPreservingResultNames<mlir::tosa::ClampOp>(
+          rewriter, op, op.getType(), res, rewriter.getI64IntegerAttr(minInt),
           rewriter.getI64IntegerAttr(maxInt),
           rewriter.getF32FloatAttr(minFloat),
           rewriter.getF32FloatAttr(maxFloat));
@@ -435,7 +436,10 @@ public:
           return failure();
         res = onnxBuilder.min({res, max});
       }
-      rewriter.replaceOp(op, res);
+      if (res == adaptor.getInput())
+        rewriter.replaceOp(op, res);
+      else
+        tosa::replaceOpPreservingResultNames(rewriter, op, res);
     }
     return success();
   }
@@ -482,7 +486,8 @@ public:
       }
     }
 
-    rewriter.replaceOpWithNewOp<mlir::tosa::CastOp>(op, resultTy, input);
+    tosa::replaceOpWithNewOpPreservingResultNames<mlir::tosa::CastOp>(
+        rewriter, op, resultTy, input);
     return success();
   }
 };
@@ -506,7 +511,7 @@ public:
       tosa::equalizeRanks(create.onnx, lhs, rhs);
       Value divOp = create.tosa.intdiv(lhs, rhs);
       copySingleResultType(op, divOp);
-      rewriter.replaceOp(op, {divOp});
+      tosa::replaceOpPreservingResultNames(rewriter, op, divOp);
       return success();
     }
     // For floating point types, decompose ONNXDivOp into
@@ -515,7 +520,7 @@ public:
     tosa::equalizeRanks(create.onnx, lhs, reciprocalOp);
     Value mulOp = create.onnx.mul(lhs, reciprocalOp);
     copySingleResultType(op, mulOp);
-    rewriter.replaceOp(op, {mulOp});
+    tosa::replaceOpPreservingResultNames(rewriter, op, mulOp);
     return success();
   }
 };
@@ -540,7 +545,7 @@ public:
         0.5, inputType.getElementType(), inputType.getRank());
     Value sqrtOp =
         create.onnx.createOpAndInferShapes<ONNXPowOp>(input, oneHalf);
-    rewriter.replaceOp(op, {sqrtOp});
+    tosa::replaceOpPreservingResultNames(rewriter, op, sqrtOp);
     return success();
   }
 };
@@ -580,7 +585,7 @@ public:
     auto select = create.onnx.where(
         resultTensorType, greaterEqual, input, alphaTimesExpMinusOne);
     copySingleResultType(op, select);
-    rewriter.replaceOp(op, {select});
+    tosa::replaceOpPreservingResultNames(rewriter, op, select);
     return success();
   }
 };
@@ -630,7 +635,7 @@ public:
         rewriter.getF32FloatAttr(oneOverAlpha.convertToDouble()));
     auto mulOp = create.onnx.mul(clampOp, constAlpha);
     copySingleResultType(op, mulOp);
-    rewriter.replaceOp(op, {mulOp});
+    tosa::replaceOpPreservingResultNames(rewriter, op, mulOp);
     return success();
   }
 };
@@ -686,7 +691,7 @@ public:
     copySingleResultType(op, expOp);
     auto expPlusOne = create.onnx.add(expOp, one);
     auto logOp = create.tosa.unaryOp<mlir::tosa::LogOp>(expPlusOne);
-    rewriter.replaceOp(op, {logOp});
+    tosa::replaceOpPreservingResultNames(rewriter, op, logOp);
     return success();
   }
 };
@@ -730,7 +735,7 @@ public:
         input.getType(), greater, input, expTimesAlphaMinusAlpha);
     Value valTimesGamma = create.onnx.mul(select, gamma);
 
-    rewriter.replaceOp(op, {valTimesGamma});
+    tosa::replaceOpPreservingResultNames(rewriter, op, valTimesGamma);
     return success();
   }
 };
@@ -766,7 +771,7 @@ public:
         create.onnx.createOpAndInferShapes<ONNXGreaterOp>(input, alpha);
     auto select = create.onnx.where(outputType, greater, input, zero);
 
-    rewriter.replaceOp(op, {select});
+    tosa::replaceOpPreservingResultNames(rewriter, op, select);
     return success();
   }
 };

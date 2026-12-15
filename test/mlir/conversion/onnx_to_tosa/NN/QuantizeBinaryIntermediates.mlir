@@ -23,11 +23,11 @@ func.func @quantize(%input: tensor<2x3xf32>, %scale: tensor<f32>, %zero: tensor<
 // CHECK: %[[EVEN:.*]] = "onnx.Mul"(%[[HALF_FLOOR]],
 // CHECK: %[[TIE:.*]] = "onnx.Equal"(%[[REMAINDER]],
 // CHECK: %[[ROUNDED:.*]] = tosa.select %[[TIE]], %[[EVEN]], %[[NEAREST]]
-// CHECK: %[[ROUNDED_INT:.*]] = "onnx.Cast"(%[[ROUNDED]]) {{.*}} -> tensor<2x3xi32>
-// CHECK: %[[ZERO_INT:.*]] = "onnx.Cast"{{.*}} -> tensor<1x1xi32>
+// CHECK: %[[ROUNDED_INT:.*]] = onnx.Cast(%[[ROUNDED]]) {{.*}} -> tensor<2x3xi32>
+// CHECK: %[[ZERO_INT:.*]] = onnx.Cast({{.*}} -> tensor<1x1xi32>
 // CHECK: %[[OFFSET:.*]] = "onnx.Add"(%[[ROUNDED_INT]], %[[ZERO_INT]])
 // CHECK: %[[SATURATED:.*]] = tosa.clamp %[[OFFSET]]
-// CHECK: %[[RESULT:.*]] = "onnx.Cast"(%[[SATURATED]]) {{.*}} -> tensor<2x3xi8>
+// CHECK: %[[RESULT:.*]] = onnx.Cast(%[[SATURATED]]) {{.*}} -> tensor<2x3xi8>
 // CHECK: return %[[RESULT]]
 
 // LOWERED-LABEL: func.func @quantize(

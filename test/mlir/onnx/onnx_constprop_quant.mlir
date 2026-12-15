@@ -645,3 +645,436 @@ func.func @reduce_mean_noop_quantized_input_float_output() -> tensor<1xf32> {
 // CHECK-LABEL: @reduce_mean_noop_quantized_input_float_output
 // CHECK:         onnx.ReduceMean
 // CHECK-SAME:      (tensor<2x!quant.uniform<u8:f32, 5.000000e-01>>
+
+
+// Associativity rewrites (AddConstAssociative*, MulConstAssociative*) on
+// chains whose values have quantized element types. Every Add/Mul result is
+// rounded and saturated to its own quantized type, so the intermediate of the
+// chain is part of the semantics; a reassociation would create a new
+// intermediate whose type is taken from one of its operands. These chains must
+// be left unchanged. The same chains in f32 below are still reassociated.
+
+// mul(mul(x, c1), c2) is not rewritten to mul(x, mul(c1, c2)).
+func.func @mul_const_associative1_quantized(%x_q: tensor<4x8xui8>) -> tensor<4x8xf32> {
+  %zp = onnx.Constant dense<0> : tensor<ui8>
+  %x_s = onnx.Constant dense<7.812500e-03> : tensor<f32>
+  %c1_s = onnx.Constant dense<2.500000e-01> : tensor<f32>
+  %c2_s = onnx.Constant dense<1.250000e-01> : tensor<f32>
+  %t_s = onnx.Constant dense<6.250000e-02> : tensor<f32>
+  %out_s = onnx.Constant dense<1.000000e+00> : tensor<f32>
+  %x = "onnx.DequantizeLinear"(%x_q, %x_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %c1_q = onnx.Constant dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>
+  %c1 = "onnx.DequantizeLinear"(%c1_q, %c1_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %c2_q = onnx.Constant dense<[8, 7, 6, 5, 4, 3, 2, 1]> : tensor<8xui8>
+  %c2 = "onnx.DequantizeLinear"(%c2_q, %c2_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %t = "onnx.Mul"(%x, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %t_q = "onnx.QuantizeLinear"(%t, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %t_dq = "onnx.DequantizeLinear"(%t_q, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %r = "onnx.Mul"(%t_dq, %c2) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %r_q = "onnx.QuantizeLinear"(%r, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %r_dq = "onnx.DequantizeLinear"(%r_q, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  return %r_dq : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @mul_const_associative1_quantized
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xui8>)
+// CHECK-DAG:     [[QX:%.+]] = quant.scast [[X]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>
+// CHECK-DAG:     [[C1:%.+]] = onnx.Constant {value = dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>
+// CHECK-DAG:     [[C2:%.+]] = onnx.Constant {value = dense<[8, 7, 6, 5, 4, 3, 2, 1]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 1.250000e-01>>
+// CHECK:         [[T:%.+]] = "onnx.Mul"([[QX]], [[C1]]) : (tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>, tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>
+// CHECK:         [[R:%.+]] = "onnx.Mul"([[T]], [[C2]]) : (tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>, tensor<8x!quant.uniform<u8:f32, 1.250000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>>
+// CHECK:         quant.scast [[R]] : tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>> to tensor<4x8xui8>
+
+
+// mul(mul(c1, x), c2): the constant is still moved to the right, which
+// keeps every result type, but the chain is not reassociated.
+func.func @mul_const_associative1_lhs_const_quantized(%x_q: tensor<4x8xui8>) -> tensor<4x8xf32> {
+  %zp = onnx.Constant dense<0> : tensor<ui8>
+  %x_s = onnx.Constant dense<7.812500e-03> : tensor<f32>
+  %c1_s = onnx.Constant dense<2.500000e-01> : tensor<f32>
+  %c2_s = onnx.Constant dense<1.250000e-01> : tensor<f32>
+  %t_s = onnx.Constant dense<6.250000e-02> : tensor<f32>
+  %out_s = onnx.Constant dense<1.000000e+00> : tensor<f32>
+  %x = "onnx.DequantizeLinear"(%x_q, %x_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %c1_q = onnx.Constant dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>
+  %c1 = "onnx.DequantizeLinear"(%c1_q, %c1_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %c2_q = onnx.Constant dense<[8, 7, 6, 5, 4, 3, 2, 1]> : tensor<8xui8>
+  %c2 = "onnx.DequantizeLinear"(%c2_q, %c2_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %t = "onnx.Mul"(%c1, %x) : (tensor<8xf32>, tensor<4x8xf32>) -> tensor<4x8xf32>
+  %t_q = "onnx.QuantizeLinear"(%t, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %t_dq = "onnx.DequantizeLinear"(%t_q, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %r = "onnx.Mul"(%t_dq, %c2) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %r_q = "onnx.QuantizeLinear"(%r, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %r_dq = "onnx.DequantizeLinear"(%r_q, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  return %r_dq : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @mul_const_associative1_lhs_const_quantized
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xui8>)
+// CHECK-DAG:     [[QX:%.+]] = quant.scast [[X]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>
+// CHECK-DAG:     [[C1:%.+]] = onnx.Constant {value = dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>
+// CHECK-DAG:     [[C2:%.+]] = onnx.Constant {value = dense<[8, 7, 6, 5, 4, 3, 2, 1]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 1.250000e-01>>
+// CHECK:         [[T:%.+]] = "onnx.Mul"([[QX]], [[C1]]) : (tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>, tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>
+// CHECK:         [[R:%.+]] = "onnx.Mul"([[T]], [[C2]]) : (tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>, tensor<8x!quant.uniform<u8:f32, 1.250000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>>
+// CHECK:         quant.scast [[R]] : tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>> to tensor<4x8xui8>
+
+
+// mul(mul(x, c), y) is not rewritten to mul(mul(x, y), c).
+func.func @mul_const_associative2_quantized(%x_q: tensor<4x8xui8>, %y_q: tensor<4x8xui8>) -> tensor<4x8xf32> {
+  %zp = onnx.Constant dense<0> : tensor<ui8>
+  %x_s = onnx.Constant dense<7.812500e-03> : tensor<f32>
+  %y_s = onnx.Constant dense<5.000000e-01> : tensor<f32>
+  %c1_s = onnx.Constant dense<2.500000e-01> : tensor<f32>
+  %t_s = onnx.Constant dense<6.250000e-02> : tensor<f32>
+  %out_s = onnx.Constant dense<1.000000e+00> : tensor<f32>
+  %x = "onnx.DequantizeLinear"(%x_q, %x_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %y = "onnx.DequantizeLinear"(%y_q, %y_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %c1_q = onnx.Constant dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>
+  %c1 = "onnx.DequantizeLinear"(%c1_q, %c1_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %t = "onnx.Mul"(%x, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %t_q = "onnx.QuantizeLinear"(%t, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %t_dq = "onnx.DequantizeLinear"(%t_q, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %r = "onnx.Mul"(%t_dq, %y) : (tensor<4x8xf32>, tensor<4x8xf32>) -> tensor<4x8xf32>
+  %r_q = "onnx.QuantizeLinear"(%r, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %r_dq = "onnx.DequantizeLinear"(%r_q, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  return %r_dq : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @mul_const_associative2_quantized
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xui8>, [[Y:%.+]]: tensor<4x8xui8>)
+// CHECK-DAG:     [[QX:%.+]] = quant.scast [[X]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>
+// CHECK-DAG:     [[QY:%.+]] = quant.scast [[Y]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 5.000000e-01>>
+// CHECK-DAG:     [[C1:%.+]] = onnx.Constant {value = dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>
+// CHECK:         [[T:%.+]] = "onnx.Mul"([[QX]], [[C1]]) : (tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>, tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>
+// CHECK:         [[R:%.+]] = "onnx.Mul"([[T]], [[QY]]) : (tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>, tensor<4x8x!quant.uniform<u8:f32, 5.000000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>>
+// CHECK:         quant.scast [[R]] : tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>> to tensor<4x8xui8>
+
+
+// mul(x, mul(y, c)) is not rewritten to mul(mul(x, y), c).
+func.func @mul_const_associative3_quantized(%x_q: tensor<4x8xui8>, %y_q: tensor<4x8xui8>) -> tensor<4x8xf32> {
+  %zp = onnx.Constant dense<0> : tensor<ui8>
+  %x_s = onnx.Constant dense<7.812500e-03> : tensor<f32>
+  %y_s = onnx.Constant dense<5.000000e-01> : tensor<f32>
+  %c1_s = onnx.Constant dense<2.500000e-01> : tensor<f32>
+  %t_s = onnx.Constant dense<6.250000e-02> : tensor<f32>
+  %out_s = onnx.Constant dense<1.000000e+00> : tensor<f32>
+  %x = "onnx.DequantizeLinear"(%x_q, %x_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %y = "onnx.DequantizeLinear"(%y_q, %y_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %c1_q = onnx.Constant dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>
+  %c1 = "onnx.DequantizeLinear"(%c1_q, %c1_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %t = "onnx.Mul"(%y, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %t_q = "onnx.QuantizeLinear"(%t, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %t_dq = "onnx.DequantizeLinear"(%t_q, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %r = "onnx.Mul"(%x, %t_dq) : (tensor<4x8xf32>, tensor<4x8xf32>) -> tensor<4x8xf32>
+  %r_q = "onnx.QuantizeLinear"(%r, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %r_dq = "onnx.DequantizeLinear"(%r_q, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  return %r_dq : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @mul_const_associative3_quantized
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xui8>, [[Y:%.+]]: tensor<4x8xui8>)
+// CHECK-DAG:     [[QX:%.+]] = quant.scast [[X]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>
+// CHECK-DAG:     [[QY:%.+]] = quant.scast [[Y]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 5.000000e-01>>
+// CHECK-DAG:     [[C1:%.+]] = onnx.Constant {value = dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>
+// CHECK:         [[T:%.+]] = "onnx.Mul"([[QY]], [[C1]]) : (tensor<4x8x!quant.uniform<u8:f32, 5.000000e-01>>, tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>
+// CHECK:         [[R:%.+]] = "onnx.Mul"([[QX]], [[T]]) : (tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>, tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>) -> tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>>
+// CHECK:         quant.scast [[R]] : tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>> to tensor<4x8xui8>
+
+
+// mul(mul(x, c1), mul(y, c2)) is not rewritten to mul(mul(x, y), mul(c1, c2)).
+func.func @mul_const_associative4_quantized(%x_q: tensor<4x8xui8>, %y_q: tensor<4x8xui8>) -> tensor<4x8xf32> {
+  %zp = onnx.Constant dense<0> : tensor<ui8>
+  %x_s = onnx.Constant dense<7.812500e-03> : tensor<f32>
+  %y_s = onnx.Constant dense<5.000000e-01> : tensor<f32>
+  %c1_s = onnx.Constant dense<2.500000e-01> : tensor<f32>
+  %c2_s = onnx.Constant dense<1.250000e-01> : tensor<f32>
+  %t_s = onnx.Constant dense<6.250000e-02> : tensor<f32>
+  %u_s = onnx.Constant dense<3.125000e-02> : tensor<f32>
+  %out_s = onnx.Constant dense<1.000000e+00> : tensor<f32>
+  %x = "onnx.DequantizeLinear"(%x_q, %x_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %y = "onnx.DequantizeLinear"(%y_q, %y_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %c1_q = onnx.Constant dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>
+  %c1 = "onnx.DequantizeLinear"(%c1_q, %c1_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %c2_q = onnx.Constant dense<[8, 7, 6, 5, 4, 3, 2, 1]> : tensor<8xui8>
+  %c2 = "onnx.DequantizeLinear"(%c2_q, %c2_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %t = "onnx.Mul"(%x, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %t_q = "onnx.QuantizeLinear"(%t, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %t_dq = "onnx.DequantizeLinear"(%t_q, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %u = "onnx.Mul"(%y, %c2) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %u_q = "onnx.QuantizeLinear"(%u, %u_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %u_dq = "onnx.DequantizeLinear"(%u_q, %u_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %r = "onnx.Mul"(%t_dq, %u_dq) : (tensor<4x8xf32>, tensor<4x8xf32>) -> tensor<4x8xf32>
+  %r_q = "onnx.QuantizeLinear"(%r, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %r_dq = "onnx.DequantizeLinear"(%r_q, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  return %r_dq : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @mul_const_associative4_quantized
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xui8>, [[Y:%.+]]: tensor<4x8xui8>)
+// CHECK-DAG:     [[QX:%.+]] = quant.scast [[X]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>
+// CHECK-DAG:     [[QY:%.+]] = quant.scast [[Y]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 5.000000e-01>>
+// CHECK-DAG:     [[C1:%.+]] = onnx.Constant {value = dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>
+// CHECK-DAG:     [[C2:%.+]] = onnx.Constant {value = dense<[8, 7, 6, 5, 4, 3, 2, 1]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 1.250000e-01>>
+// CHECK:         [[T:%.+]] = "onnx.Mul"([[QX]], [[C1]]) : (tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>, tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>
+// CHECK:         [[U:%.+]] = "onnx.Mul"([[QY]], [[C2]]) : (tensor<4x8x!quant.uniform<u8:f32, 5.000000e-01>>, tensor<8x!quant.uniform<u8:f32, 1.250000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 3.125000e-02>>
+// CHECK:         [[R:%.+]] = "onnx.Mul"([[T]], [[U]]) : (tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>, tensor<4x8x!quant.uniform<u8:f32, 3.125000e-02>>) -> tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>>
+// CHECK:         quant.scast [[R]] : tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>> to tensor<4x8xui8>
+
+
+// add(add(x, c1), c2) is not rewritten to add(x, add(c1, c2)).
+func.func @add_const_associative1_quantized(%x_q: tensor<4x8xui8>) -> tensor<4x8xf32> {
+  %zp = onnx.Constant dense<0> : tensor<ui8>
+  %x_s = onnx.Constant dense<7.812500e-03> : tensor<f32>
+  %c1_s = onnx.Constant dense<2.500000e-01> : tensor<f32>
+  %c2_s = onnx.Constant dense<1.250000e-01> : tensor<f32>
+  %t_s = onnx.Constant dense<6.250000e-02> : tensor<f32>
+  %out_s = onnx.Constant dense<1.000000e+00> : tensor<f32>
+  %x = "onnx.DequantizeLinear"(%x_q, %x_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %c1_q = onnx.Constant dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>
+  %c1 = "onnx.DequantizeLinear"(%c1_q, %c1_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %c2_q = onnx.Constant dense<[8, 7, 6, 5, 4, 3, 2, 1]> : tensor<8xui8>
+  %c2 = "onnx.DequantizeLinear"(%c2_q, %c2_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %t = "onnx.Add"(%x, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %t_q = "onnx.QuantizeLinear"(%t, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %t_dq = "onnx.DequantizeLinear"(%t_q, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %r = "onnx.Add"(%t_dq, %c2) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %r_q = "onnx.QuantizeLinear"(%r, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %r_dq = "onnx.DequantizeLinear"(%r_q, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  return %r_dq : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @add_const_associative1_quantized
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xui8>)
+// CHECK-DAG:     [[QX:%.+]] = quant.scast [[X]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>
+// CHECK-DAG:     [[C1:%.+]] = onnx.Constant {value = dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>
+// CHECK-DAG:     [[C2:%.+]] = onnx.Constant {value = dense<[8, 7, 6, 5, 4, 3, 2, 1]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 1.250000e-01>>
+// CHECK:         [[T:%.+]] = "onnx.Add"([[QX]], [[C1]]) : (tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>, tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>
+// CHECK:         [[R:%.+]] = "onnx.Add"([[T]], [[C2]]) : (tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>, tensor<8x!quant.uniform<u8:f32, 1.250000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>>
+// CHECK:         quant.scast [[R]] : tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>> to tensor<4x8xui8>
+
+
+// add(add(x, c), y) is not rewritten to add(add(x, y), c).
+func.func @add_const_associative2_quantized(%x_q: tensor<4x8xui8>, %y_q: tensor<4x8xui8>) -> tensor<4x8xf32> {
+  %zp = onnx.Constant dense<0> : tensor<ui8>
+  %x_s = onnx.Constant dense<7.812500e-03> : tensor<f32>
+  %y_s = onnx.Constant dense<5.000000e-01> : tensor<f32>
+  %c1_s = onnx.Constant dense<2.500000e-01> : tensor<f32>
+  %t_s = onnx.Constant dense<6.250000e-02> : tensor<f32>
+  %out_s = onnx.Constant dense<1.000000e+00> : tensor<f32>
+  %x = "onnx.DequantizeLinear"(%x_q, %x_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %y = "onnx.DequantizeLinear"(%y_q, %y_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %c1_q = onnx.Constant dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>
+  %c1 = "onnx.DequantizeLinear"(%c1_q, %c1_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %t = "onnx.Add"(%x, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %t_q = "onnx.QuantizeLinear"(%t, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %t_dq = "onnx.DequantizeLinear"(%t_q, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %r = "onnx.Add"(%t_dq, %y) : (tensor<4x8xf32>, tensor<4x8xf32>) -> tensor<4x8xf32>
+  %r_q = "onnx.QuantizeLinear"(%r, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %r_dq = "onnx.DequantizeLinear"(%r_q, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  return %r_dq : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @add_const_associative2_quantized
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xui8>, [[Y:%.+]]: tensor<4x8xui8>)
+// CHECK-DAG:     [[QX:%.+]] = quant.scast [[X]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>
+// CHECK-DAG:     [[QY:%.+]] = quant.scast [[Y]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 5.000000e-01>>
+// CHECK-DAG:     [[C1:%.+]] = onnx.Constant {value = dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>
+// CHECK:         [[T:%.+]] = "onnx.Add"([[QX]], [[C1]]) : (tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>, tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>
+// CHECK:         [[R:%.+]] = "onnx.Add"([[T]], [[QY]]) : (tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>, tensor<4x8x!quant.uniform<u8:f32, 5.000000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>>
+// CHECK:         quant.scast [[R]] : tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>> to tensor<4x8xui8>
+
+
+// add(x, add(y, c)) is not rewritten to add(add(x, y), c).
+func.func @add_const_associative3_quantized(%x_q: tensor<4x8xui8>, %y_q: tensor<4x8xui8>) -> tensor<4x8xf32> {
+  %zp = onnx.Constant dense<0> : tensor<ui8>
+  %x_s = onnx.Constant dense<7.812500e-03> : tensor<f32>
+  %y_s = onnx.Constant dense<5.000000e-01> : tensor<f32>
+  %c1_s = onnx.Constant dense<2.500000e-01> : tensor<f32>
+  %t_s = onnx.Constant dense<6.250000e-02> : tensor<f32>
+  %out_s = onnx.Constant dense<1.000000e+00> : tensor<f32>
+  %x = "onnx.DequantizeLinear"(%x_q, %x_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %y = "onnx.DequantizeLinear"(%y_q, %y_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %c1_q = onnx.Constant dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>
+  %c1 = "onnx.DequantizeLinear"(%c1_q, %c1_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %t = "onnx.Add"(%y, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %t_q = "onnx.QuantizeLinear"(%t, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %t_dq = "onnx.DequantizeLinear"(%t_q, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %r = "onnx.Add"(%x, %t_dq) : (tensor<4x8xf32>, tensor<4x8xf32>) -> tensor<4x8xf32>
+  %r_q = "onnx.QuantizeLinear"(%r, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %r_dq = "onnx.DequantizeLinear"(%r_q, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  return %r_dq : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @add_const_associative3_quantized
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xui8>, [[Y:%.+]]: tensor<4x8xui8>)
+// CHECK-DAG:     [[QX:%.+]] = quant.scast [[X]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>
+// CHECK-DAG:     [[QY:%.+]] = quant.scast [[Y]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 5.000000e-01>>
+// CHECK-DAG:     [[C1:%.+]] = onnx.Constant {value = dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>
+// CHECK:         [[T:%.+]] = "onnx.Add"([[QY]], [[C1]]) : (tensor<4x8x!quant.uniform<u8:f32, 5.000000e-01>>, tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>
+// CHECK:         [[R:%.+]] = "onnx.Add"([[QX]], [[T]]) : (tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>, tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>) -> tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>>
+// CHECK:         quant.scast [[R]] : tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>> to tensor<4x8xui8>
+
+
+// add(add(x, c1), add(y, c2)) is not rewritten to add(add(x, y), add(c1, c2)).
+func.func @add_const_associative4_quantized(%x_q: tensor<4x8xui8>, %y_q: tensor<4x8xui8>) -> tensor<4x8xf32> {
+  %zp = onnx.Constant dense<0> : tensor<ui8>
+  %x_s = onnx.Constant dense<7.812500e-03> : tensor<f32>
+  %y_s = onnx.Constant dense<5.000000e-01> : tensor<f32>
+  %c1_s = onnx.Constant dense<2.500000e-01> : tensor<f32>
+  %c2_s = onnx.Constant dense<1.250000e-01> : tensor<f32>
+  %t_s = onnx.Constant dense<6.250000e-02> : tensor<f32>
+  %u_s = onnx.Constant dense<3.125000e-02> : tensor<f32>
+  %out_s = onnx.Constant dense<1.000000e+00> : tensor<f32>
+  %x = "onnx.DequantizeLinear"(%x_q, %x_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %y = "onnx.DequantizeLinear"(%y_q, %y_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %c1_q = onnx.Constant dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>
+  %c1 = "onnx.DequantizeLinear"(%c1_q, %c1_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %c2_q = onnx.Constant dense<[8, 7, 6, 5, 4, 3, 2, 1]> : tensor<8xui8>
+  %c2 = "onnx.DequantizeLinear"(%c2_q, %c2_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<8xui8>, tensor<f32>, tensor<ui8>) -> tensor<8xf32>
+  %t = "onnx.Add"(%x, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %t_q = "onnx.QuantizeLinear"(%t, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %t_dq = "onnx.DequantizeLinear"(%t_q, %t_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %u = "onnx.Add"(%y, %c2) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %u_q = "onnx.QuantizeLinear"(%u, %u_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %u_dq = "onnx.DequantizeLinear"(%u_q, %u_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  %r = "onnx.Add"(%t_dq, %u_dq) : (tensor<4x8xf32>, tensor<4x8xf32>) -> tensor<4x8xf32>
+  %r_q = "onnx.QuantizeLinear"(%r, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<4x8xf32>, tensor<f32>, tensor<ui8>) -> tensor<4x8xui8>
+  %r_dq = "onnx.DequantizeLinear"(%r_q, %out_s, %zp) {axis = 0 : si64, block_size = 0 : si64} : (tensor<4x8xui8>, tensor<f32>, tensor<ui8>) -> tensor<4x8xf32>
+  return %r_dq : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @add_const_associative4_quantized
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xui8>, [[Y:%.+]]: tensor<4x8xui8>)
+// CHECK-DAG:     [[QX:%.+]] = quant.scast [[X]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>
+// CHECK-DAG:     [[QY:%.+]] = quant.scast [[Y]] : tensor<4x8xui8> to tensor<4x8x!quant.uniform<u8:f32, 5.000000e-01>>
+// CHECK-DAG:     [[C1:%.+]] = onnx.Constant {value = dense<[1, 2, 3, 4, 5, 6, 7, 8]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>
+// CHECK-DAG:     [[C2:%.+]] = onnx.Constant {value = dense<[8, 7, 6, 5, 4, 3, 2, 1]> : tensor<8xui8>} : tensor<8x!quant.uniform<u8:f32, 1.250000e-01>>
+// CHECK:         [[T:%.+]] = "onnx.Add"([[QX]], [[C1]]) : (tensor<4x8x!quant.uniform<u8:f32, 7.812500e-03>>, tensor<8x!quant.uniform<u8:f32, 2.500000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>
+// CHECK:         [[U:%.+]] = "onnx.Add"([[QY]], [[C2]]) : (tensor<4x8x!quant.uniform<u8:f32, 5.000000e-01>>, tensor<8x!quant.uniform<u8:f32, 1.250000e-01>>) -> tensor<4x8x!quant.uniform<u8:f32, 3.125000e-02>>
+// CHECK:         [[R:%.+]] = "onnx.Add"([[T]], [[U]]) : (tensor<4x8x!quant.uniform<u8:f32, 6.250000e-02>>, tensor<4x8x!quant.uniform<u8:f32, 3.125000e-02>>) -> tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>>
+// CHECK:         quant.scast [[R]] : tensor<4x8x!quant.uniform<u8:f32, 1.000000e+00>> to tensor<4x8xui8>
+
+
+// The same chains in f32 are still reassociated.
+func.func @mul_const_associative1_float(%x: tensor<4x8xf32>) -> tensor<4x8xf32> {
+  %c1 = onnx.Constant dense<[1.000000e+00, 2.000000e+00, 3.000000e+00, 4.000000e+00, 5.000000e+00, 6.000000e+00, 7.000000e+00, 8.000000e+00]> : tensor<8xf32>
+  %c2 = onnx.Constant dense<[8.000000e+00, 7.000000e+00, 6.000000e+00, 5.000000e+00, 4.000000e+00, 3.000000e+00, 2.000000e+00, 1.000000e+00]> : tensor<8xf32>
+  %t = "onnx.Mul"(%x, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %r = "onnx.Mul"(%t, %c2) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  return %r : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @mul_const_associative1_float
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xf32>)
+// CHECK:         [[C:%.+]] = onnx.Constant dense<[8.000000e+00, 1.400000e+01, 1.800000e+01, 2.000000e+01, 2.000000e+01, 1.800000e+01, 1.400000e+01, 8.000000e+00]>
+// CHECK:         [[R:%.+]] = "onnx.Mul"([[X]], [[C]])
+// CHECK:         return [[R]]
+
+
+func.func @mul_const_associative2_float(%x: tensor<4x8xf32>, %y: tensor<4x8xf32>) -> tensor<4x8xf32> {
+  %c1 = onnx.Constant dense<[1.000000e+00, 2.000000e+00, 3.000000e+00, 4.000000e+00, 5.000000e+00, 6.000000e+00, 7.000000e+00, 8.000000e+00]> : tensor<8xf32>
+  %t = "onnx.Mul"(%x, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %r = "onnx.Mul"(%t, %y) : (tensor<4x8xf32>, tensor<4x8xf32>) -> tensor<4x8xf32>
+  return %r : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @mul_const_associative2_float
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xf32>, [[Y:%.+]]: tensor<4x8xf32>)
+// CHECK:         [[C:%.+]] = onnx.Constant
+// CHECK:         [[T:%.+]] = "onnx.Mul"([[X]], [[Y]])
+// CHECK:         [[R:%.+]] = "onnx.Mul"([[T]], [[C]])
+// CHECK:         return [[R]]
+
+
+func.func @mul_const_associative3_float(%x: tensor<4x8xf32>, %y: tensor<4x8xf32>) -> tensor<4x8xf32> {
+  %c1 = onnx.Constant dense<[1.000000e+00, 2.000000e+00, 3.000000e+00, 4.000000e+00, 5.000000e+00, 6.000000e+00, 7.000000e+00, 8.000000e+00]> : tensor<8xf32>
+  %t = "onnx.Mul"(%y, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %r = "onnx.Mul"(%x, %t) : (tensor<4x8xf32>, tensor<4x8xf32>) -> tensor<4x8xf32>
+  return %r : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @mul_const_associative3_float
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xf32>, [[Y:%.+]]: tensor<4x8xf32>)
+// CHECK:         [[C:%.+]] = onnx.Constant
+// CHECK:         [[T:%.+]] = "onnx.Mul"([[X]], [[Y]])
+// CHECK:         [[R:%.+]] = "onnx.Mul"([[T]], [[C]])
+// CHECK:         return [[R]]
+
+
+func.func @mul_const_associative4_float(%x: tensor<4x8xf32>, %y: tensor<4x8xf32>) -> tensor<4x8xf32> {
+  %c1 = onnx.Constant dense<[1.000000e+00, 2.000000e+00, 3.000000e+00, 4.000000e+00, 5.000000e+00, 6.000000e+00, 7.000000e+00, 8.000000e+00]> : tensor<8xf32>
+  %c2 = onnx.Constant dense<[8.000000e+00, 7.000000e+00, 6.000000e+00, 5.000000e+00, 4.000000e+00, 3.000000e+00, 2.000000e+00, 1.000000e+00]> : tensor<8xf32>
+  %t = "onnx.Mul"(%x, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %u = "onnx.Mul"(%y, %c2) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %r = "onnx.Mul"(%t, %u) : (tensor<4x8xf32>, tensor<4x8xf32>) -> tensor<4x8xf32>
+  return %r : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @mul_const_associative4_float
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xf32>, [[Y:%.+]]: tensor<4x8xf32>)
+// CHECK:         [[C:%.+]] = onnx.Constant dense<[8.000000e+00, 1.400000e+01, 1.800000e+01, 2.000000e+01, 2.000000e+01, 1.800000e+01, 1.400000e+01, 8.000000e+00]>
+// CHECK:         [[T:%.+]] = "onnx.Mul"([[X]], [[Y]])
+// CHECK:         [[R:%.+]] = "onnx.Mul"([[T]], [[C]])
+// CHECK:         return [[R]]
+
+
+func.func @add_const_associative1_float(%x: tensor<4x8xf32>) -> tensor<4x8xf32> {
+  %c1 = onnx.Constant dense<[1.000000e+00, 2.000000e+00, 3.000000e+00, 4.000000e+00, 5.000000e+00, 6.000000e+00, 7.000000e+00, 8.000000e+00]> : tensor<8xf32>
+  %c2 = onnx.Constant dense<[8.000000e+00, 7.000000e+00, 6.000000e+00, 5.000000e+00, 4.000000e+00, 3.000000e+00, 2.000000e+00, 1.000000e+00]> : tensor<8xf32>
+  %t = "onnx.Add"(%x, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %r = "onnx.Add"(%t, %c2) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  return %r : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @add_const_associative1_float
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xf32>)
+// CHECK:         [[C:%.+]] = onnx.Constant dense<9.000000e+00>
+// CHECK:         [[R:%.+]] = "onnx.Add"([[X]], [[C]])
+// CHECK:         return [[R]]
+
+
+func.func @add_const_associative2_float(%x: tensor<4x8xf32>, %y: tensor<4x8xf32>) -> tensor<4x8xf32> {
+  %c1 = onnx.Constant dense<[1.000000e+00, 2.000000e+00, 3.000000e+00, 4.000000e+00, 5.000000e+00, 6.000000e+00, 7.000000e+00, 8.000000e+00]> : tensor<8xf32>
+  %t = "onnx.Add"(%x, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %r = "onnx.Add"(%t, %y) : (tensor<4x8xf32>, tensor<4x8xf32>) -> tensor<4x8xf32>
+  return %r : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @add_const_associative2_float
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xf32>, [[Y:%.+]]: tensor<4x8xf32>)
+// CHECK:         [[C:%.+]] = onnx.Constant
+// CHECK:         [[T:%.+]] = "onnx.Add"([[X]], [[Y]])
+// CHECK:         [[R:%.+]] = "onnx.Add"([[T]], [[C]])
+// CHECK:         return [[R]]
+
+
+func.func @add_const_associative3_float(%x: tensor<4x8xf32>, %y: tensor<4x8xf32>) -> tensor<4x8xf32> {
+  %c1 = onnx.Constant dense<[1.000000e+00, 2.000000e+00, 3.000000e+00, 4.000000e+00, 5.000000e+00, 6.000000e+00, 7.000000e+00, 8.000000e+00]> : tensor<8xf32>
+  %t = "onnx.Add"(%y, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %r = "onnx.Add"(%x, %t) : (tensor<4x8xf32>, tensor<4x8xf32>) -> tensor<4x8xf32>
+  return %r : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @add_const_associative3_float
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xf32>, [[Y:%.+]]: tensor<4x8xf32>)
+// CHECK:         [[C:%.+]] = onnx.Constant
+// CHECK:         [[T:%.+]] = "onnx.Add"([[X]], [[Y]])
+// CHECK:         [[R:%.+]] = "onnx.Add"([[T]], [[C]])
+// CHECK:         return [[R]]
+
+
+func.func @add_const_associative4_float(%x: tensor<4x8xf32>, %y: tensor<4x8xf32>) -> tensor<4x8xf32> {
+  %c1 = onnx.Constant dense<[1.000000e+00, 2.000000e+00, 3.000000e+00, 4.000000e+00, 5.000000e+00, 6.000000e+00, 7.000000e+00, 8.000000e+00]> : tensor<8xf32>
+  %c2 = onnx.Constant dense<[8.000000e+00, 7.000000e+00, 6.000000e+00, 5.000000e+00, 4.000000e+00, 3.000000e+00, 2.000000e+00, 1.000000e+00]> : tensor<8xf32>
+  %t = "onnx.Add"(%x, %c1) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %u = "onnx.Add"(%y, %c2) : (tensor<4x8xf32>, tensor<8xf32>) -> tensor<4x8xf32>
+  %r = "onnx.Add"(%t, %u) : (tensor<4x8xf32>, tensor<4x8xf32>) -> tensor<4x8xf32>
+  return %r : tensor<4x8xf32>
+}
+
+// CHECK-LABEL: @add_const_associative4_float
+// CHECK-SAME:    ([[X:%.+]]: tensor<4x8xf32>, [[Y:%.+]]: tensor<4x8xf32>)
+// CHECK:         [[C:%.+]] = onnx.Constant dense<9.000000e+00>
+// CHECK:         [[T:%.+]] = "onnx.Add"([[X]], [[Y]])
+// CHECK:         [[R:%.+]] = "onnx.Add"([[T]], [[C]])
+// CHECK:         return [[R]]
