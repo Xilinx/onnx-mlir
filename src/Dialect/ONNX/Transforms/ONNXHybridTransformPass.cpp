@@ -135,7 +135,9 @@ struct ONNXHybridTransformPass
           /*disableGenericDecompositions=*/false, enableGatherToSlice,
           enableHardSwishDecompose, enableDepthToSpaceDecompose,
           enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
-          enableLstmDecompose, /*lstmDecompositionPredicate=*/{});
+          enableLstmDecompose, /*lstmDecompositionPredicate=*/{},
+          enableSeluDecompose);
+
       if (enableSpaceToDepthDecompose)
         populateDecomposeSpaceToDepthPattern(cumulativePatterns);
 

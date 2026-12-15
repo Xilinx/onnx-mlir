@@ -2609,6 +2609,44 @@ struct DecomposeHardSwishPattern : public OpRewritePattern<ONNXHardSwishOp> {
   }
 };
 
+// Selu(x) = gamma * Where(x > 0, x, alpha * (Exp(x) - 1)).
+struct DecomposeSeluPattern : public OpRewritePattern<ONNXSeluOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXSeluOp seluOp, PatternRewriter &rewriter) const final {
+    auto inputType = dyn_cast<ShapedType>(seluOp.getX().getType());
+    if (!inputType || !isa<FloatType>(inputType.getElementType()))
+      return rewriter.notifyMatchFailure(
+          seluOp, "expected a floating-point tensor");
+
+    Location loc = seluOp.getLoc();
+    Type outputType = seluOp.getType();
+    Value input = seluOp.getX();
+    auto scalarType = RankedTensorType::get({}, inputType.getElementType());
+    onnx_mlir::OnnxBuilder create(rewriter, loc);
+    auto constant = [&](double value) {
+      return create.constant(DenseElementsAttr::get(
+          scalarType, FloatAttr::get(inputType.getElementType(), value)));
+    };
+    Value zero = constant(0.0);
+    Value one = constant(1.0);
+    Value alpha = constant(seluOp.getAlpha().convertToDouble());
+    Value gamma = constant(seluOp.getGamma().convertToDouble());
+    Value exponential = ONNXExpOp::create(rewriter, loc, outputType, input);
+    Value shifted =
+        ONNXSubOp::create(rewriter, loc, outputType, exponential, one);
+    Value negative =
+        ONNXMulOp::create(rewriter, loc, outputType, alpha, shifted);
+    Type conditionType = inputType.clone(rewriter.getI1Type());
+    Value positive =
+        ONNXGreaterOp::create(rewriter, loc, conditionType, input, zero);
+    Value selected = create.where(outputType, positive, input, negative);
+    rewriter.replaceOpWithNewOp<ONNXMulOp>(seluOp, outputType, gamma, selected);
+    return success();
+  }
+};
+
 // Decompose a pad with negative padding size to slice + pad
 // Only supports static shapes
 struct DecomposeSlicePadPattern : public OpRewritePattern<ONNXPadOp> {
@@ -6500,7 +6538,9 @@ void DecomposeONNXToONNXPass::runOnOperation() {
       /*disableGenericDecompositions=*/false, enableGatherToSlice,
       enableHardSwishDecompose, enableDepthToSpaceDecompose,
       enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
-      enableLstmDecompose, /*lstmDecompositionPredicate=*/{});
+      enableLstmDecompose, /*lstmDecompositionPredicate=*/{},
+      enableSeluDecompose);
+
   if (enableSpaceToDepthDecompose)
     onnx_mlir::populateDecomposeSpaceToDepthPattern(patterns);
 
@@ -6574,7 +6614,8 @@ void onnx_mlir::getDecomposeONNXToONNXPatterns(
     bool enableHardSwishDecompose, bool enableDepthToSpaceDecompose,
     bool enableGQAUint16CacheSlotRewrite, bool enableConvTransposeToResize,
     bool enableLstmDecompose,
-    LSTMDecompositionPredicate lstmDecompositionPredicate) {
+    LSTMDecompositionPredicate lstmDecompositionPredicate,
+    bool enableSeluDecompose) {
   MLIRContext *context = patterns.getContext();
   if (!disableGenericDecompositions) {
     populateWithGenerated(patterns);
@@ -6605,6 +6646,8 @@ void onnx_mlir::getDecomposeONNXToONNXPatterns(
     patterns.insert<onnx_mlir::DecomposeEinsumPattern>(context);
   if (enableConcatFuse)
     patterns.insert<ConcatFusePattern>(context);
+  if (enableSeluDecompose)
+    patterns.insert<DecomposeSeluPattern>(context);
   if (enableHardSwishDecompose)
     patterns.insert<DecomposeHardSwishPattern>(context);
   if (!disableGenericDecompositions) {
