@@ -1354,21 +1354,25 @@ Value emitScalarOpFor<ONNXModOp>(ConversionPatternRewriter &rewriter,
   Value divisor = scalarOperands[1];
   MultiDialectBuilder<MathBuilder, KrnlBuilder> create(rewriter, loc);
 
-  // TODO: here we assume fmod=1, what should if that is not the case?
+  bool truncate = cast<ONNXModOp>(op).getFmod() == 1;
   if (create.math.isScalarOrVectorFloat(elementType)) {
-    // fmod is always 1. Behavior is like numpy.fmod.
-    // The sign of the remainder is the same as the dividend.
     Value rem = create.math.rem(dividend, divisor);
-#if 0
-    // It seems that the copySign is not needed, from the underlying math and
-    // backend test. Leave off for now as it would otherwise fail some lit
-    // tests.
-    return rem;
-#else
-    return create.math.copySign(rem, dividend);
-#endif
+    if (truncate)
+      return create.math.copySign(rem, dividend);
+
+    // Floor modulo has the divisor's sign, including for a zero result.
+    Value zero = create.math.constant(elementType, 0);
+    Value isZero = create.math.eq(rem, zero);
+    Value signsDiffer = create.math.xori(
+        create.math.slt(rem, zero), create.math.slt(divisor, zero));
+    Value adjusted =
+        create.math.select(signsDiffer, create.math.add(rem, divisor), rem);
+    return create.math.select(
+        isZero, create.math.copySign(zero, divisor), adjusted);
   }
   if (create.math.isScalarOrVectorInteger(elementType)) {
+    if (truncate || create.math.isScalarOrVectorUnsignedInteger(elementType))
+      return create.math.rem(dividend, divisor);
     // "math.rem" returns "minus" for minus dividend and "plus or zero" for plus
     // dividend. We call the math.rem's return value "mathRemainder". However
     // onnx.ModOp should return "minus" for minus divisor and "plus or zero" for
