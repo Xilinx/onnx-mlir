@@ -96,14 +96,6 @@ TosaOp CreateOpAndInfer(mlir::PatternRewriter &rewriter, mlir::Location loc,
   return op;
 }
 
-template <typename TosaOp, typename... Args>
-void CreateReplaceOpAndInfer(mlir::PatternRewriter &rewriter,
-    mlir::Operation *op, mlir::Type result_ty, Args &&...args) {
-  auto result =
-      CreateOpAndInfer<TosaOp>(rewriter, op->getLoc(), result_ty, args...);
-  rewriter.replaceOp(op, result->getResults());
-}
-
 // Create a TOSA rescale op from input framework scaling, zero points and
 // rounding mode
 mlir::Value buildRescale(mlir::PatternRewriter &rewriter, mlir::Operation *op,

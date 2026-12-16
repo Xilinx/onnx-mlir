@@ -123,7 +123,7 @@ public:
 
     // Add reshape to go back to the original shape
     Value reshape = create.onnx.reshape(addRes, resultType.getShape());
-    rewriter.replaceOp(op, {reshape});
+    tosa::replaceOpPreservingResultNames(rewriter, op, reshape);
     return success();
   }
 

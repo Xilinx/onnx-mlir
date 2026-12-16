@@ -1228,12 +1228,12 @@ func.func @test_should_not_remove_null_axes_squeezev11_unsqueezev11(%arg0 : tens
 
 // -----
 
-// COM: Test removing DepthToSpace/SpaceToDepth pairs when blocksize of the two operators are the same.
+// COM: Test removing DepthToSpace/SpaceToDepth pairs when blocksize and mode match.
 
 func.func @test_remove_depth_to_space_space_to_depth(%arg0 : tensor<1x16x32x64xf32>) -> tensor<1x16x32x64xf32> {
   %cst = "onnx.NoValue"() {value} : () -> none
   %0 = "onnx.SpaceToDepth"(%arg0) {blocksize = 4 : si64} : (tensor<1x16x32x64xf32>) -> tensor<1x256x8x16xf32>
-  %1 = "onnx.DepthToSpace"(%0) {blocksize = 4 : si64, mode = "CRD"} : (tensor<1x256x8x16xf32>) -> tensor<1x16x32x64xf32>
+  %1 = "onnx.DepthToSpace"(%0) {blocksize = 4 : si64, mode = "DCR"} : (tensor<1x256x8x16xf32>) -> tensor<1x16x32x64xf32>
   "onnx.Return"(%1) : (tensor<1x16x32x64xf32>) -> ()
 
   // CHECK-LABEL: test_remove_depth_to_space_space_to_depth
@@ -1245,11 +1245,24 @@ func.func @test_remove_depth_to_space_space_to_depth(%arg0 : tensor<1x16x32x64xf
 func.func @test_remove_space_to_depth_depth_to_space(%arg0 : tensor<1x256x8x16xf32>) -> tensor<1x256x8x16xf32> {
   %cst = "onnx.NoValue"() {value} : () -> none
   %0 = "onnx.DepthToSpace"(%arg0) {blocksize = 4 : si64, mode = "CRD"} : (tensor<1x256x8x16xf32>) -> tensor<1x16x32x64xf32>
-  %1 = "onnx.SpaceToDepth"(%0) {blocksize = 4 : si64} : (tensor<1x16x32x64xf32>) -> tensor<1x256x8x16xf32>
+  %1 = "onnx.SpaceToDepth"(%0) {blocksize = 4 : si64, mode = "CRD"} : (tensor<1x16x32x64xf32>) -> tensor<1x256x8x16xf32>
   "onnx.Return"(%1) : (tensor<1x256x8x16xf32>) -> ()
 
   // CHECK-LABEL: test_remove_space_to_depth_depth_to_space
   // CHECK: onnx.Return %arg0 : tensor<1x256x8x16xf32>
+}
+
+// -----
+
+func.func @test_keep_mismatched_space_depth_modes(%arg0 : tensor<1x2x4x4xf32>) -> tensor<1x2x4x4xf32> {
+  %0 = "onnx.SpaceToDepth"(%arg0) {blocksize = 2 : si64} : (tensor<1x2x4x4xf32>) -> tensor<1x8x2x2xf32>
+  %1 = "onnx.DepthToSpace"(%0) {blocksize = 2 : si64, mode = "CRD"} : (tensor<1x8x2x2xf32>) -> tensor<1x2x4x4xf32>
+  onnx.Return %1 : tensor<1x2x4x4xf32>
+
+  // CHECK-LABEL: func.func @test_keep_mismatched_space_depth_modes
+  // CHECK-DAG: [[S2D:%.+]] = "onnx.SpaceToDepth"(%arg0)
+  // CHECK-DAG: [[D2S:%.+]] = "onnx.DepthToSpace"([[S2D]])
+  // CHECK: onnx.Return [[D2S]] : tensor<1x2x4x4xf32>
 }
 
 // -----
@@ -4181,4 +4194,68 @@ func.func @test_concat_all_empty_collapses(%arg0: tensor<0x4xf32>, %arg1: tensor
   onnx.Return %0 : tensor<0x4xf32>
   // CHECK-NOT: onnx.Concat
   // CHECK: onnx.Return [[PARAM_1_]] : tensor<0x4xf32>
+}
+
+// -----
+
+// CHECK-LABEL: func.func @test_concat_same_operand_to_tile
+// CHECK-SAME:  ([[PARAM_0_:%.+]]: tensor<2x4xf32>)
+func.func @test_concat_same_operand_to_tile(%arg0: tensor<2x4xf32>) -> tensor<2x12xf32> {
+  %0 = "onnx.Concat"(%arg0, %arg0, %arg0) {axis = 1 : si64} : (tensor<2x4xf32>, tensor<2x4xf32>, tensor<2x4xf32>) -> tensor<2x12xf32>
+  onnx.Return %0 : tensor<2x12xf32>
+  // CHECK-NOT: onnx.Concat
+  // CHECK: [[VAR_0_:%.+]] = onnx.Constant dense<[1, 3]> : tensor<2xi64>
+  // CHECK: [[VAR_1_:%.+]] = "onnx.Tile"([[PARAM_0_]], [[VAR_0_]]) : (tensor<2x4xf32>, tensor<2xi64>) -> tensor<2x12xf32>
+  // CHECK: onnx.Return [[VAR_1_]] : tensor<2x12xf32>
+}
+
+// -----
+
+// CHECK-LABEL: func.func @test_concat_same_operand_to_tile_negative_axis
+// CHECK-SAME:  ([[PARAM_0_:%.+]]: tensor<2x3x4xf32>)
+func.func @test_concat_same_operand_to_tile_negative_axis(%arg0: tensor<2x3x4xf32>) -> tensor<4x3x4xf32> {
+  %0 = "onnx.Concat"(%arg0, %arg0) {axis = -3 : si64} : (tensor<2x3x4xf32>, tensor<2x3x4xf32>) -> tensor<4x3x4xf32>
+  onnx.Return %0 : tensor<4x3x4xf32>
+  // CHECK-NOT: onnx.Concat
+  // CHECK: [[VAR_0_:%.+]] = onnx.Constant dense<[2, 1, 1]> : tensor<3xi64>
+  // CHECK: [[VAR_1_:%.+]] = "onnx.Tile"([[PARAM_0_]], [[VAR_0_]]) : (tensor<2x3x4xf32>, tensor<3xi64>) -> tensor<4x3x4xf32>
+  // CHECK: onnx.Return [[VAR_1_]] : tensor<4x3x4xf32>
+}
+
+// -----
+
+// CHECK-LABEL: func.func @test_concat_same_operand_to_tile_dynamic_axis
+// CHECK-SAME:  ([[PARAM_0_:%.+]]: tensor<?x4xf32>)
+func.func @test_concat_same_operand_to_tile_dynamic_axis(%arg0: tensor<?x4xf32>) -> tensor<?x4xf32> {
+  %0 = "onnx.Concat"(%arg0, %arg0) {axis = 0 : si64} : (tensor<?x4xf32>, tensor<?x4xf32>) -> tensor<?x4xf32>
+  onnx.Return %0 : tensor<?x4xf32>
+  // CHECK-NOT: onnx.Concat
+  // CHECK: [[VAR_0_:%.+]] = onnx.Constant dense<[2, 1]> : tensor<2xi64>
+  // CHECK: [[VAR_1_:%.+]] = "onnx.Tile"([[PARAM_0_]], [[VAR_0_]]) : (tensor<?x4xf32>, tensor<2xi64>) -> tensor<?x4xf32>
+  // CHECK: onnx.Return [[VAR_1_]] : tensor<?x4xf32>
+}
+
+// -----
+
+// Only a concat whose operands are all the same value is a tile.
+// CHECK-LABEL: func.func @test_concat_mixed_operands_unchanged
+// CHECK-SAME:  ([[PARAM_0_:%.+]]: tensor<2x4xf32>, [[PARAM_1_:%.+]]: tensor<2x4xf32>)
+func.func @test_concat_mixed_operands_unchanged(%arg0: tensor<2x4xf32>, %arg1: tensor<2x4xf32>) -> tensor<6x4xf32> {
+  %0 = "onnx.Concat"(%arg0, %arg1, %arg0) {axis = 0 : si64} : (tensor<2x4xf32>, tensor<2x4xf32>, tensor<2x4xf32>) -> tensor<6x4xf32>
+  onnx.Return %0 : tensor<6x4xf32>
+  // CHECK-NOT: onnx.Tile
+  // CHECK: [[VAR_0_:%.+]] = "onnx.Concat"([[PARAM_0_]], [[PARAM_1_]], [[PARAM_0_]]) {axis = 0 : si64} : (tensor<2x4xf32>, tensor<2x4xf32>, tensor<2x4xf32>) -> tensor<6x4xf32>
+  // CHECK: onnx.Return [[VAR_0_]] : tensor<6x4xf32>
+}
+
+// -----
+
+// Concats of dimension sizes stay concats for the shape patterns.
+// CHECK-LABEL: func.func @test_concat_same_dim_size_unchanged
+func.func @test_concat_same_dim_size_unchanged(%arg0: tensor<?x4xf32>) -> tensor<2xi64> {
+  %0 = "onnx.Dim"(%arg0) {axis = 0 : si64} : (tensor<?x4xf32>) -> tensor<1xi64>
+  %1 = "onnx.Concat"(%0, %0) {axis = 0 : si64} : (tensor<1xi64>, tensor<1xi64>) -> tensor<2xi64>
+  onnx.Return %1 : tensor<2xi64>
+  // CHECK-NOT: onnx.Tile
+  // CHECK: "onnx.Concat"
 }

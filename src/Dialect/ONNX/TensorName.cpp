@@ -343,10 +343,21 @@ TensorName::TensorName(Value value) {
       if (auto strAttr = dyn_cast<StringAttr>(resultName))
         name = strAttr.getValue().str();
       else if (auto arrayAttr = dyn_cast<ArrayAttr>(resultName)) {
-        name = cast<StringAttr>(arrayAttr[0]).getValue().str();
-        for (size_t i = 1; i < arrayAttr.size(); i++) {
-          transforms.push_back(fromAttr(cast<ArrayAttr>(arrayAttr[i])));
+        if (arrayAttr.empty())
+          return;
+        auto nameAttr = dyn_cast<StringAttr>(arrayAttr[0]);
+        if (!nameAttr)
+          return;
+        SmallVector<std::unique_ptr<Transform>> decodedTransforms;
+        for (Attribute entry : arrayAttr.getValue().drop_front()) {
+          auto record = dyn_cast<ArrayAttr>(entry);
+          auto transform = record ? fromAttr(record) : nullptr;
+          if (!transform)
+            return;
+          decodedTransforms.push_back(std::move(transform));
         }
+        name = nameAttr.getValue().str();
+        transforms = std::move(decodedTransforms);
       }
     }
   } else if (auto blkArg = dyn_cast<BlockArgument>(value)) {

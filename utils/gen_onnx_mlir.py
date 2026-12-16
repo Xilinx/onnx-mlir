@@ -282,7 +282,7 @@ version_dict = {
         "SoftmaxCrossEntropyLoss": [13],
         "Softplus": [22],
         "Softsign": [22],
-        "SpaceToDepth": [13],
+        "SpaceToDepth": [28],
         "Split": [18, 13, 11],
         "SplitToSequence": [24],
         "Sqrt": [13],
@@ -596,6 +596,9 @@ narrow_integer_data_types = [
 # Values are dicts of type_param -> extra allowed type strings:
 #   "*" applies to all type params, named keys (e.g. "T4") target one param.
 special_type_constraints = {
+    "Shrink": {
+        "T": ["tensor(bfloat16)"],
+    },
     "QLinearConv": {
         "*": ["tensor(uint16)"],
         "T4": ["tensor(int16)", "tensor(int8)"],
