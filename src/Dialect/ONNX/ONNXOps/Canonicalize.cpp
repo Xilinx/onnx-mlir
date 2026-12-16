@@ -6098,6 +6098,37 @@ struct CenteredVariancePattern : public OpRewritePattern<ONNXMaxOp> {
   }
 };
 
+static bool isOneHotValuesElementType(Type type) {
+  // float types must be at least 16 bits
+  if (auto floatType = dyn_cast<FloatType>(type))
+    return floatType.getWidth() >= 16;
+  // integer types must be at least 8 bits or boolean
+  if (auto integerType = dyn_cast<IntegerType>(type))
+    return integerType.getWidth() == 1 || integerType.getWidth() >= 8;
+  return true;
+}
+
+// Cast the two OneHot values instead of the expanded output tensor.
+struct CastOneHotPattern : public OpRewritePattern<ONNXCastOp> {
+  using OpRewritePattern<ONNXCastOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXCastOp castOp, PatternRewriter &rewriter) const override {
+    auto oneHotOp = castOp.getInput().getDefiningOp<ONNXOneHotOp>();
+    if (!oneHotOp || !oneHotOp->hasOneUse() ||
+        !isOneHotValuesElementType(castOp.getTo()))
+      return failure();
+
+    // Cast policies only affect float8 targets, which OneHot rejects.
+    OnnxBuilder create(rewriter, castOp.getLoc());
+    Value values = create.cast(oneHotOp.getValues(), castOp.getTo());
+    rewriter.replaceOpWithNewOp<ONNXOneHotOp>(castOp, castOp.getType(),
+        oneHotOp.getIndices(), oneHotOp.getDepth(), values,
+        oneHotOp.getAxisAttr());
+    return success();
+  }
+};
+
 } // namespace
 
 // =============================================================================
@@ -6206,6 +6237,7 @@ void ONNXBitwiseNotOp::getCanonicalizationPatterns(
 void ONNXCastOp::getCanonicalizationPatterns(
     RewritePatternSet &result, MLIRContext *context) {
   result.insert<CastEliminationPattern>(context);
+  result.insert<CastOneHotPattern>(context);
   if (enableCastDataMovementPatterns) {
     result.insert<SwapCastConcatPattern>(context);
     result.insert<SwapCastSlicePattern>(context);
