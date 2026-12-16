@@ -395,28 +395,6 @@ struct ElementWiseBinaryOpImpl<ONNXMaxOp, T> {
   static T eval(T lhs, T rhs) { return std::max<T>(lhs, rhs); }
 };
 
-template <>
-struct ElementWiseBinaryOpImpl<ONNXModOp, int64_t, EnableNotBool<int64_t>> {
-  static int64_t eval(int64_t lhs, int64_t rhs) {
-    // The original calculation for mod
-    int64_t mod = lhs % rhs;
-    // Handle the case when one of the int values are negative
-    // If both int values are positive or multiples of each other, we can
-    // calculate as normal
-    if ((mod != 0) && ((lhs < 0) ^ (rhs < 0)))
-      return (mod + rhs);
-    return mod;
-  }
-};
-
-template <>
-struct ElementWiseBinaryOpImpl<ONNXModOp, double, EnableNotBool<double>> {
-  static double eval(double lhs, double rhs) {
-    // Rounding to match the results of the backend tests
-    return (std::floor(fmod(lhs, rhs) * 1000000000) / 1000000000);
-  }
-};
-
 template <typename T>
 struct ElementWiseBinaryOpImpl<ONNXEqualOp, T> {
   static bool eval(T lhs, T rhs) { return lhs == rhs; }
@@ -482,6 +460,64 @@ Value ConstPropElementwiseBinary(PatternRewriter &rewriter,
   ElementsAttr resultElements = elementsBuilder.combine(lhs, rhs, replacingType,
       elementwiseBinaryOpCombiner<ElementwiseBinaryOp>(operandsElemType));
   return createReplacingConstantOp(rewriter, replacingValue, resultElements);
+}
+
+// Called by the TableGen-generated ModConstPropPattern.
+[[maybe_unused]] bool canFoldMod(Value rhsValue) {
+  ElementsAttr rhs = getConstValueElements(rhsValue);
+  if (!isa<IntegerType>(rhs.getElementType()))
+    return true;
+  if (rhs.isSplat())
+    return !rhs.getSplatValue<APInt>().isZero();
+  return llvm::none_of(rhs.getValues<APInt>(),
+      [](const APInt &value) { return value.isZero(); });
+}
+
+template <bool truncate>
+WideNum modFloat(WideNum lhs, WideNum rhs) {
+  double divisor = rhs.dbl;
+  double remainder = std::fmod(lhs.dbl, divisor);
+  if constexpr (!truncate) {
+    if (remainder == 0.0)
+      remainder = std::copysign(0.0, divisor);
+    else if (!std::isnan(remainder) &&
+             std::signbit(remainder) != std::signbit(divisor))
+      remainder += divisor;
+  }
+  return WideNum::widen<BType::DOUBLE>(remainder);
+}
+
+template <bool truncate>
+WideNum modSigned(WideNum lhs, WideNum rhs) {
+  // A divisor of -1 always gives zero and avoids overflow for INT64_MIN.
+  int64_t divisor = rhs.i64;
+  int64_t remainder = divisor == -1 ? 0 : lhs.i64 % divisor;
+  if (!truncate && remainder != 0 && ((remainder < 0) != (divisor < 0)))
+    remainder += divisor;
+  return WideNum::widen<BType::INT64>(remainder);
+}
+
+Value constPropMod(
+    PatternRewriter &rewriter, Value result, Value lhsValue, Value rhsValue) {
+  auto op = cast<ONNXModOp>(result.getDefiningOp());
+  ElementsAttr lhs = getConstValueElements(lhsValue);
+  ElementsAttr rhs = getConstValueElements(rhsValue);
+  auto resultType = cast<ShapedType>(result.getType());
+  Type elementType = lhs.getElementType();
+  bool truncate = op.getFmod() == 1;
+  WideNum (*combine)(WideNum, WideNum);
+  if (isa<FloatType>(elementType))
+    combine = truncate ? modFloat<true> : modFloat<false>;
+  else if (elementType.isUnsignedInteger())
+    combine = [](WideNum a, WideNum b) {
+      return WideNum::widen<BType::UINT64>(a.u64 % b.u64);
+    };
+  else
+    combine = truncate ? modSigned<true> : modSigned<false>;
+
+  OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
+  return createReplacingConstantOp(
+      rewriter, result, elementsBuilder.combine(lhs, rhs, resultType, combine));
 }
 
 /// Do element-wise binary calculation of a variadic value and create an

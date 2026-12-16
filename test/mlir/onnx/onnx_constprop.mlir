@@ -1169,6 +1169,66 @@ func.func @test_modulo_float_mixed() -> tensor<1xf32> {
   // CHECK-NOT: {{.*}} = "onnx.Mod"{{.*}}
 }
 
+// -----
+
+func.func @test_modulo_int_truncation() -> tensor<4xi64> {
+  %a = onnx.Constant dense<[-5, 5, -9223372036854775808, -5]> : tensor<4xi64>
+  %b = onnx.Constant dense<[3, -3, -1, -3]> : tensor<4xi64>
+  %result = "onnx.Mod"(%a, %b) {fmod = 1 : si64} : (tensor<4xi64>, tensor<4xi64>) -> tensor<4xi64>
+  onnx.Return %result : tensor<4xi64>
+}
+// CHECK-LABEL: @test_modulo_int_truncation
+// CHECK: %[[RESULT:.*]] = onnx.Constant dense<[-2, 2, 0, -2]> : tensor<4xi64>
+// CHECK: onnx.Return %[[RESULT]]
+
+// -----
+
+func.func @test_modulo_uint64() -> tensor<ui64> {
+  %a = onnx.Constant dense<18446744073709551615> : tensor<ui64>
+  %b = onnx.Constant dense<7> : tensor<ui64>
+  %result = "onnx.Mod"(%a, %b) : (tensor<ui64>, tensor<ui64>) -> tensor<ui64>
+  onnx.Return %result : tensor<ui64>
+}
+// CHECK-LABEL: @test_modulo_uint64
+// CHECK: %[[RESULT:.*]] = onnx.Constant dense<1> : tensor<ui64>
+// CHECK: onnx.Return %[[RESULT]]
+
+// -----
+
+func.func @test_modulo_zero_integer_divisor() -> tensor<2xi64> {
+  %a = onnx.Constant dense<5> : tensor<2xi64>
+  %b = onnx.Constant dense<[2, 0]> : tensor<2xi64>
+  %result = "onnx.Mod"(%a, %b) : (tensor<2xi64>, tensor<2xi64>) -> tensor<2xi64>
+  onnx.Return %result : tensor<2xi64>
+}
+// CHECK-LABEL: @test_modulo_zero_integer_divisor
+// CHECK: %[[RESULT:.*]] = "onnx.Mod"(
+// CHECK: onnx.Return %[[RESULT]]
+
+// -----
+
+func.func @test_modulo_float_floor() -> tensor<6xf32> {
+  %a = onnx.Constant dense<[-5.0, 5.0, 0.0, -0.0, -1.0, 1.0]> : tensor<6xf32>
+  %b = onnx.Constant dense<[3.0, -3.0, -3.0, 3.0, 0x7F800000, 0x7F800000]> : tensor<6xf32>
+  %result = "onnx.Mod"(%a, %b) : (tensor<6xf32>, tensor<6xf32>) -> tensor<6xf32>
+  onnx.Return %result : tensor<6xf32>
+}
+// CHECK-LABEL: @test_modulo_float_floor
+// CHECK: %[[RESULT:.*]] = onnx.Constant dense<[1.000000e+00, -1.000000e+00, -0.000000e+00, 0.000000e+00, 0x7F800000, 1.000000e+00]> : tensor<6xf32>
+// CHECK: onnx.Return %[[RESULT]]
+
+// -----
+
+func.func @test_modulo_float_invalid_operands() -> tensor<3xf32> {
+  %a = onnx.Constant dense<[1.0, 0x7F800000, 0x7FC00000]> : tensor<3xf32>
+  %b = onnx.Constant dense<[-0.0, 1.0, 1.0]> : tensor<3xf32>
+  %result = "onnx.Mod"(%a, %b) : (tensor<3xf32>, tensor<3xf32>) -> tensor<3xf32>
+  onnx.Return %result : tensor<3xf32>
+}
+// CHECK-LABEL: @test_modulo_float_invalid_operands
+// CHECK: %[[RESULT:.*]] = onnx.Constant dense<{{\[}}0x{{[7F]FC00000}}, 0x{{[7F]FC00000}}, 0x{{[7F]FC00000}}{{\]}}> : tensor<3xf32>
+// CHECK: onnx.Return %[[RESULT]]
+
 //===----------------------------------------------------------------------===//
 /// Sqrt test
 
