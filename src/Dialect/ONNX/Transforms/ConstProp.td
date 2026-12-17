@@ -110,6 +110,10 @@ def IsConstOfOnes : Constraint<
   CPred<"isConstOf($_self, 1.0)">,
   "Value is an all-ones constant tensor">;
 
+def IsCumSumAxisInRange : Constraint<
+  CPred<"isCumSumAxisInRange($0, $1)">,
+  "CumSum axis is a constant within [-rank, rank-1]">;
+
 def IsNotScalar: Constraint<
   CPred<"!isScalarTensor($_self)">,
   "Value is not a scalar value">;
@@ -226,6 +230,9 @@ def CreateShapeOfConst :
 
 def CreateSinOfConst :
    NativeCodeCall<"ConstPropElementwiseUnary<mlir::ONNXSinOp>($_builder, $0, $1)">;
+
+def CreateSignOfConst :
+   NativeCodeCall<"ConstPropElementwiseUnary<mlir::ONNXSignOp>($_builder, $0, $1)">;
 
 def CreateSigmoidOfConst :
    NativeCodeCall<"ConstPropElementwiseUnary<mlir::ONNXSigmoidOp>($_builder, $0, $1)">;
@@ -360,6 +367,12 @@ def CreateNonZeroOfConst :
 
 def CreateResizeOfConst :
    NativeCodeCall<"ConstPropResize($_builder, $0, $1)">;
+
+def CreateGatherNDOfConst :
+    NativeCodeCall<"ConstPropGatherND($_builder, $0, $1, $2)">;
+
+def CreateCumSumOfConst :
+    NativeCodeCall<"ConstPropCumSum($_builder, $0, $1, $2, $3, $4)">;
 
 def CreateScatterNDOfConst :
     NativeCodeCall<"ConstPropScatterND($_builder, $0, $1, $2, $3)">;
@@ -648,6 +661,14 @@ def SigmoidConstProp : NamedPat<"SigmoidofConst",
     (ONNXSigmoidOp:$sigmoidOp $input),
     // To new_c
     (CreateSigmoidOfConst $sigmoidOp, $input),
+    [(IsFromDenseConstLike:$input), (HasStaticShape:$input), (IsIntOrFloatType:$input)]>;
+
+// Constant Propagation for Sign
+def SignConstProp : NamedPat<"SignofConst",
+    // From sign(c).
+    (ONNXSignOp:$signOp $input),
+    // To new_c
+    (CreateSignOfConst $signOp, $input),
     [(IsFromDenseConstLike:$input), (HasStaticShape:$input), (IsIntOrFloatType:$input)]>;
 
 // Constant Propagation for Reciprocal
@@ -1455,6 +1476,23 @@ def NonZeroOfConst : NamedPat<"NonZeroOfConst",
     (ONNXNonZeroOp:$nonZeroOp $input),
     (CreateNonZeroOfConst $nonZeroOp, $input),
     [(IsFromDenseConstLike:$input), (IsIntOrFloatType:$input)]>;
+
+//===----------------------------------------------------------------------===//
+// Patterns for GatherND and CumSum.
+//===----------------------------------------------------------------------===//
+
+def GatherNDOfConst : NamedPat<"GatherNDOfConst",
+    (ONNXGatherNDOp:$gatherNDOp $data, $indices, ConstantAttr<SI64Attr, "0">),
+    (CreateGatherNDOfConst $gatherNDOp, $data, $indices),
+    [(IsFromDenseConstLike:$data), (IsFromDenseConstLike:$indices),
+     (IsIntOrFloatType:$data), (HasStaticShape:$data)]>;
+
+def CumSumOfConst : NamedPat<"CumSumOfConst",
+    (ONNXCumSumOp:$cumSumOp $x, $axis, $exclusive, $reverse),
+    (CreateCumSumOfConst $cumSumOp, $x, $axis, $exclusive, $reverse),
+    [(IsFromDenseConstLike:$x), (IsFromDenseConstLike:$axis),
+     (IsIntOrFloatType:$x), (HasStaticShape:$x),
+     (IsCumSumAxisInRange $x, $axis)]>;
 
 //===----------------------------------------------------------------------===//
 // Patterns for ScatterND.
