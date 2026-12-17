@@ -899,15 +899,22 @@ public:
       return failure();
     }
 
+    if (!state.dstNode)
+      return rewriter.notifyMatchFailure(op, "dstNode not set");
+
     // STEP 5.6: Folding into the activation DQ rewrites its scale/zero point,
     // so if that DQ has other consumers (e.g. x in x * sigmoid(k * x)), they
     // would see the folded value too. Fold into a private clone instead.
     if (state.dstNode == state.dequantActivationOfBinOp.getOperation() &&
         !state.dequantActivationOfBinOp->hasOneUse()) {
       ONNXDequantizeLinearOp sharedDq = state.dequantActivationOfBinOp;
+      OpBuilder::InsertionGuard guard(rewriter);
       rewriter.setInsertionPoint(sharedDq);
       auto privateDq =
           cast<ONNXDequantizeLinearOp>(rewriter.clone(*sharedDq.getOperation()));
+      // The clone must not claim the shared DQ's tensor or node name.
+      privateDq->removeAttr("ResultNames");
+      privateDq->removeAttr("onnx_node_name");
       rewriter.modifyOpInPlace(op, [&] {
         op->replaceUsesOfWith(sharedDq.getResult(), privateDq.getResult());
       });
@@ -918,9 +925,6 @@ public:
     // STEP 6: Update initializer based on the binary op
     // Use the scale/zero-point Values already stored in state
     {
-      if (!state.dstNode)
-        return rewriter.notifyMatchFailure(op, "dstNode not set");
-
       if constexpr (std::is_same_v<BinOp, ONNXAddOp> ||
                     std::is_same_v<BinOp, ONNXSubOp>) {
         // Update zero-point (for Add/Sub)

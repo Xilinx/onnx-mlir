@@ -1018,8 +1018,10 @@ func.func @fold_mul_into_shared_dq_quickgelu(%arg0: tensor<1x8xf32>) -> tensor<1
 
 // CHECK-LABEL: func.func @fold_mul_into_shared_dq_quickgelu
 // CHECK-DAG:  %[[XS:.*]] = onnx.Constant dense<3.000000e-04> : tensor<f32>
+// The Mul constant folds into the clone's scale: 3e-4 * 255 * 6.67451e-3.
+// CHECK-DAG:  %[[KXS:.*]] = onnx.Constant dense<5.10600046E-4> : tensor<f32>
 // CHECK:      %[[XQ:.*]] = "onnx.QuantizeLinear"(%arg0, %[[XS]],
-// CHECK-DAG:  %[[SIGIN:.*]] = "onnx.DequantizeLinear"(%[[XQ]], %[[KXS:[^,]*]],
+// CHECK-DAG:  %[[SIGIN:.*]] = "onnx.DequantizeLinear"(%[[XQ]], %[[KXS]],
 // CHECK-DAG:  %[[X:.*]] = "onnx.DequantizeLinear"(%[[XQ]], %[[XS]],
 // CHECK:      "onnx.Sigmoid"(%[[SIGIN]])
 // CHECK:      "onnx.Mul"(%[[X]],
