@@ -154,6 +154,7 @@ dialect_op_version_map_[""]["Relu"] = {14};
 dialect_op_version_map_[""]["Reshape"] = {25};
 dialect_op_version_map_[""]["Resize"] = {19, 18, 13, 11, 10};
 dialect_op_version_map_[""]["ReverseSequence"] = {28};
+dialect_op_version_map_[""]["RMSNormalization"] = {23};
 dialect_op_version_map_[""]["RoiAlign"] = {22};
 dialect_op_version_map_[""]["RotaryEmbedding"] = {23};
 dialect_op_version_map_[""]["Round"] = {22};
@@ -535,6 +536,8 @@ import_handler_map_[""]["QLinearMatMul"] =
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXQLinearMatMulOp>;
 import_handler_map_[""]["QuantizeLinear"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXQuantizeLinearOp>;
+import_handler_map_[""]["RMSNormalization"] = 
+   &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXRMSNormalizationOp>;
 import_handler_map_[""]["RNN"] = 
    &onnx_mlir::detail::FrontendGenImpl::buildOperation<mlir::ONNXRNNOp>;
 import_handler_map_[""]["RandomNormal"] = 

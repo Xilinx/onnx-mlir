@@ -232,18 +232,31 @@ Value OnnxBuilder::qlinearMatMul(Type outputType, Value a, Value aScale,
       toTensor(yZeroPoint));
 }
 
-Value OnnxBuilder::RMSLayerNorm(Type outputType, Value input, Value scale,
-    Value bias, int64_t axis, FloatAttr epsilon) const {
-  IntegerAttr axisAttr = getSignedInt64Attr(axis);
-  IntegerAttr stashTypeAttr = getSignedInt64Attr(1);
-  Value noneVal = none();
-  Type noneType = noneVal.getType();
-  ONNXRMSLayerNormalizationOp RMSLayerNormOp =
-      createOpAndInferShapes<ONNXRMSLayerNormalizationOp>(
-          /*Y type*/ toTensor(outputType), /*std dev Type*/ noneType,
-          toTensor(input), toTensor(scale), toTensor(bias), axisAttr, epsilon,
-          stashTypeAttr);
-  return RMSLayerNormOp.getY();
+Value OnnxBuilder::rmsNorm(Type outputType, Value input, Value scale,
+    int64_t axis, FloatAttr epsilon) const {
+  return createOpAndInferShapes<ONNXRMSNormalizationOp>(toTensor(outputType),
+      toTensor(input), toTensor(scale), getSignedInt64Attr(axis), epsilon,
+      getSignedInt64Attr(1))
+      .getY();
+}
+
+Value OnnxBuilder::rms(Value input, int64_t axis, FloatAttr epsilon) const {
+  auto inputType = mlir::cast<RankedTensorType>(input.getType());
+  axis = getAxisInRange(axis, inputType.getRank());
+  SmallVector<int64_t> axes;
+  SmallVector<int64_t> reductionShape(inputType.getShape());
+  for (int64_t dim = axis; dim < inputType.getRank(); ++dim) {
+    axes.push_back(dim);
+    reductionShape[dim] = 1;
+  }
+  Type elementType = inputType.getElementType();
+  Value squared = mul(input, input);
+  Value mean = reduceMean(RankedTensorType::get(reductionShape, elementType),
+      squared, constantInt64(axes));
+  auto scalarType = RankedTensorType::get({}, elementType);
+  Value eps = constant(DenseElementsAttr::get(
+      scalarType, b().getFloatAttr(elementType, epsilon.getValueAsDouble())));
+  return sqrt(add(mean, eps));
 }
 
 Value OnnxBuilder::matmul(Type Y, Value A, Value B, bool useGemm) const {
