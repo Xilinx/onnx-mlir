@@ -110,6 +110,10 @@ def IsConstOfOnes : Constraint<
   CPred<"isConstOf($_self, 1.0)">,
   "Value is an all-ones constant tensor">;
 
+def IsCumSumAxisInRange : Constraint<
+  CPred<"isCumSumAxisInRange($0, $1)">,
+  "CumSum axis is a constant within [-rank, rank-1]">;
+
 def IsNotScalar: Constraint<
   CPred<"!isScalarTensor($_self)">,
   "Value is not a scalar value">;
@@ -1487,7 +1491,8 @@ def CumSumOfConst : NamedPat<"CumSumOfConst",
     (ONNXCumSumOp:$cumSumOp $x, $axis, $exclusive, $reverse),
     (CreateCumSumOfConst $cumSumOp, $x, $axis, $exclusive, $reverse),
     [(IsFromDenseConstLike:$x), (IsFromDenseConstLike:$axis),
-     (IsIntOrFloatType:$x), (HasStaticShape:$x)]>;
+     (IsIntOrFloatType:$x), (HasStaticShape:$x),
+     (IsCumSumAxisInRange $x, $axis)]>;
 
 //===----------------------------------------------------------------------===//
 // Patterns for ScatterND.

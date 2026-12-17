@@ -1200,7 +1200,7 @@ ElementsAttr ElementsAttrBuilder::gatherND(
         castArrayRef<int64_t, WideNum>(indicesWideNums.get());
     SmallVector<int64_t, 4> inputStrides = getDefaultStrides(inputShape);
     int64_t sliceSize = ShapedType::getNumElements(sliceShape);
-    int64_t numSlices = indicesNd == 0 ? 1 : indicesArray.size() / indicesNd;
+    int64_t numSlices = ShapedType::getNumElements(indicesShape.drop_back());
     for (int64_t i = 0; i < numSlices; ++i) {
       int64_t pos = 0;
       for (int64_t d = 0; d < indicesNd; ++d) {

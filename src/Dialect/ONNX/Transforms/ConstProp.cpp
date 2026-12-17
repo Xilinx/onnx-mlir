@@ -311,6 +311,19 @@ WideNum getScalarNum(Value constValue) {
   }
 }
 
+// Checks that the CumSum axis is an integer scalar constant that is within
+// [-rank, rank-1] of x, so that the fold declines on malformed models.
+bool isCumSumAxisInRange(Value x, Value axis) {
+  auto xType = dyn_cast<RankedTensorType>(x.getType());
+  ElementsAttr axisElements = getConstValueElements(axis);
+  if (!xType || !axisElements.getElementType().isInteger() ||
+      axisElements.getNumElements() != 1)
+    return false;
+  int64_t rank = xType.getRank();
+  int64_t axisVal = getScalarNum(axis).i64;
+  return axisVal >= -rank && axisVal < rank;
+}
+
 ElementsAttr ConstPropReshapeImpl(PatternRewriter &rewriter,
     Value replacingValue, Value constValue, ArrayRef<int64_t> reshapedShape) {
   ElementsAttr constElements = getConstValueElements(constValue);
