@@ -913,7 +913,7 @@ static std::optional<ONNXAxisFieldConfig> getAxisAttrConfig(Operation *op) {
       name == "onnx.DequantizeLinear" || name == "onnx.Gather" ||
       name == "onnx.GatherElements" || name == "onnx.Hardmax" ||
       name == "onnx.LayerNormalization" || name == "onnx.LogSoftmax" ||
-      name == "onnx.LpNormalization" || name == "onnx.RMSLayerNormalization" ||
+      name == "onnx.LpNormalization" || name == "onnx.RMSNormalization" ||
       name == "onnx.QuantizeLinear" || name == "onnx.Scatter" ||
       name == "onnx.ScatterElements" || name == "onnx.Softmax" ||
       name == "onnx.Split" || name == "onnx.SplitV11" ||
@@ -2267,4 +2267,20 @@ bool isElementAttrUninitializedDenseResource(ElementsAttr elementsAttr) {
   return denseResourceElementsAttr &&
          !denseResourceElementsAttr.getRawHandle().getBlob();
 }
+
+bool isUnidirectionallyBroadcastable(
+    ArrayRef<int64_t> sourceShape, ArrayRef<int64_t> targetShape) {
+  if (sourceShape.size() > targetShape.size())
+    return false;
+
+  for (auto [sourceDim, targetDim] :
+      llvm::zip_equal(sourceShape, targetShape.take_back(sourceShape.size()))) {
+    if (!ShapedType::isDynamic(sourceDim) &&
+        !ShapedType::isDynamic(targetDim) && sourceDim != 1 &&
+        sourceDim != targetDim)
+      return false;
+  }
+  return true;
+}
+
 } // namespace onnx_mlir

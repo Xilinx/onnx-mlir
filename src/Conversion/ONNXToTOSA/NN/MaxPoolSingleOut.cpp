@@ -4,7 +4,7 @@
 
 //===---------------- MaxPoolSingleOut.cpp - MaxPoolSingleOut Op-----------===//
 //
-// Copyright (c) 2022-2023 Advanced Micro Devices, Inc.
+// Copyright (c) 2022-2026 Advanced Micro Devices, Inc.
 //
 // =============================================================================
 //
@@ -70,7 +70,7 @@ public:
           maxpoolOp, "Could not create maxpool op.");
     }
 
-    rewriter.replaceOp(op, *newMaxpoolOp);
+    tosa::replaceOpPreservingResultNames(rewriter, op, *newMaxpoolOp);
     return success();
   }
 };

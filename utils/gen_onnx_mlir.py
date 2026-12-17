@@ -214,7 +214,7 @@ version_dict = {
         "MelWeightMatrix": [17],
         "Min": [13],
         "Mish": [22],
-        "Mod": [13],
+        "Mod": [28],
         "Mul": [14],
         "Multinomial": [22],
         "Neg": [13],
@@ -255,6 +255,7 @@ version_dict = {
         "Reshape": [25],
         "Resize": [19, 18, 13, 11, 10],
         "ReverseSequence": [28],
+        "RMSNormalization": [23],
         "RoiAlign": [22],
         "RotaryEmbedding": [23],
         "Round": [22],
@@ -282,7 +283,7 @@ version_dict = {
         "SoftmaxCrossEntropyLoss": [13],
         "Softplus": [22],
         "Softsign": [22],
-        "SpaceToDepth": [13],
+        "SpaceToDepth": [28],
         "Split": [18, 13, 11],
         "SplitToSequence": [24],
         "Sqrt": [13],
@@ -596,6 +597,9 @@ narrow_integer_data_types = [
 # Values are dicts of type_param -> extra allowed type strings:
 #   "*" applies to all type params, named keys (e.g. "T4") target one param.
 special_type_constraints = {
+    "Shrink": {
+        "T": ["tensor(bfloat16)"],
+    },
     "QLinearConv": {
         "*": ["tensor(uint16)"],
         "T4": ["tensor(int16)", "tensor(int8)"],
@@ -980,6 +984,7 @@ OpsWithVerifier = [
     "Reshape",
     "Resize",
     "ReverseSequence",
+    "RMSNormalization",
     "RoiAlign",
     "RotaryEmbedding",
     "ScatterElements",

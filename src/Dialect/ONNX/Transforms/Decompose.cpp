@@ -46,6 +46,7 @@
 
 #include "src/Compiler/CompilerOptions.hpp"
 #include "src/Dialect/ONNX/DialectBuilder.hpp"
+#include "src/Dialect/ONNX/ElementsAttr/BType.hpp"
 #include "src/Dialect/ONNX/ElementsAttr/DisposableElementsAttr.hpp"
 #include "src/Dialect/ONNX/ElementsAttr/ElementsAttrHelper.hpp"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
@@ -2609,6 +2610,44 @@ struct DecomposeHardSwishPattern : public OpRewritePattern<ONNXHardSwishOp> {
   }
 };
 
+// Selu(x) = gamma * Where(x > 0, x, alpha * (Exp(x) - 1)).
+struct DecomposeSeluPattern : public OpRewritePattern<ONNXSeluOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXSeluOp seluOp, PatternRewriter &rewriter) const final {
+    auto inputType = dyn_cast<ShapedType>(seluOp.getX().getType());
+    if (!inputType || !isa<FloatType>(inputType.getElementType()))
+      return rewriter.notifyMatchFailure(
+          seluOp, "expected a floating-point tensor");
+
+    Location loc = seluOp.getLoc();
+    Type outputType = seluOp.getType();
+    Value input = seluOp.getX();
+    auto scalarType = RankedTensorType::get({}, inputType.getElementType());
+    onnx_mlir::OnnxBuilder create(rewriter, loc);
+    auto constant = [&](double value) {
+      return create.constant(DenseElementsAttr::get(
+          scalarType, FloatAttr::get(inputType.getElementType(), value)));
+    };
+    Value zero = constant(0.0);
+    Value one = constant(1.0);
+    Value alpha = constant(seluOp.getAlpha().convertToDouble());
+    Value gamma = constant(seluOp.getGamma().convertToDouble());
+    Value exponential = ONNXExpOp::create(rewriter, loc, outputType, input);
+    Value shifted =
+        ONNXSubOp::create(rewriter, loc, outputType, exponential, one);
+    Value negative =
+        ONNXMulOp::create(rewriter, loc, outputType, alpha, shifted);
+    Type conditionType = inputType.clone(rewriter.getI1Type());
+    Value positive =
+        ONNXGreaterOp::create(rewriter, loc, conditionType, input, zero);
+    Value selected = create.where(outputType, positive, input, negative);
+    rewriter.replaceOpWithNewOp<ONNXMulOp>(seluOp, outputType, gamma, selected);
+    return success();
+  }
+};
+
 // Decompose a pad with negative padding size to slice + pad
 // Only supports static shapes
 struct DecomposeSlicePadPattern : public OpRewritePattern<ONNXPadOp> {
@@ -3782,29 +3821,16 @@ struct SimplifiedLayerNorm : public CustomOpToOnnxOps {
     using namespace onnx_mlir;
     Location loc = customOp.getLoc();
     const int64_t numIn = customOp.getNumOperands();
-    assert((numIn >= 1 && numIn <= 3) && "expects 1..3 inputs");
     const int64_t numOut = customOp.getNumResults();
-    assert((numOut >= 1 && numOut <= 3) && "expects 1..3 outputs");
-    // The onnxruntime version of RMSNorm/SimplifiedLayerNorm supports 1-3
-    // outputs, (output, mean, inv_std_var) The version in onnx and onnx-mlir
-    // only support output (and inv_std_var in case of onnx-mlir)
-    if (numOut > 1) {
-      if (!isa<NoneType>(customOp.getResultTypes()[1])) {
-        return rewriter.notifyMatchFailure(
-            customOp, "Use of mean not supported yet");
-      }
-    }
+    if (numIn < 2 || numIn > 3 || numOut < 1 || numOut > 3)
+      return rewriter.notifyMatchFailure(customOp, "unsupported arity");
+    if (numOut > 1 && !isa<NoneType>(customOp.getResultTypes()[1]))
+      return rewriter.notifyMatchFailure(
+          customOp, "mean output is unsupported");
 
-    MultiDialectBuilder<OnnxBuilder> create(rewriter, customOp->getLoc());
-
-    Value none = create.onnx.none();
-
+    MultiDialectBuilder<OnnxBuilder> create(rewriter, loc);
     Value input = customOp.getOperand(0);
     Value scale = customOp.getOperand(1);
-    Value bias = none; // layer-norm bias
-
-    if (numIn >= 3)
-      bias = customOp.getOperand(2);
 
     auto epsAttr = customOp->getAttrOfType<FloatAttr>("epsilon");
     if (!epsAttr)
@@ -3824,27 +3850,64 @@ struct SimplifiedLayerNorm : public CustomOpToOnnxOps {
           rewriter.getIntegerAttr(si64Type, 1); // default stash_type
     }
 
-    SmallVector<Type, 2> resultTypes;
-    resultTypes.push_back(customOp->getResultTypes()[0]);
-    resultTypes.push_back(
-        numOut > 2 ? customOp->getResultTypes()[2] : rewriter.getNoneType());
+    Type statsType = numOut > 2 ? customOp.getResultTypes()[2] : Type();
+    bool hasInverseRMS = statsType && !isa<NoneType>(statsType);
+    if (hasInverseRMS && !hasShapeAndRank(input))
+      return rewriter.notifyMatchFailure(
+          customOp, "inverse RMS output requires ranked input");
 
-    auto rms = ONNXRMSLayerNormalizationOp::create(rewriter, loc, resultTypes,
-        input, scale, bias, axisAttr, epsAttr, stashTypeAttr);
-
-    SmallVector<Value, 3> replace;
-    replace.push_back(rms.getResult(0));
-    if (numOut > 1)
-      replace.push_back(none);
-    if (numOut > 2)
-      replace.push_back(rms.getResult(1));
-
-    SmallVector<Value, 4> toCheck(replace.begin(), replace.end());
-    toCheck.push_back(none);
-
-    if (failed(verifyOpsErasingOnError(toCheck, rewriter))) {
-      return rewriter.notifyMatchFailure(customOp, "Failed verification");
+    Type outputType = customOp.getResultTypes()[0];
+    Value bias = numIn == 3 ? customOp.getOperand(2) : Value();
+    bool hasBias = bias && !isNoneValue(bias);
+    if (hasBias) {
+      auto biasType = dyn_cast<ShapedType>(bias.getType());
+      auto resultType = dyn_cast<ShapedType>(outputType);
+      if (biasType && biasType.hasRank() && resultType &&
+          resultType.hasRank() &&
+          !isUnidirectionallyBroadcastable(
+              biasType.getShape(), resultType.getShape()))
+        return rewriter.notifyMatchFailure(
+            customOp, "bias must broadcast to the result shape");
     }
+
+    auto rms = ONNXRMSNormalizationOp::create(rewriter, loc, outputType, input,
+        scale, axisAttr, epsAttr, stashTypeAttr);
+    Value output = rms.getY();
+    Value biasedOutput;
+    if (hasBias)
+      biasedOutput = ONNXAddOp::create(rewriter, loc, outputType, output, bias)
+                         .getResult();
+
+    if (failed(verifyOpsErasingOnError({output, biasedOutput}, rewriter)))
+      return rewriter.notifyMatchFailure(customOp, "failed verification");
+
+    Value inverseRMS;
+    if (hasInverseRMS) {
+      rewriter.setInsertionPoint(rms);
+      Type stashType = mlirTypeOfBType(
+          btypeOfOnnxDataType(rms.getStashType()), rewriter.getContext());
+      Type inputElementType =
+          cast<ShapedType>(input.getType()).getElementType();
+      Value stashedInput =
+          create.onnx.castToNewTensorElementType(input, stashType);
+      Value denominator =
+          create.onnx.rms(stashedInput, rms.getAxis(), rms.getEpsilonAttr());
+      Value normalized = create.onnx.castToNewTensorElementType(
+          create.onnx.div(stashedInput, denominator), inputElementType);
+      output = ONNXMulOp::create(rewriter, loc, outputType, normalized, scale)
+                   .getResult();
+      inverseRMS = create.onnx.castToNewTensorElementType(
+          create.onnx.reciprocal(denominator),
+          cast<ShapedType>(statsType).getElementType());
+      rewriter.replaceOp(rms, output);
+      rewriter.setInsertionPoint(customOp);
+    }
+
+    SmallVector<Value, 3> replace{biasedOutput ? biasedOutput : output};
+    if (numOut > 1)
+      replace.push_back(create.onnx.none());
+    if (numOut > 2)
+      replace.push_back(inverseRMS ? inverseRMS : create.onnx.none());
 
     rewriter.replaceOp(customOp, replace);
     return success();
@@ -5989,6 +6052,54 @@ struct DecomposeDepthToSpacePattern
   }
 };
 
+struct DecomposeSpaceToDepthPattern
+    : public OpRewritePattern<ONNXSpaceToDepthOp> {
+  using OpRewritePattern<ONNXSpaceToDepthOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXSpaceToDepthOp op, PatternRewriter &rewriter) const final {
+    const Value input = op.getInput();
+    const auto inputType = mlir::dyn_cast<RankedTensorType>(input.getType());
+    const auto outputType =
+        mlir::dyn_cast<RankedTensorType>(op.getResult().getType());
+    if (!inputType || !inputType.hasStaticShape() || !outputType ||
+        !outputType.hasStaticShape())
+      return rewriter.notifyMatchFailure(
+          op, "expected static input and output");
+    if (onnx_mlir::hasQuantizedOperandsOrResults(op.getOperation()))
+      return rewriter.notifyMatchFailure(
+          op, "unsupported quantized element type");
+
+    const StringRef mode = op.getMode();
+    assert((mode == "DCR" || mode == "CRD") && "invalid SpaceToDepth mode");
+
+    const int64_t bs = op.getBlocksize();
+    const int64_t blockArea = bs * bs;
+
+    assert(inputType.getRank() == 4 && "expected rank-four input");
+    const ArrayRef<int64_t> dims = inputType.getShape();
+    const int64_t n = dims[0];
+    const int64_t c = dims[1];
+    const int64_t h = dims[2];
+    const int64_t w = dims[3];
+
+    const int64_t outC = c * blockArea;
+    const int64_t outH = h / bs;
+    const int64_t outW = w / bs;
+    const SmallVector<int64_t, 6> splitShape{n, c, outH, bs, outW, bs};
+    const SmallVector<int64_t, 4> outputShape{n, outC, outH, outW};
+    const SmallVector<int64_t, 6> perm =
+        mode == "DCR" ? SmallVector<int64_t, 6>{0, 3, 5, 1, 2, 4}
+                      : SmallVector<int64_t, 6>{0, 1, 3, 5, 2, 4};
+    onnx_mlir::OnnxBuilder create(rewriter, op.getLoc());
+    const Value split = create.reshape(input, splitShape);
+    const Value transposed = create.transposeInt64(split, perm);
+    const Value result = create.reshape(transposed, outputShape);
+    rewriter.replaceOp(op, result);
+    return success();
+  }
+};
+
 // =============================================================================
 // Decompose InstanceNormalization to LayerNormalization
 // =============================================================================
@@ -6452,7 +6563,11 @@ void DecomposeONNXToONNXPass::runOnOperation() {
       /*disableGenericDecompositions=*/false, enableGatherToSlice,
       enableHardSwishDecompose, enableDepthToSpaceDecompose,
       enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
-      enableLstmDecompose, /*lstmDecompositionPredicate=*/{});
+      enableLstmDecompose, /*lstmDecompositionPredicate=*/{},
+      enableSeluDecompose);
+
+  if (enableSpaceToDepthDecompose)
+    onnx_mlir::populateDecomposeSpaceToDepthPattern(patterns);
 
 #ifdef ONNX_MLIR_ENABLE_STABLEHLO
   if (this->target == "stablehlo") {
@@ -6524,7 +6639,8 @@ void onnx_mlir::getDecomposeONNXToONNXPatterns(
     bool enableHardSwishDecompose, bool enableDepthToSpaceDecompose,
     bool enableGQAUint16CacheSlotRewrite, bool enableConvTransposeToResize,
     bool enableLstmDecompose,
-    LSTMDecompositionPredicate lstmDecompositionPredicate) {
+    LSTMDecompositionPredicate lstmDecompositionPredicate,
+    bool enableSeluDecompose) {
   MLIRContext *context = patterns.getContext();
   if (!disableGenericDecompositions) {
     populateWithGenerated(patterns);
@@ -6555,6 +6671,8 @@ void onnx_mlir::getDecomposeONNXToONNXPatterns(
     patterns.insert<onnx_mlir::DecomposeEinsumPattern>(context);
   if (enableConcatFuse)
     patterns.insert<ConcatFusePattern>(context);
+  if (enableSeluDecompose)
+    patterns.insert<DecomposeSeluPattern>(context);
   if (enableHardSwishDecompose)
     patterns.insert<DecomposeHardSwishPattern>(context);
   if (!disableGenericDecompositions) {
@@ -6619,6 +6737,11 @@ void onnx_mlir::getDecomposeONNXToONNXPatterns(
 void onnx_mlir::populateDecomposeDepthToSpacePattern(
     mlir::RewritePatternSet &patterns, mlir::PatternBenefit benefit) {
   patterns.insert<DecomposeDepthToSpacePattern>(patterns.getContext(), benefit);
+}
+
+void onnx_mlir::populateDecomposeSpaceToDepthPattern(
+    mlir::RewritePatternSet &patterns, mlir::PatternBenefit benefit) {
+  patterns.insert<DecomposeSpaceToDepthPattern>(patterns.getContext(), benefit);
 }
 
 void onnx_mlir::populateConvTransposeToConvDepthToSpacePatterns(

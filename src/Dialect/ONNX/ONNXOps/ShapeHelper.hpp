@@ -313,7 +313,10 @@ struct ONNXLNOpShapeHelper : public ONNXBroadcastOpShapeHelper {
 
 // clang-format off
 using ONNXLayerNormalizationOpShapeHelper = ONNXLNOpShapeHelper<mlir::ONNXLayerNormalizationOp>;
-using ONNXRMSLayerNormalizationOpShapeHelper = ONNXLNOpShapeHelper<mlir::ONNXRMSLayerNormalizationOp>;
+struct ONNXRMSNormalizationOpShapeHelper : public ONNXOpShapeHelper {
+  using ONNXOpShapeHelper::ONNXOpShapeHelper;
+  mlir::LogicalResult computeShape() final;
+};
 // clang-format on
 
 //===----------------------------------------------------------------------===//

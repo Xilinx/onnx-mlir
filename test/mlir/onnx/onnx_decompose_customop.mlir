@@ -460,8 +460,7 @@ func.func @simplified_layernorm_basic(%input: tensor<2x4x8xf32>, %scale: tensor<
   onnx.Return %r : tensor<2x4x8xf32>
 // CHECK-LABEL:  func.func @simplified_layernorm_basic
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<8xf32>) -> tensor<2x4x8xf32> {
-// CHECK:           [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[PARAM_0_]], [[PARAM_1_]], [[VAR_0_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, none) -> (tensor<2x4x8xf32>, none)
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.RMSNormalization"([[PARAM_0_]], [[PARAM_1_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
 // CHECK:           onnx.Return [[VAR_Y_]] : tensor<2x4x8xf32>
 }
 
@@ -472,8 +471,7 @@ func.func @simplified_layernorm_no_attrs(%input: tensor<2x4x8xf32>, %scale: tens
   onnx.Return %r : tensor<2x4x8xf32>
 // CHECK-LABEL:  func.func @simplified_layernorm_no_attrs
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<8xf32>) -> tensor<2x4x8xf32> {
-// CHECK:           [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[PARAM_0_]], [[PARAM_1_]], [[VAR_0_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, none) -> (tensor<2x4x8xf32>, none)
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.RMSNormalization"([[PARAM_0_]], [[PARAM_1_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
 // CHECK:           onnx.Return [[VAR_Y_]] : tensor<2x4x8xf32>
 }
 
@@ -487,9 +485,33 @@ func.func @simplified_layernorm_bias(%input: tensor<2x4x8xf32>, %scale: tensor<8
   onnx.Return %r : tensor<2x4x8xf32>
 // CHECK-LABEL:  func.func @simplified_layernorm_bias
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<8xf32>, [[PARAM_2_:%.+]]: tensor<8xf32>) -> tensor<2x4x8xf32> {
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[PARAM_0_]], [[PARAM_1_]], [[PARAM_2_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, tensor<8xf32>) -> (tensor<2x4x8xf32>, none)
-// CHECK:           onnx.Return [[VAR_Y_]] : tensor<2x4x8xf32>
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.RMSNormalization"([[PARAM_0_]], [[PARAM_1_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
+// CHECK:           [[BIASED:%.+]] = "onnx.Add"([[VAR_Y_]], [[PARAM_2_]])
+// CHECK:           onnx.Return [[BIASED]] : tensor<2x4x8xf32>
 }
+
+
+// -----
+
+func.func @simplified_layernorm_bias_expands_rank(%input: tensor<2x4x8xf32>, %scale: tensor<8xf32>, %bias: tensor<1x2x4x8xf32>) -> tensor<2x4x8xf32> {
+  %r = "onnx.Custom"(%input, %scale, %bias) {domain_name = "", function_name = "SimplifiedLayerNormalization"} : (tensor<2x4x8xf32>, tensor<8xf32>, tensor<1x2x4x8xf32>) -> tensor<2x4x8xf32>
+  onnx.Return %r : tensor<2x4x8xf32>
+}
+// CHECK-LABEL: func.func @simplified_layernorm_bias_expands_rank
+// CHECK-NOT: "onnx.Add"
+// CHECK: [[RESULT:%.+]] = "onnx.Custom"
+// CHECK-NEXT: onnx.Return [[RESULT]]
+
+// -----
+
+func.func @simplified_layernorm_bias_expands_dimension(%input: tensor<2x1x8xf32>, %scale: tensor<8xf32>, %bias: tensor<4x8xf32>) -> tensor<2x1x8xf32> {
+  %r = "onnx.Custom"(%input, %scale, %bias) {domain_name = "", function_name = "SimplifiedLayerNormalization"} : (tensor<2x1x8xf32>, tensor<8xf32>, tensor<4x8xf32>) -> tensor<2x1x8xf32>
+  onnx.Return %r : tensor<2x1x8xf32>
+}
+// CHECK-LABEL: func.func @simplified_layernorm_bias_expands_dimension
+// CHECK-NOT: "onnx.Add"
+// CHECK: [[RESULT:%.+]] = "onnx.Custom"
+// CHECK-NEXT: onnx.Return [[RESULT]]
 
 
 // -----
@@ -512,10 +534,17 @@ func.func @simplified_layernorm_three_outputs_mean_unused(%input: tensor<2x4x8xf
   %r0, %r1, %r2 = "onnx.Custom"(%input, %scale) {domain_name = "", function_name = "SimplifiedLayerNormalization", epsilon = 1.000000e-05 : f32, axis = -1 : si64, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>) -> (tensor<2x4x8xf32>, none, tensor<2x4x1xf32>)
   onnx.Return %r0, %r2 : tensor<2x4x8xf32>, tensor<2x4x1xf32>
 // CHECK-LABEL:  func.func @simplified_layernorm_three_outputs_mean_unused
-// CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<8xf32>) -> (tensor<2x4x8xf32>, tensor<2x4x1xf32>) {
-// CHECK:           [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[PARAM_0_]], [[PARAM_1_]], [[VAR_0_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, none) -> (tensor<2x4x8xf32>, tensor<2x4x1xf32>)
-// CHECK:           onnx.Return [[VAR_Y_]], [[VAR_InvStdDev_]] : tensor<2x4x8xf32>, tensor<2x4x1xf32>
+// CHECK-SAME:   ([[INPUT:%.+]]: tensor<2x4x8xf32>, [[SCALE:%.+]]: tensor<8xf32>) -> (tensor<2x4x8xf32>, tensor<2x4x1xf32>) {
+// CHECK-DAG:       [[EPSILON:%.+]] = onnx.Constant dense<9.99999974E-6> : tensor<f32>
+// CHECK-DAG:       [[AXES:%.+]] = onnx.Constant dense<2> : tensor<1xi64>
+// CHECK:           [[SQUARED:%.+]] = "onnx.Mul"([[INPUT]], [[INPUT]])
+// CHECK:           [[MEAN_SQUARE:%.+]] = "onnx.ReduceMean"([[SQUARED]], [[AXES]]) {keepdims = 1 : si64
+// CHECK:           [[ADJUSTED:%.+]] = "onnx.Add"([[MEAN_SQUARE]], [[EPSILON]])
+// CHECK:           [[RMS:%.+]] = "onnx.Sqrt"([[ADJUSTED]])
+// CHECK:           [[NORMALIZED:%.+]] = "onnx.Div"([[INPUT]], [[RMS]])
+// CHECK:           [[OUTPUT:%.+]] = "onnx.Mul"([[NORMALIZED]], [[SCALE]])
+// CHECK:           [[INVERSE_RMS:%.+]] = "onnx.Reciprocal"([[RMS]])
+// CHECK:           onnx.Return [[OUTPUT]], [[INVERSE_RMS]] : tensor<2x4x8xf32>, tensor<2x4x1xf32>
 }
 
 
@@ -539,9 +568,8 @@ func.func @skip_simplified_layernorm_basic_no_attr(%input: tensor<2x4x8xf32>, %s
   onnx.Return %r : tensor<2x4x8xf32>
 // CHECK-LABEL:  func.func @skip_simplified_layernorm_basic_no_attr
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<2x4x8xf32>, [[PARAM_2_:%.+]]: tensor<8xf32>) -> tensor<2x4x8xf32> {
-// CHECK-DAG:       [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
 // CHECK-DAG:       [[VAR_1_:%.+]] = "onnx.Add"([[PARAM_0_]], [[PARAM_1_]]) : (tensor<2x4x8xf32>, tensor<2x4x8xf32>) -> tensor<2x4x8xf32>
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[VAR_1_]], [[PARAM_2_]], [[VAR_0_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, none) -> (tensor<2x4x8xf32>, none)
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.RMSNormalization"([[VAR_1_]], [[PARAM_2_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
 // CHECK:           onnx.Return [[VAR_Y_]] : tensor<2x4x8xf32>
 }
 
@@ -556,7 +584,7 @@ func.func @skip_simplified_layernorm_bias(%input: tensor<2x4x8xf32>, %skip: tens
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<2x4x8xf32>, [[PARAM_2_:%.+]]: tensor<8xf32>, [[PARAM_3_:%.+]]: tensor<8xf32>) -> tensor<2x4x8xf32> {
 // CHECK-DAG:       [[VAR_1_:%.+]] = "onnx.Add"([[PARAM_0_]], [[PARAM_1_]]) : (tensor<2x4x8xf32>, tensor<2x4x8xf32>) -> tensor<2x4x8xf32>
 // CHECK:           [[VAR_2_:%.+]] = "onnx.Add"([[VAR_1_]], [[PARAM_3_]]) : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[VAR_2_]], [[PARAM_2_]], [[VAR_0_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, none) -> (tensor<2x4x8xf32>, none)
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.RMSNormalization"([[VAR_2_]], [[PARAM_2_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
 // CHECK:           onnx.Return [[VAR_Y_]] : tensor<2x4x8xf32>
 }
 
@@ -616,10 +644,17 @@ func.func @skip_simplified_layernorm_four_outputs_mean_unused(%input: tensor<2x4
   onnx.Return %r0, %r2, %r3 : tensor<2x4x8xf32>, tensor<2x4x1xf32>, tensor<2x4x8xf32>
 // CHECK-LABEL:  func.func @skip_simplified_layernorm_four_outputs_mean_unused
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<2x4x8xf32>, [[PARAM_2_:%.+]]: tensor<8xf32>, [[PARAM_3_:%.+]]: tensor<8xf32>) -> (tensor<2x4x8xf32>, tensor<2x4x1xf32>, tensor<2x4x8xf32>) {
-// CHECK-DAG:       [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
-// CHECK-DAG:       [[VAR_1_:%.+]] = "onnx.Add"([[PARAM_0_]], [[PARAM_1_]]) : (tensor<2x4x8xf32>, tensor<2x4x8xf32>) -> tensor<2x4x8xf32>
+// CHECK-DAG:       [[EPSILON:%.+]] = onnx.Constant dense<9.99999974E-6> : tensor<f32>
+// CHECK-DAG:       [[AXES:%.+]] = onnx.Constant dense<2> : tensor<1xi64>
+// CHECK:           [[VAR_1_:%.+]] = "onnx.Add"([[PARAM_0_]], [[PARAM_1_]]) : (tensor<2x4x8xf32>, tensor<2x4x8xf32>) -> tensor<2x4x8xf32>
 // CHECK:           [[VAR_2_:%.+]] = "onnx.Add"([[VAR_1_]], [[PARAM_3_]]) : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[VAR_2_]], [[PARAM_2_]], [[VAR_0_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, none) -> (tensor<2x4x8xf32>, tensor<2x4x1xf32>)
+// CHECK:           [[SQUARED:%.+]] = "onnx.Mul"([[VAR_2_]], [[VAR_2_]])
+// CHECK:           [[MEAN_SQUARE:%.+]] = "onnx.ReduceMean"([[SQUARED]], [[AXES]]) {keepdims = 1 : si64
+// CHECK:           [[ADJUSTED:%.+]] = "onnx.Add"([[MEAN_SQUARE]], [[EPSILON]])
+// CHECK:           [[RMS:%.+]] = "onnx.Sqrt"([[ADJUSTED]])
+// CHECK:           [[NORMALIZED:%.+]] = "onnx.Div"([[VAR_2_]], [[RMS]])
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.Mul"([[NORMALIZED]], [[PARAM_2_]])
+// CHECK:           [[VAR_InvStdDev_:%.+]] = "onnx.Reciprocal"([[RMS]])
 // CHECK:           onnx.Return [[VAR_Y_]], [[VAR_InvStdDev_]], [[VAR_2_]] : tensor<2x4x8xf32>, tensor<2x4x1xf32>, tensor<2x4x8xf32>
 }
 

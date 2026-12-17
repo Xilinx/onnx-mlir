@@ -754,5 +754,8 @@ bool isElementAttrUninitializedDenseResource(mlir::ElementsAttr elementsAttr);
 
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp.inc"
 
+bool isUnidirectionallyBroadcastable(
+    llvm::ArrayRef<int64_t> sourceShape, llvm::ArrayRef<int64_t> targetShape);
+
 } // namespace onnx_mlir
 #endif

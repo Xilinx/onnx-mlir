@@ -110,6 +110,10 @@ def IsConstOfOnes : Constraint<
   CPred<"isConstOf($_self, 1.0)">,
   "Value is an all-ones constant tensor">;
 
+def IsCumSumAxisInRange : Constraint<
+  CPred<"isCumSumAxisInRange($0, $1)">,
+  "CumSum axis is a constant within [-rank, rank-1]">;
+
 def IsNotScalar: Constraint<
   CPred<"!isScalarTensor($_self)">,
   "Value is not a scalar value">;
@@ -227,6 +231,9 @@ def CreateShapeOfConst :
 def CreateSinOfConst :
    NativeCodeCall<"ConstPropElementwiseUnary<mlir::ONNXSinOp>($_builder, $0, $1)">;
 
+def CreateSignOfConst :
+   NativeCodeCall<"ConstPropElementwiseUnary<mlir::ONNXSignOp>($_builder, $0, $1)">;
+
 def CreateSigmoidOfConst :
    NativeCodeCall<"ConstPropElementwiseUnary<mlir::ONNXSigmoidOp>($_builder, $0, $1)">;
 
@@ -285,7 +292,9 @@ def CreatePowOfTwoConst :
    NativeCodeCall<"ConstPropElementwiseBinary<mlir::ONNXPowOp>($_builder, $0, $1, $2)">;
 
 def CreateModOfTwoConst :
-   NativeCodeCall<"ConstPropElementwiseBinary<mlir::ONNXModOp>($_builder, $0, $1, $2)">;
+   NativeCodeCall<"constPropMod($_builder, $0, $1, $2)">;
+
+def CanFoldMod : Constraint<CPred<"canFoldMod($_self)">>;
 
 def CreateWhereOfThreeConst :
    NativeCodeCall<"ConstPropWhere($_builder, $0, $1, $2, $3)">;
@@ -359,12 +368,28 @@ def CreateNonZeroOfConst :
 def CreateResizeOfConst :
    NativeCodeCall<"ConstPropResize($_builder, $0, $1)">;
 
+def CreateGatherNDOfConst :
+    NativeCodeCall<"ConstPropGatherND($_builder, $0, $1, $2)">;
+
+def CreateCumSumOfConst :
+    NativeCodeCall<"ConstPropCumSum($_builder, $0, $1, $2, $3, $4)">;
+
 def CreateScatterNDOfConst :
     NativeCodeCall<"ConstPropScatterND($_builder, $0, $1, $2, $3)">;
 
 //===----------------------------------------------------------------------===//
 // Patterns to enable opportunities with elementwise ADD operations.
 //===----------------------------------------------------------------------===//
+
+// The associativity patterns for ADD and MUL are exact on real numbers only.
+// After --quant-types, every Add/Mul result with a quantized element type is
+// rounded and saturated to its own calibrated range, so the intermediate of a
+// chain is part of the semantics. A reassociation removes that intermediate
+// and creates a new one (x op y, or c1 op c2) whose element type the builder
+// takes from an operand, i.e. a range calibrated for a different value, which
+// can saturate. These patterns therefore require every matched value to have
+// an integer or float element type, as the distributive and folding patterns
+// do; chains with quantized element types are left unchanged.
 
 // Use associativity to add constants together.
 def AddConstAssociative1 : NamedPat<"AddConstAssociative1",
@@ -378,7 +403,8 @@ def AddConstAssociative1 : NamedPat<"AddConstAssociative1",
     (ONNXAddOp $c1, $c2)),
   [(IsDenseOrDeferredConstant:$c1),
    (IsDenseOrDeferredConstant:$c2),
-   (IsNotDenseOrDeferredConstant:$x), (HasOneUse:$lhs)]>;
+   (IsNotDenseOrDeferredConstant:$x), (HasOneUse:$lhs),
+   (IsIntOrFloatType:$x), (IsIntOrFloatType:$c1), (IsIntOrFloatType:$c2), (IsIntOrFloatType:$lhs)]>;
 
 // Do not apply this when both x and c are scalar since it is cheap to do.
 def AddConstAssociative2 : NamedPat<"AddConstAssociative2",
@@ -394,7 +420,8 @@ def AddConstAssociative2 : NamedPat<"AddConstAssociative2",
    (IsNotDenseOrDeferredConstant:$x),
    (OpIsUnlikelyToBeFusedWithBias:$x),
    (IsNotDenseOrDeferredConstant:$y), (HasOneUse:$lhs),
-   (IsNotScalar:$x), (IsNotScalar:$c)]>;
+   (IsNotScalar:$x), (IsNotScalar:$c),
+   (IsIntOrFloatType:$x), (IsIntOrFloatType:$y), (IsIntOrFloatType:$c), (IsIntOrFloatType:$lhs)]>;
 
 // Do not apply this when both y and c are scalar since it is cheap to do.
 def AddConstAssociative3 : NamedPat<"AddConstAssociative3",
@@ -410,7 +437,8 @@ def AddConstAssociative3 : NamedPat<"AddConstAssociative3",
    (IsNotDenseOrDeferredConstant:$x),
    (IsNotDenseOrDeferredConstant:$y),
    (OpIsUnlikelyToBeFusedWithBias:$y), (HasOneUse:$rhs),
-   (IsNotScalar:$y), (IsNotScalar:$c)]>;
+   (IsNotScalar:$y), (IsNotScalar:$c),
+   (IsIntOrFloatType:$x), (IsIntOrFloatType:$y), (IsIntOrFloatType:$c), (IsIntOrFloatType:$rhs)]>;
 
 def AddConstAssociative4NoFuse : NamedPat<"AddConstAssociative4NoFuse",
   // From add(add(x, c1), add(y, c2)), if both x and y are not likely to be fused with bias
@@ -426,7 +454,9 @@ def AddConstAssociative4NoFuse : NamedPat<"AddConstAssociative4NoFuse",
    (IsNotDenseOrDeferredConstant:$x),
    (IsNotDenseOrDeferredConstant:$y),
    (OpIsUnlikelyToBeFusedWithBias:$x), (OpIsUnlikelyToBeFusedWithBias:$y),
-   (HasOneUse:$lhs), (HasOneUse:$rhs)]>;
+   (HasOneUse:$lhs), (HasOneUse:$rhs),
+   (IsIntOrFloatType:$x), (IsIntOrFloatType:$y), (IsIntOrFloatType:$c1), (IsIntOrFloatType:$c2),
+   (IsIntOrFloatType:$lhs), (IsIntOrFloatType:$rhs)]>;
 
 def AddConstAssociative4LhsFuse : NamedPat<"AddConstAssociativeLhsFuse",
   // From add(add(x, c1), add(y, c2)), if x is likely to be fused with bias
@@ -443,7 +473,9 @@ def AddConstAssociative4LhsFuse : NamedPat<"AddConstAssociativeLhsFuse",
    (IsNotDenseOrDeferredConstant:$x),
    (IsNotDenseOrDeferredConstant:$y),
    (OpIsLikelyToBeFusedWithBias:$x),
-   (HasOneUse:$lhs), (HasOneUse:$rhs)]>;
+   (HasOneUse:$lhs), (HasOneUse:$rhs),
+   (IsIntOrFloatType:$x), (IsIntOrFloatType:$y), (IsIntOrFloatType:$c1), (IsIntOrFloatType:$c2),
+   (IsIntOrFloatType:$lhs), (IsIntOrFloatType:$rhs)]>;
 
 def AddConstAssociative4RhsFuse : NamedPat<"AddConstAssociativeRhsFuse",
   // From add(add(x, c1), add(y, c2)), if y is likely to be fused with bias and x is not
@@ -460,7 +492,9 @@ def AddConstAssociative4RhsFuse : NamedPat<"AddConstAssociativeRhsFuse",
    (IsNotDenseOrDeferredConstant:$x),
    (IsNotDenseOrDeferredConstant:$y),
    (OpIsUnlikelyToBeFusedWithBias:$x), (OpIsLikelyToBeFusedWithBias:$y),
-   (HasOneUse:$lhs), (HasOneUse:$rhs)]>;
+   (HasOneUse:$lhs), (HasOneUse:$rhs),
+   (IsIntOrFloatType:$x), (IsIntOrFloatType:$y), (IsIntOrFloatType:$c1), (IsIntOrFloatType:$c2),
+   (IsIntOrFloatType:$lhs), (IsIntOrFloatType:$rhs)]>;
 
 // Constant Propagation for Add
 def AddConstProp : NamedPat<"AddConstProp",
@@ -629,6 +663,14 @@ def SigmoidConstProp : NamedPat<"SigmoidofConst",
     (CreateSigmoidOfConst $sigmoidOp, $input),
     [(IsFromDenseConstLike:$input), (HasStaticShape:$input), (IsIntOrFloatType:$input)]>;
 
+// Constant Propagation for Sign
+def SignConstProp : NamedPat<"SignofConst",
+    // From sign(c).
+    (ONNXSignOp:$signOp $input),
+    // To new_c
+    (CreateSignOfConst $signOp, $input),
+    [(IsFromDenseConstLike:$input), (HasStaticShape:$input), (IsIntOrFloatType:$input)]>;
+
 // Constant Propagation for Reciprocal
 def ReciprocalConstProp : NamedPat<"ReciprocalofConst",
     // From 1/c.
@@ -723,7 +765,8 @@ def MulConstAssociative1 : NamedPat<"MulConstAssociative1",
     (ONNXMulOp $c1, $c2)),
   [(IsDenseOrDeferredConstant:$c1),
    (IsDenseOrDeferredConstant:$c2),
-   (IsNotDenseOrDeferredConstant:$x), (HasOneUse:$lhs)]>;
+   (IsNotDenseOrDeferredConstant:$x), (HasOneUse:$lhs),
+   (IsIntOrFloatType:$x), (IsIntOrFloatType:$c1), (IsIntOrFloatType:$c2), (IsIntOrFloatType:$lhs)]>;
 
 // Move constant coefficients outward when the data is not scalar.
 def MulConstAssociative2 : NamedPat<"MulConstAssociative2",
@@ -738,7 +781,8 @@ def MulConstAssociative2 : NamedPat<"MulConstAssociative2",
   [(IsDenseOrDeferredConstant:$c),
    (IsNotDenseOrDeferredConstant:$x),
    (IsNotDenseOrDeferredConstant:$y), (HasOneUse:$lhs),
-   (IsNotScalar:$x)]>;
+   (IsNotScalar:$x),
+   (IsIntOrFloatType:$x), (IsIntOrFloatType:$y), (IsIntOrFloatType:$c), (IsIntOrFloatType:$lhs)]>;
 
 // Move constant coefficients outward when the data is not scalar.
 def MulConstAssociative3 : NamedPat<"MulConstAssociative3",
@@ -753,7 +797,8 @@ def MulConstAssociative3 : NamedPat<"MulConstAssociative3",
   [(IsDenseOrDeferredConstant:$c),
    (IsNotDenseOrDeferredConstant:$x),
    (IsNotDenseOrDeferredConstant:$y), (HasOneUse:$rhs),
-   (IsNotScalar:$y)]>;
+   (IsNotScalar:$y),
+   (IsIntOrFloatType:$x), (IsIntOrFloatType:$y), (IsIntOrFloatType:$c), (IsIntOrFloatType:$rhs)]>;
 
 def MulConstAssociative4 : NamedPat<"MulConstAssociative4",
   // From mul(mul(x, c1), mul(y, c2)).
@@ -768,7 +813,9 @@ def MulConstAssociative4 : NamedPat<"MulConstAssociative4",
    (IsDenseOrDeferredConstant:$c2),
    (IsNotDenseOrDeferredConstant:$x),
    (IsNotDenseOrDeferredConstant:$y),
-   (HasOneUse:$lhs), (HasOneUse:$rhs)]>;
+   (HasOneUse:$lhs), (HasOneUse:$rhs),
+   (IsIntOrFloatType:$x), (IsIntOrFloatType:$y), (IsIntOrFloatType:$c1), (IsIntOrFloatType:$c2),
+   (IsIntOrFloatType:$lhs), (IsIntOrFloatType:$rhs)]>;
 
 // mul(add(x, b), a) -> add(mul(x, a), mul(a, b)).
 // mul(a, b) is folded to a single constant by MulConstProp.
@@ -1026,7 +1073,7 @@ def ModConstPropPattern : NamedPat<"ModConstPropPattern",
     (CreateModOfTwoConst  $modOp, $A, $B),
     [(IsFromDenseConstLike:$A), (IsFromDenseConstLike:$B),
     (IsIntOrFloatType:$A), (IsIntOrFloatType:$B),
-    (SatisfiesExpansionBound:$modOp), (HasStaticShape:$modOp)]>;
+    (SatisfiesExpansionBound:$modOp), (HasStaticShape:$modOp), (CanFoldMod:$B)]>;
 
 //===----------------------------------------------------------------------===//
 // Pattern for Clip.
@@ -1430,6 +1477,23 @@ def NonZeroOfConst : NamedPat<"NonZeroOfConst",
     (ONNXNonZeroOp:$nonZeroOp $input),
     (CreateNonZeroOfConst $nonZeroOp, $input),
     [(IsFromDenseConstLike:$input), (IsIntOrFloatType:$input)]>;
+
+//===----------------------------------------------------------------------===//
+// Patterns for GatherND and CumSum.
+//===----------------------------------------------------------------------===//
+
+def GatherNDOfConst : NamedPat<"GatherNDOfConst",
+    (ONNXGatherNDOp:$gatherNDOp $data, $indices, ConstantAttr<SI64Attr, "0">),
+    (CreateGatherNDOfConst $gatherNDOp, $data, $indices),
+    [(IsFromDenseConstLike:$data), (IsFromDenseConstLike:$indices),
+     (IsIntOrFloatType:$data), (HasStaticShape:$data)]>;
+
+def CumSumOfConst : NamedPat<"CumSumOfConst",
+    (ONNXCumSumOp:$cumSumOp $x, $axis, $exclusive, $reverse),
+    (CreateCumSumOfConst $cumSumOp, $x, $axis, $exclusive, $reverse),
+    [(IsFromDenseConstLike:$x), (IsFromDenseConstLike:$axis),
+     (IsIntOrFloatType:$x), (HasStaticShape:$x),
+     (IsCumSumAxisInRange $x, $axis)]>;
 
 //===----------------------------------------------------------------------===//
 // Patterns for ScatterND.
