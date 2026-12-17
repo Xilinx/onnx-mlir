@@ -108,7 +108,7 @@ std::optional<T> getScalarTensorValue(ONNXConstantOp constOp) {
         return static_cast<T>(FloatAttr::getValueAsDouble(first));
       }
     } else if (auto intType = mlir::dyn_cast<IntegerType>(elementType);
-               intType && intType.getWidth() >= 8) {
+        intType && intType.getWidth() >= 8) {
       if constexpr (std::is_integral_v<T>) {
         APInt first = *elementsAttr.getValues<APInt>().begin();
         if (!ElementsAttrBuilder::allEqual(
@@ -448,7 +448,7 @@ private:
       if (auto intermediateOp = dq1.getX().getDefiningOp()) {
         if (isValuePreservingOp(intermediateOp)) {
           if (auto constOp = intermediateOp->getOperand(0)
-                                 .getDefiningOp<ONNXConstantOp>()) {
+                  .getDefiningOp<ONNXConstantOp>()) {
             constantDqOp = dq1;
             state.dequantActivationOfBinOp = dq2;
             constantSourceOp = constOp;
@@ -459,7 +459,7 @@ private:
       if (auto intermediateOp = dq2.getX().getDefiningOp()) {
         if (isValuePreservingOp(intermediateOp)) {
           if (auto constOp = intermediateOp->getOperand(0)
-                                 .getDefiningOp<ONNXConstantOp>()) {
+                  .getDefiningOp<ONNXConstantOp>()) {
             constantDqOp = dq2;
             state.dequantActivationOfBinOp = dq1;
             constantSourceOp = constOp;
