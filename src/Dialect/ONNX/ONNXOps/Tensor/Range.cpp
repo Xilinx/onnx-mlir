@@ -17,6 +17,8 @@
 
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 
+#include <cmath>
+
 using namespace mlir;
 using namespace mlir::OpTrait::util;
 using namespace onnx_mlir;
@@ -31,19 +33,43 @@ template <>
 LogicalResult ONNXRangeOpShapeHelper::computeShape() {
   ONNXRangeOpAdaptor operandAdaptor(operands);
 
-  bool isFloat =
-      isa<FloatType>(getElementType(operandAdaptor.getStart().getType()));
+  Type elementType = getElementType(operandAdaptor.getStart().getType());
+  const int64_t stashType = cast<ONNXRangeOp>(op).getStashType();
+  // Follow the ONNX Range-27 reference implementation's choice of stash types
+  // for FP16 and BF16 inputs: FLOAT and DOUBLE. Use the existing Range
+  // calculation for other stash types, including UNDEFINED.
+  const bool usesStash = (elementType.isF16() || elementType.isBF16()) &&
+                         (stashType == onnx::TensorProto::FLOAT ||
+                             stashType == onnx::TensorProto::DOUBLE);
 
   // Calculate num = ceil((limit-start)/delta).
   IndexExpr num;
-  if (isFloat) {
+  if (isa<FloatType>(elementType)) {
     IndexExpr start =
         createIE->getFloatFromArrayAsNonAffine(operandAdaptor.getStart(), 0);
     IndexExpr limit =
         createIE->getFloatFromArrayAsNonAffine(operandAdaptor.getLimit(), 0);
     IndexExpr delta =
         createIE->getFloatFromArrayAsNonAffine(operandAdaptor.getDelta(), 0);
-    num = ((limit - start) / delta).ceil().convertToIndex();
+    if (usesStash) {
+      num = QuestionmarkIndexExpr(false);
+      if (start.isLiteral() && limit.isLiteral() && delta.isLiteral()) {
+        const double s = start.getFloatLiteral();
+        const double l = limit.getFloatLiteral();
+        const double d = delta.getFloatLiteral();
+        const double count = stashType == onnx::TensorProto::FLOAT
+                                 ? std::ceil((float(l) - float(s)) / float(d))
+                                 : std::ceil((l - s) / d);
+        // 2^63 is the first integer above INT64_MAX.
+        constexpr double int64UpperBound = 0x1p63;
+        if (std::isfinite(count) && count < int64UpperBound) {
+          const double nonnegativeCount = std::max(count, 0.0);
+          num = LitIE(static_cast<int64_t>(nonnegativeCount));
+        }
+      }
+    } else {
+      num = ((limit - start) / delta).ceil().convertToIndex();
+    }
   } else {
     IndexExpr start =
         createIE->getIntFromArrayAsDim(operandAdaptor.getStart(), 0);
