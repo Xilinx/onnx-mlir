@@ -2894,20 +2894,23 @@ struct SinkMatMulThroughConcatPattern : public OpRewritePattern<ONNXConcatOp> {
 
   LogicalResult matchAndRewrite(
       ONNXConcatOp concatOp, PatternRewriter &rewriter) const final {
-    if (concatOp.getNumOperands() < 2 ||
+    if (concatOp.getNumOperands() != 2 ||
         (concatOp.getAxis() != 0 && concatOp.getAxis() != -3))
-      return failure();
+      return rewriter.notifyMatchFailure(
+          concatOp, "expected two inputs and concat along batch axis");
 
     auto resultType = getStaticBatchType(concatOp.getResult());
     if (!resultType)
-      return failure();
+      return rewriter.notifyMatchFailure(
+          concatOp, "expected a static rank-3 result without quantization");
 
     SmallVector<Value> lhsInputs;
     SmallVector<Value> rhsInputs;
     for (Value input : concatOp.getOperands()) {
       auto matmul = input.getDefiningOp<ONNXMatMulOp>();
       if (!matmul || !input.hasOneUse())
-        return failure();
+        return rewriter.notifyMatchFailure(
+            concatOp, "expected each input to be a single-use MatMul result");
       lhsInputs.push_back(matmul.getA());
       rhsInputs.push_back(matmul.getB());
     }
@@ -2915,18 +2918,23 @@ struct SinkMatMulThroughConcatPattern : public OpRewritePattern<ONNXConcatOp> {
     auto lhsType = getStaticBatchType(lhsInputs.front());
     auto rhsType = getStaticBatchType(rhsInputs.front());
     if (!lhsType || !rhsType || lhsType.getDimSize(0) != rhsType.getDimSize(0))
-      return failure();
+      return rewriter.notifyMatchFailure(concatOp,
+          "expected static rank-3 MatMul operands without encoding or "
+          "quantization and with equal batch sizes");
 
     if (!llvm::all_of(
             lhsInputs, [&](Value v) { return v.getType() == lhsType; }) ||
         !llvm::all_of(
             rhsInputs, [&](Value v) { return v.getType() == rhsType; }))
-      return failure();
+      return rewriter.notifyMatchFailure(
+          concatOp, "expected matching types across all respective operands");
 
     int64_t batch = resultType.getDimSize(0);
     int64_t count = concatOp.getNumOperands();
     if (batch % count != 0 || batch / count != lhsType.getDimSize(0))
-      return failure();
+      return rewriter.notifyMatchFailure(concatOp,
+          "result batch size must equal the input batch size times "
+          "the number of inputs");
 
     OnnxBuilder onnx(rewriter, concatOp.getLoc());
     Value lhs = onnx.concat(lhsInputs, concatOp.getAxis());
@@ -2965,19 +2973,29 @@ struct SinkMatMulThroughAddPattern : public OpRewritePattern<ONNXAddOp> {
     auto rhs = addOp.getB().getDefiningOp<ONNXMatMulOp>();
     if (!lhs || !rhs || !lhs.getResult().hasOneUse() ||
         !rhs.getResult().hasOneUse())
-      return failure();
+      return rewriter.notifyMatchFailure(
+          addOp, "expected two single-use MatMul results");
+
+    // Preserve shared operands for distributive factoring instead of
+    // duplicating them in a concat.
+    if (lhs.getA() == rhs.getA() || lhs.getB() == rhs.getB())
+      return rewriter.notifyMatchFailure(addOp, "shared MatMul operands");
 
     auto resultType = getMatrixType(addOp.getResult());
     if (!resultType || lhs.getResult().getType() != resultType ||
         rhs.getResult().getType() != resultType)
-      return failure();
+      return rewriter.notifyMatchFailure(addOp,
+          "expected matching static floating-point result types of "
+          "rank at least two without encoding");
 
     auto a = getMatrixType(lhs.getA());
     auto b = getMatrixType(lhs.getB());
     auto c = getMatrixType(rhs.getA());
     auto d = getMatrixType(rhs.getB());
     if (!a || !b || !c || !d)
-      return failure();
+      return rewriter.notifyMatchFailure(addOp,
+          "expected static floating-point MatMul operands of rank at "
+          "least two without encoding");
 
     // Check that the operand types match the result type.
     int64_t rank = resultType.getRank();
@@ -2986,7 +3004,9 @@ struct SinkMatMulThroughAddPattern : public OpRewritePattern<ONNXAddOp> {
           type.getElementType() != resultType.getElementType() ||
           type.getShape().take_front(rank - 2) !=
               resultType.getShape().take_front(rank - 2))
-        return failure();
+        return rewriter.notifyMatchFailure(addOp,
+            "operand ranks, element types, and batch dimensions must "
+            "match the result");
     }
 
     int64_t m = resultType.getDimSize(rank - 2);
@@ -2995,7 +3015,9 @@ struct SinkMatMulThroughAddPattern : public OpRewritePattern<ONNXAddOp> {
         b.getDimSize(rank - 1) != n || d.getDimSize(rank - 1) != n ||
         a.getDimSize(rank - 1) != b.getDimSize(rank - 2) ||
         c.getDimSize(rank - 1) != d.getDimSize(rank - 2))
-      return failure();
+      return rewriter.notifyMatchFailure(addOp,
+          "expected compatible MatMul contraction dimensions and "
+          "result matrix dimensions");
 
     OnnxBuilder onnx(rewriter, addOp.getLoc());
     Value lhsConcat = onnx.concat({lhs.getA(), rhs.getA()}, rank - 1);

@@ -134,3 +134,75 @@ func.func @integer(%a: tensor<3x4xi32>, %b: tensor<4x5xi32>, %c: tensor<3x7xi32>
 // CHECK-NEXT: [[SUM:%[^ ]+]] = "onnx.Gemm"(%{{[^,]+}}, %{{[^,]+}}, [[CD]])
 // CHECK-NOT: "onnx.Concat"
 // CHECK: return [[SUM]]
+
+// -----
+
+func.func @shared_lhs(%a: tensor<3x4xf32>, %b: tensor<4x5xf32>, %d: tensor<4x5xf32>) -> tensor<3x5xf32> {
+  %ab = "onnx.MatMul"(%a, %b) : (tensor<3x4xf32>, tensor<4x5xf32>) -> tensor<3x5xf32>
+  %cd = "onnx.MatMul"(%a, %d) : (tensor<3x4xf32>, tensor<4x5xf32>) -> tensor<3x5xf32>
+  %sum = "onnx.Add"(%ab, %cd) : (tensor<3x5xf32>, tensor<3x5xf32>) -> tensor<3x5xf32>
+  return %sum : tensor<3x5xf32>
+}
+
+// CHECK-LABEL: func.func @shared_lhs(
+// CHECK-SAME: %[[A:[^:]+]]: {{.*}}, %[[B:[^:]+]]: {{.*}}, %[[OTHER:[^:]+]]:
+// CHECK-NOT: "onnx.Concat"
+// CHECK: [[CD:%[^ ]+]] = "onnx.MatMul"(%[[A]], %[[OTHER]])
+// CHECK-NEXT: [[SUM:%[^ ]+]] = "onnx.Gemm"(%[[A]], %[[B]], [[CD]])
+// CHECK-NOT: "onnx.Concat"
+// CHECK: return [[SUM]]
+
+// -----
+
+func.func @shared_rhs(%a: tensor<3x4xf32>, %b: tensor<4x5xf32>, %c: tensor<3x4xf32>) -> tensor<3x5xf32> {
+  %ab = "onnx.MatMul"(%a, %b) : (tensor<3x4xf32>, tensor<4x5xf32>) -> tensor<3x5xf32>
+  %cd = "onnx.MatMul"(%c, %b) : (tensor<3x4xf32>, tensor<4x5xf32>) -> tensor<3x5xf32>
+  %sum = "onnx.Add"(%ab, %cd) : (tensor<3x5xf32>, tensor<3x5xf32>) -> tensor<3x5xf32>
+  return %sum : tensor<3x5xf32>
+}
+
+// CHECK-LABEL: func.func @shared_rhs(
+// CHECK-SAME: %[[A:[^:]+]]: {{.*}}, %[[B:[^:]+]]: {{.*}}, %[[OTHER:[^:]+]]:
+// CHECK-NOT: "onnx.Concat"
+// CHECK: [[CD:%[^ ]+]] = "onnx.MatMul"(%[[OTHER]], %[[B]])
+// CHECK-NEXT: [[SUM:%[^ ]+]] = "onnx.Gemm"(%[[A]], %[[B]], [[CD]])
+// CHECK-NOT: "onnx.Concat"
+// CHECK: return [[SUM]]
+
+// -----
+
+func.func @shared_lhs_batch(%a: tensor<2x3x4xf32>, %b: tensor<2x4x5xf32>, %d: tensor<2x4x5xf32>) -> tensor<2x3x5xf32> {
+  %ab = "onnx.MatMul"(%a, %b) : (tensor<2x3x4xf32>, tensor<2x4x5xf32>) -> tensor<2x3x5xf32>
+  %cd = "onnx.MatMul"(%a, %d) : (tensor<2x3x4xf32>, tensor<2x4x5xf32>) -> tensor<2x3x5xf32>
+  %sum = "onnx.Add"(%ab, %cd) : (tensor<2x3x5xf32>, tensor<2x3x5xf32>) -> tensor<2x3x5xf32>
+  return %sum : tensor<2x3x5xf32>
+}
+
+// CHECK-LABEL: func.func @shared_lhs_batch(
+// CHECK-SAME: %[[A:[^:]+]]: {{.*}}, %[[B:[^:]+]]: {{.*}}, %[[OTHER:[^:]+]]:
+// CHECK-NOT: "onnx.Concat"
+// CHECK-DAG: [[AB:%[^ ]+]] = "onnx.MatMul"(%[[A]], %[[B]])
+// CHECK-DAG: [[CD:%[^ ]+]] = "onnx.MatMul"(%[[A]], %[[OTHER]])
+// CHECK-NOT: "onnx.Concat"
+// CHECK: [[SUM:%[^ ]+]] = "onnx.Add"([[AB]], [[CD]])
+// CHECK-NOT: "onnx.Concat"
+// CHECK: return [[SUM]]
+
+// -----
+
+func.func @shared_rhs_batch(%a: tensor<2x3x4xf32>, %b: tensor<2x4x5xf32>, %c: tensor<2x3x4xf32>) -> tensor<2x3x5xf32> {
+  %ab = "onnx.MatMul"(%a, %b) : (tensor<2x3x4xf32>, tensor<2x4x5xf32>) -> tensor<2x3x5xf32>
+  %cd = "onnx.MatMul"(%c, %b) : (tensor<2x3x4xf32>, tensor<2x4x5xf32>) -> tensor<2x3x5xf32>
+  %sum = "onnx.Add"(%ab, %cd) : (tensor<2x3x5xf32>, tensor<2x3x5xf32>) -> tensor<2x3x5xf32>
+  return %sum : tensor<2x3x5xf32>
+}
+
+// CHECK-LABEL: func.func @shared_rhs_batch(
+// CHECK-SAME: %[[A:[^:]+]]: {{.*}}, %[[B:[^:]+]]: {{.*}}, %[[OTHER:[^:]+]]:
+// CHECK-NOT: "onnx.Concat"
+// CHECK-DAG: [[AB:%[^ ]+]] = "onnx.MatMul"(%[[A]], %[[B]])
+// CHECK-DAG: [[CD:%[^ ]+]] = "onnx.MatMul"(%[[OTHER]], %[[B]])
+// CHECK-NOT: "onnx.Concat"
+// CHECK: [[SUM:%[^ ]+]] = "onnx.Add"([[AB]], [[CD]])
+// CHECK-NOT: "onnx.Concat"
+// CHECK: return [[SUM]]
