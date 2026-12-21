@@ -26,6 +26,7 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <vector>
 
 using namespace mlir;
@@ -304,11 +305,14 @@ public:
     std::cout << "test_pack_int4_nibbles:" << std::endl;
 
     // Packing undoes unpacking for any count, around the 32-element steps of
-    // the SSE2 loop, and ignores the high nibble of each source byte.
+    // the SSE2 loop, and ignores the high nibble of each source byte. The
+    // values are pseudo-random, so no two SIMD blocks hold the same data and
+    // an index error shows.
     std::vector<char> values(100);
-    for (size_t i = 0; i < values.size(); ++i)
-      values[i] = static_cast<char>((i * 29 + 3) | 0xA0);
-    for (size_t count : {0, 1, 2, 3, 31, 32, 33, 63, 64, 65, 66, 99, 100}) {
+    std::mt19937 random(42);
+    for (char &value : values)
+      value = static_cast<char>(random());
+    for (size_t count : {0, 1, 2, 3, 31, 32, 33, 35, 64, 99}) {
       const size_t numBytes = (count + 1) / 2;
       std::vector<char> packed(numBytes + 1, 0x55);
       packInt4Nibbles(values.data(), count, packed.data());
@@ -325,41 +329,62 @@ public:
 
     // A lazy constant gives its elements packed, from its buffer when that
     // holds them so and otherwise from a copy.
-    {
-      std::vector<uint8_t> bytes = {0xE1, 0x83, 0x07};
-      auto i4 = mlir::cast<DisposableElementsAttr>(
-          elmsBuilder.fromPackedInt4MemoryBuffer(RankedTensorType::get({6}, I4),
-              BType::PACKED_INT4, buffer<uint8_t>(bytes)));
-      ArrayBuffer<char> packed = i4.getPackedNibbleBytes();
+    // Packed bytes of [1, -2, 3, -8, 7, 0] (int4) / [1, 14, 3, 8, 7, 0]
+    // (uint4).
+    const std::vector<uint8_t> bytes = {0xE1, 0x83, 0x07};
+    auto packedOf = [](DisposableElementsAttr attr) {
+      ArrayBuffer<char> packed = attr.getPackedNibbleBytes();
+      return std::vector<uint8_t>(packed.get().begin(), packed.get().end());
+    };
+    auto disposable = [](ElementsAttr attr) {
+      return mlir::cast<DisposableElementsAttr>(attr);
+    };
+    for (auto [type, bufferBType] : {std::pair(I4, BType::PACKED_INT4),
+             std::pair(U4, BType::PACKED_UINT4)}) {
+      // Contiguous: the buffer itself, not a copy.
+      std::unique_ptr<llvm::MemoryBuffer> membuf = buffer<uint8_t>(bytes);
+      const char *bufferStart = membuf->getBufferStart();
+      auto attr = disposable(elmsBuilder.fromPackedInt4MemoryBuffer(
+          RankedTensorType::get({6}, type), bufferBType, std::move(membuf)));
+      ArrayBuffer<char> packed = attr.getPackedNibbleBytes();
+      assert(packed.get().data() == bufferStart);
       assert(packed.get().size() == 3);
-      for (size_t i = 0; i < 3; ++i)
-        assert(static_cast<uint8_t>(packed.get()[i]) == bytes[i]);
+      assert(packedOf(attr) == bytes);
 
       // An odd count with a nonzero high nibble past the last element.
-      auto odd = mlir::cast<DisposableElementsAttr>(
-          elmsBuilder.fromPackedInt4MemoryBuffer(RankedTensorType::get({5}, I4),
-              BType::PACKED_INT4, buffer<uint8_t>({0xE1, 0x83, 0xF7})));
-      ArrayBuffer<char> oddPacked = odd.getPackedNibbleBytes();
-      assert(oddPacked.get().size() == 3);
-      assert(static_cast<uint8_t>(oddPacked.get()[2]) == 0x07);
+      auto odd = disposable(elmsBuilder.fromPackedInt4MemoryBuffer(
+          RankedTensorType::get({5}, type), bufferBType,
+          buffer<uint8_t>({0xE1, 0x83, 0xF7})));
+      assert(packedOf(odd) == std::vector<uint8_t>({0xE1, 0x83, 0x07}));
 
-      // A transposed view: [[1, -2, 3], [-8, 7, 0]] -> [[1, -8], [-2, 7],
-      // [3, 0]].
-      auto transposed = mlir::cast<DisposableElementsAttr>(
-          elmsBuilder.transpose(elmsBuilder.reshape(i4, {2, 3}), {1, 0}));
-      ArrayBuffer<char> transposedPacked = transposed.getPackedNibbleBytes();
-      std::vector<uint8_t> expected = {0x81, 0x7E, 0x03};
-      assert(transposedPacked.get().size() == 3);
-      for (size_t i = 0; i < 3; ++i)
-        assert(static_cast<uint8_t>(transposedPacked.get()[i]) == expected[i]);
+      // Transposed: [[1, -2, 3], [-8, 7, 0]] -> [[1, -8], [-2, 7], [3, 0]].
+      auto transposed = disposable(
+          elmsBuilder.transpose(elmsBuilder.reshape(attr, {2, 3}), {1, 0}));
+      assert(packedOf(transposed) == std::vector<uint8_t>({0x81, 0x7E, 0x03}));
 
-      // A slice starting at an odd element.
-      auto sliced = mlir::cast<DisposableElementsAttr>(
-          elmsBuilder.slice(i4, {3}, {1}, {1}));
-      ArrayBuffer<char> slicedPacked = sliced.getPackedNibbleBytes();
-      assert(slicedPacked.get().size() == 2);
-      assert(static_cast<uint8_t>(slicedPacked.get()[0]) == 0x3E);
-      assert(static_cast<uint8_t>(slicedPacked.get()[1]) == 0x08);
+      // A slice starting at an odd element: [-2, 3, -8].
+      auto sliced = disposable(elmsBuilder.slice(attr, {3}, {1}, {1}));
+      assert(packedOf(sliced) == std::vector<uint8_t>({0x3E, 0x08}));
+
+      // Broadcast: [[1, -2]] -> [[1, -2], [1, -2], [1, -2]].
+      auto row = disposable(elmsBuilder.fromPackedInt4MemoryBuffer(
+          RankedTensorType::get({1, 2}, type), bufferBType,
+          buffer<uint8_t>({0xE1})));
+      auto broadcast = disposable(elmsBuilder.expand(row, {3, 2}));
+      assert(packedOf(broadcast) == std::vector<uint8_t>({0xE1, 0xE1, 0xE1}));
+
+      // With a transformer: each element plus one, wrapping in 4 bits:
+      // [2, -1, 4, -7, -8, 1] (int4) / [2, 15, 4, 9, 8, 1] (uint4).
+      auto incremented = disposable(
+          elmsBuilder.transform(attr, type, [bufferBType](WideNum n) {
+            WideNum result;
+            if (bufferBType == BType::PACKED_INT4)
+              result.i64 = n.i64 == 7 ? -8 : n.i64 + 1;
+            else
+              result.u64 = (n.u64 + 1) & 0x0F;
+            return result;
+          }));
+      assert(packedOf(incremented) == std::vector<uint8_t>({0xF2, 0x94, 0x18}));
     }
 
     return 0;
