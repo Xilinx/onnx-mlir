@@ -186,7 +186,7 @@ void ONNXDeferredFoldableOp::getSuccessorRegions(
   assert(
       point.getTerminatorPredecessorOrNull()->getParentRegion() == &getBody() &&
       "expected the DeferredFoldable body");
-  regions.emplace_back(getOperation(), getOperation()->getResults());
+  regions.push_back(RegionSuccessor::parent(getOperation()->getResults()));
 }
 
 void ONNXDeferredFoldableOp::getRegionInvocationBounds(
