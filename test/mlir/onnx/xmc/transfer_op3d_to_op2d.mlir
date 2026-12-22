@@ -460,4 +460,42 @@ module {
   // CHECK-LABEL: func.func @test_eltwise_add_broadcast_const_nonsplat_i32
   // CHECK-DAG: %[[GRID:.*]] = onnx.Constant dense<{{\[\[\[\[\[}}1, 2], [3, 4]]], {{\[\[\[}}1, 2], [3, 4]]]]]> : tensor<1x2x1x2x2xi32>
   // CHECK: "onnx.Add"({{.*}}) : (tensor<1x2x2x2xi32>, tensor<1x2x2x2xi32>) -> tensor<1x2x2x2xi32>
+
+  // Test 24: The operands of a quantized Add can have another scale, zero point
+  // and storage type than the result. The 4D views must keep them.
+  func.func @test_eltwise_add_3d_quantized(%arg0: tensor<1x4x3x8x8x!quant.uniform<u8:f32, 5.000000e-01:128>>) -> tensor<1x4x3x8x8x!quant.uniform<u8:f32, 1.000000e+00:128>> {
+    %mask = onnx.Constant {value = dense<-50> : tensor<1x4x1x8x8xi8>} : tensor<1x4x1x8x8x!quant.uniform<i8:f32, 2.000000e+00>>
+    %0 = "onnx.Add"(%arg0, %mask) : (tensor<1x4x3x8x8x!quant.uniform<u8:f32, 5.000000e-01:128>>, tensor<1x4x1x8x8x!quant.uniform<i8:f32, 2.000000e+00>>) -> tensor<1x4x3x8x8x!quant.uniform<u8:f32, 1.000000e+00:128>>
+    return %0 : tensor<1x4x3x8x8x!quant.uniform<u8:f32, 1.000000e+00:128>>
+  }
+  // CHECK-LABEL: func.func @test_eltwise_add_3d_quantized
+  // CHECK: "onnx.Add"({{.*}}) : (tensor<1x12x8x8x!quant.uniform<u8:f32, 5.000000e-01:128>>, tensor<1x12x8x8x!quant.uniform<i8:f32, 2.000000e+00>>) -> tensor<1x12x8x8x!quant.uniform<u8:f32, 1.000000e+00:128>>
+
+  // Test 25: The same for the result of a quantized Conv and of its Relu.
+  func.func @test_conv3d_relu_quantized(%arg0: tensor<1x8x1x8x8x!quant.uniform<u8:f32, 5.000000e-01:128>>, %arg1: tensor<8x8x1x1x1x!quant.uniform<i8:f32, 6.250000e-02>>) -> tensor<1x8x1x8x8x!quant.uniform<u8:f32, 2.000000e+00>> {
+    %0 = "onnx.NoValue"() {value} : () -> none
+    %1 = "onnx.Conv"(%arg0, %arg1, %0) {
+      auto_pad = "NOTSET",
+      dilations = [1, 1, 1],
+      group = 1 : si64,
+      kernel_shape = [1, 1, 1],
+      pads = [0, 0, 0, 0, 0, 0],
+      strides = [1, 1, 1]
+    } : (tensor<1x8x1x8x8x!quant.uniform<u8:f32, 5.000000e-01:128>>, tensor<8x8x1x1x1x!quant.uniform<i8:f32, 6.250000e-02>>, none) -> tensor<1x8x1x8x8x!quant.uniform<u8:f32, 4.000000e+00:128>>
+    %2 = "onnx.Relu"(%1) : (tensor<1x8x1x8x8x!quant.uniform<u8:f32, 4.000000e+00:128>>) -> tensor<1x8x1x8x8x!quant.uniform<u8:f32, 2.000000e+00>>
+    return %2 : tensor<1x8x1x8x8x!quant.uniform<u8:f32, 2.000000e+00>>
+  }
+  // CHECK-LABEL: func.func @test_conv3d_relu_quantized
+  // CHECK: "onnx.Conv"({{.*}}!quant.uniform<u8:f32, 5.000000e-01:128>>{{.*}}) -> tensor<1x8x8x8x!quant.uniform<u8:f32, 4.000000e+00:128>>
+  // CHECK: "onnx.Relu"({{.*}}) : (tensor<1x8x8x8x!quant.uniform<u8:f32, 4.000000e+00:128>>) -> tensor<1x8x8x8x!quant.uniform<u8:f32, 2.000000e+00>>
+
+  // Test 26: The same for the Relu after a quantized Add.
+  func.func @test_eltwise_add_3d_relu_quantized(%arg0: tensor<1x4x3x8x8x!quant.uniform<u8:f32, 5.000000e-01:128>>, %arg1: tensor<1x4x3x8x8x!quant.uniform<u8:f32, 2.500000e-01:128>>) -> tensor<1x4x3x8x8x!quant.uniform<u8:f32, 2.000000e+00>> {
+    %0 = "onnx.Add"(%arg0, %arg1) : (tensor<1x4x3x8x8x!quant.uniform<u8:f32, 5.000000e-01:128>>, tensor<1x4x3x8x8x!quant.uniform<u8:f32, 2.500000e-01:128>>) -> tensor<1x4x3x8x8x!quant.uniform<u8:f32, 1.000000e+00:128>>
+    %1 = "onnx.Relu"(%0) : (tensor<1x4x3x8x8x!quant.uniform<u8:f32, 1.000000e+00:128>>) -> tensor<1x4x3x8x8x!quant.uniform<u8:f32, 2.000000e+00>>
+    return %1 : tensor<1x4x3x8x8x!quant.uniform<u8:f32, 2.000000e+00>>
+  }
+  // CHECK-LABEL: func.func @test_eltwise_add_3d_relu_quantized
+  // CHECK: "onnx.Add"({{.*}}) : (tensor<1x12x8x8x!quant.uniform<u8:f32, 5.000000e-01:128>>, tensor<1x12x8x8x!quant.uniform<u8:f32, 2.500000e-01:128>>) -> tensor<1x12x8x8x!quant.uniform<u8:f32, 1.000000e+00:128>>
+  // CHECK: "onnx.Relu"({{.*}}) : (tensor<1x12x8x8x!quant.uniform<u8:f32, 1.000000e+00:128>>) -> tensor<1x12x8x8x!quant.uniform<u8:f32, 2.000000e+00>>
 }
