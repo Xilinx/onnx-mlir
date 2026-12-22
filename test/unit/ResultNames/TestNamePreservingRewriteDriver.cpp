@@ -221,11 +221,10 @@ int testShortResultNames(MLIRContext &context) {
 int main() {
   MLIRContext context;
   context.loadDialect<func::FuncDialect, ONNXDialect>();
-  int failures = testScopeAndListener(context, false) +
-                 testScopeAndListener(context, true) +
-                 testConfigAndChanged(context) +
-                 testSelectedOperations(context) +
-                 testShortResultNames(context);
+  int failures =
+      testScopeAndListener(context, false) +
+      testScopeAndListener(context, true) + testConfigAndChanged(context) +
+      testSelectedOperations(context) + testShortResultNames(context);
   if (failures)
     llvm::errs() << failures << " greedy rewrite driver checks failed\n";
   return failures;

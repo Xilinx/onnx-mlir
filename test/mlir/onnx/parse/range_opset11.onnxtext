@@ -1,0 +1,8 @@
+// RUN: onnx-mlir --EmitONNXBasic --printIR %s | FileCheck %s
+
+<ir_version: 7, opset_import: ["" : 11]>
+graph (int64 start, int64 limit, int64 delta) => (int64[?] Y) {
+  Y = Range(start, limit, delta)
+}
+// CHECK-LABEL: func.func @main_graph
+// CHECK: "onnx.Range"(%arg0, %arg1, %arg2) {stash_type = 1 : si64} : (tensor<i64>, tensor<i64>, tensor<i64>) -> tensor<?xi64>
