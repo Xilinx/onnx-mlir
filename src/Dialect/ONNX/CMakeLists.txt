@@ -19,6 +19,7 @@ add_onnx_mlir_library(
   OMONNXOps
   # Top files for ONNX dialect
   DialectBuilder.cpp
+  IntRangeInterface.cpp
   OnnxElementsAttrBuilder.cpp
   ONNXAttributes.cpp
   ONNXDialect.cpp
@@ -150,6 +151,8 @@ add_onnx_mlir_library(
   OMONNXElementsAttr
   onnx
   MLIRFuncDialect
+  MLIRInferIntRangeInterface
+  MLIRInferIntRangeCommon
   MLIRQuantDialect
   MLIRUBDialect
   MLIRMemRefTransforms
