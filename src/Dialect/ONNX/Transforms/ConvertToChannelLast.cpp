@@ -350,6 +350,15 @@ struct AveragePoolToChannelLastPattern
     if (!inputType || inputType.getRank() < 3)
       return failure();
 
+    auto pads = onnx_mlir::getPoolExplicitPads(poolOp);
+    if (failed(pads))
+      return rewriter.notifyMatchFailure(poolOp,
+          "cannot resolve automatic padding before channel-last conversion");
+    auto ceilMode = poolOp.getCeilModeAttr();
+    if (poolOp.getAutoPad() != "NOTSET")
+      ceilMode = rewriter.getIntegerAttr(
+          rewriter.getIntegerType(64, /*isSigned=*/true), 0);
+
     int64_t rank = inputType.getRank();
 
     // Transpose input to channel-last
@@ -361,10 +370,9 @@ struct AveragePoolToChannelLastPattern
     Type outputElementType = origOutputType.getElementType();
     Type nhwcOutputElemType = remapQuantTypeNchw2Nhwc(outputElementType, rank);
     auto poolChannelLastOp = XFEAveragePoolOp::create(rewriter, loc,
-        UnrankedTensorType::get(nhwcOutputElemType), inputChannelLast,
-        poolOp.getAutoPadAttr(), poolOp.getCeilModeAttr(),
+        UnrankedTensorType::get(nhwcOutputElemType), inputChannelLast, ceilMode,
         poolOp.getCountIncludePadAttr(), poolOp.getDilationsAttr(),
-        poolOp.getKernelShapeAttr(), poolOp.getPadsAttr(),
+        poolOp.getKernelShapeAttr(), rewriter.getI64ArrayAttr(*pads),
         poolOp.getStridesAttr());
 
     transferOnnxNodeName(poolOp, poolChannelLastOp);
@@ -396,6 +404,15 @@ struct MaxPoolToChannelLastPattern
     if (!inputType || inputType.getRank() < 3)
       return failure();
 
+    auto pads = onnx_mlir::getPoolExplicitPads(poolOp);
+    if (failed(pads))
+      return rewriter.notifyMatchFailure(poolOp,
+          "cannot resolve automatic padding before channel-last conversion");
+    auto ceilMode = poolOp.getCeilModeAttr();
+    if (poolOp.getAutoPad() != "NOTSET")
+      ceilMode = rewriter.getIntegerAttr(
+          rewriter.getIntegerType(64, /*isSigned=*/true), 0);
+
     int64_t rank = inputType.getRank();
 
     // Transpose input to channel-last
@@ -407,10 +424,9 @@ struct MaxPoolToChannelLastPattern
     Type outputElementType = origOutputType.getElementType();
     Type nhwcOutputElemType = remapQuantTypeNchw2Nhwc(outputElementType, rank);
     auto poolChannelLastOp = XFEMaxPoolOp::create(rewriter, loc,
-        UnrankedTensorType::get(nhwcOutputElemType), inputChannelLast,
-        poolOp.getAutoPadAttr(), poolOp.getCeilModeAttr(),
+        UnrankedTensorType::get(nhwcOutputElemType), inputChannelLast, ceilMode,
         poolOp.getDilationsAttr(), poolOp.getKernelShapeAttr(),
-        poolOp.getPadsAttr(), poolOp.getStridesAttr());
+        rewriter.getI64ArrayAttr(*pads), poolOp.getStridesAttr());
 
     transferOnnxNodeName(poolOp, poolChannelLastOp);
 

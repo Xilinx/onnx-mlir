@@ -336,16 +336,19 @@ LogicalResult XFEAveragePoolOpShapeInference(
     }
   }
 
-  // Check auto_pad mode
-  StringRef autoPad = poolOp.getAutoPad();
-  bool isSamePad = (autoPad == "SAME_UPPER" || autoPad == "SAME_LOWER");
-
-  // Parse pads only when not using auto_pad SAME
+  // Parse explicit pads (default zero).
   SmallVector<int64_t, 8> pads(numSpatialDims * 2, 0);
-  if (!isSamePad && padsAttr.has_value()) {
+  if (padsAttr.has_value()) {
     for (size_t i = 0; i < std::min(padsAttr->size(), pads.size()); ++i) {
       pads[i] = mlir::cast<IntegerAttr>((*padsAttr)[i]).getInt();
     }
+  }
+
+  SmallVector<int64_t, 4> dilations(numSpatialDims, 1);
+  if (auto dilationsAttr = poolOp.getDilations()) {
+    for (size_t i = 0; i < std::min(dilationsAttr->size(), dilations.size());
+        ++i)
+      dilations[i] = mlir::cast<IntegerAttr>((*dilationsAttr)[i]).getInt();
   }
 
   // Get ceil_mode (default 0 = floor mode)
@@ -353,7 +356,7 @@ LogicalResult XFEAveragePoolOpShapeInference(
   if (auto ceilModeAttr = poolOp.getCeilModeAttr())
     ceilMode = ceilModeAttr.getValue().getSExtValue() != 0;
 
-  // Compute output spatial dimensions (no dilation for average pool)
+  // Compute output spatial dimensions.
   SmallVector<int64_t, 6> outputShape;
   outputShape.push_back(N); // batch
 
@@ -361,19 +364,11 @@ LogicalResult XFEAveragePoolOpShapeInference(
     int64_t inputDim = xShape[i + 1];
     int64_t stride = strides[i];
 
-    int64_t outputDim;
-    if (isSamePad) {
-      if (inputDim == ShapedType::kDynamic)
-        outputDim = ShapedType::kDynamic;
-      else
-        outputDim = (inputDim + stride - 1) / stride;
-    } else {
-      int64_t kernelDim = kernels[i];
-      int64_t padBegin = pads[i];
-      int64_t padEnd = pads[numSpatialDims + i];
-      outputDim = computeChannelLastSpatialDim(
-          inputDim, kernelDim, padBegin, padEnd, stride, 1, ceilMode);
-    }
+    int64_t kernelDim = kernels[i];
+    int64_t padBegin = pads[i];
+    int64_t padEnd = pads[numSpatialDims + i];
+    int64_t outputDim = computeChannelLastSpatialDim(
+        inputDim, kernelDim, padBegin, padEnd, stride, dilations[i], ceilMode);
     outputShape.push_back(outputDim);
   }
 
@@ -438,13 +433,9 @@ LogicalResult XFEMaxPoolOpShapeInference(
     }
   }
 
-  // Check auto_pad mode
-  StringRef autoPad = poolOp.getAutoPad();
-  bool isSamePad = (autoPad == "SAME_UPPER" || autoPad == "SAME_LOWER");
-
-  // Parse pads only when not using auto_pad SAME
+  // Parse explicit pads (default zero).
   SmallVector<int64_t, 8> pads(numSpatialDims * 2, 0);
-  if (!isSamePad && padsAttr.has_value()) {
+  if (padsAttr.has_value()) {
     for (size_t i = 0; i < std::min(padsAttr->size(), pads.size()); ++i) {
       pads[i] = mlir::cast<IntegerAttr>((*padsAttr)[i]).getInt();
     }
@@ -472,20 +463,12 @@ LogicalResult XFEMaxPoolOpShapeInference(
     int64_t inputDim = xShape[i + 1];
     int64_t stride = strides[i];
 
-    int64_t outputDim;
-    if (isSamePad) {
-      if (inputDim == ShapedType::kDynamic)
-        outputDim = ShapedType::kDynamic;
-      else
-        outputDim = (inputDim + stride - 1) / stride;
-    } else {
-      int64_t kernelDim = kernels[i];
-      int64_t padBegin = pads[i];
-      int64_t padEnd = pads[numSpatialDims + i];
-      int64_t dilation = dilations[i];
-      outputDim = computeChannelLastSpatialDim(
-          inputDim, kernelDim, padBegin, padEnd, stride, dilation, ceilMode);
-    }
+    int64_t kernelDim = kernels[i];
+    int64_t padBegin = pads[i];
+    int64_t padEnd = pads[numSpatialDims + i];
+    int64_t dilation = dilations[i];
+    int64_t outputDim = computeChannelLastSpatialDim(
+        inputDim, kernelDim, padBegin, padEnd, stride, dilation, ceilMode);
     outputShape.push_back(outputDim);
   }
 

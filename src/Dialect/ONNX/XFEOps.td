@@ -61,7 +61,6 @@ def XFEAveragePoolOp:ONNX_Op<"XFEAveragePool",
   AveragePool with channel-last layout (channels innermost). Applies average pooling with input/output tensors in channel-last format. Supports N-D input tensors.
   }];
   let arguments = (ins AnyTypeOf<[TensorOf<[F16]>, TensorOf<[F32]>, TensorOf<[F64]>, TensorOf<[BF16]>, TensorOf<[I8]>, TensorOf<[UI8]>, TensorOf<[quant_QuantizedType]>]>:$X,
-    DefaultValuedStrAttr<StrAttr, "NOTSET">:$auto_pad,
     OptionalAttr<SI64Attr>:$ceil_mode,
     OptionalAttr<SI64Attr>:$count_include_pad,
     OptionalAttr<I64ArrayAttr>:$dilations,
@@ -442,7 +441,6 @@ def XFEMaxPoolOp:ONNX_Op<"XFEMaxPool",
   MaxPool with channel-last layout (channels innermost). Applies max pooling with input/output tensors in channel-last format. Supports N-D input tensors.
   }];
   let arguments = (ins AnyTypeOf<[TensorOf<[F16]>, TensorOf<[F32]>, TensorOf<[F64]>, TensorOf<[BF16]>, TensorOf<[I8]>, TensorOf<[UI8]>, TensorOf<[quant_QuantizedType]>]>:$X,
-    DefaultValuedStrAttr<StrAttr, "NOTSET">:$auto_pad,
     OptionalAttr<SI64Attr>:$ceil_mode,
     OptionalAttr<I64ArrayAttr>:$dilations,
     OptionalAttr<I64ArrayAttr>:$kernel_shape,
