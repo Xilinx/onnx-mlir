@@ -210,6 +210,8 @@ void addONNXToMLIRPasses(mlir::PassManager &pm, bool targetCPU,
     pm.addNestedPass<func::FuncOp>(
         createCanonicalizeElementwiseOperandRanksPass());
 
+  pm.addNestedPass<func::FuncOp>(createCanonicalizeCommutativeOperandsPass());
+
   // Set onnx_node_name if it is missing. Keep this pass at the end of this
   // function and just before instrumentation.
   pm.addPass(createSetONNXNodeNamePass());
