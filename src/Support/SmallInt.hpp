@@ -189,6 +189,35 @@ inline void unpackInt4Nibbles(
     *dst = static_cast<char>(*src & 0x0F);
 }
 
+/// Packs `count` 4-bit values held one per byte (only the low nibble is read)
+/// into (count + 1) / 2 bytes, two per byte with the first one in the low
+/// nibble. The inverse of unpackInt4Nibbles; an odd last value leaves the high
+/// nibble of the last byte zero.
+inline void packInt4Nibbles(const char *src, size_t count, char *packed) {
+  const uint8_t *in = reinterpret_cast<const uint8_t *>(src);
+  uint8_t *out = reinterpret_cast<uint8_t *>(packed);
+  size_t pairs = count / 2;
+#ifdef ONNX_MLIR_INT4_SSE2
+  // Each 16-bit lane holds a pair (first, second); fold the second nibble
+  // into bits 4-7 and narrow two vectors of lanes to 16 bytes.
+  const __m128i lowMask = _mm_set1_epi16(0x000F);
+  const __m128i highMask = _mm_set1_epi16(0x00F0);
+  for (; pairs >= 16; pairs -= 16, in += 32, out += 16) {
+    __m128i a = _mm_loadu_si128(reinterpret_cast<const __m128i *>(in));
+    __m128i b = _mm_loadu_si128(reinterpret_cast<const __m128i *>(in + 16));
+    a = _mm_or_si128(_mm_and_si128(a, lowMask),
+        _mm_and_si128(_mm_srli_epi16(a, 4), highMask));
+    b = _mm_or_si128(_mm_and_si128(b, lowMask),
+        _mm_and_si128(_mm_srli_epi16(b, 4), highMask));
+    _mm_storeu_si128(reinterpret_cast<__m128i *>(out), _mm_packus_epi16(a, b));
+  }
+#endif
+  for (; pairs > 0; --pairs, in += 2, ++out)
+    *out = static_cast<uint8_t>((in[0] & 0x0F) | ((in[1] & 0x0F) << 4));
+  if (count % 2)
+    *out = static_cast<uint8_t>(in[0] & 0x0F);
+}
+
 } // namespace onnx_mlir
 
 // Enable DenseElementsAttr and type traits to recognize small integers.
