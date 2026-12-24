@@ -214,6 +214,23 @@ def structural_fixture(folder):
     return path
 
 
+def expand_through_shape_fixture(folder, batch):
+    data = helper.make_tensor("weights", TensorProto.FLOAT, [1, 2], [1.0, 2.0])
+    tail = helper.make_tensor("tail", TensorProto.INT64, [1], [2])
+    nodes = [
+        helper.make_node("Shape", ["input"], ["batch_shape"], end=1),
+        helper.make_node("Concat", ["batch_shape", "tail"], ["shape"], axis=0),
+        helper.make_node("Expand", ["weights", "shape"], ["Y"]),
+    ]
+    inputs = [helper.make_tensor_value_info("input", TensorProto.FLOAT, [batch, 2])]
+    outputs = [helper.make_tensor_value_info("Y", TensorProto.FLOAT, [batch, 2])]
+    graph = helper.make_graph(nodes, "model", inputs, outputs, initializer=[data, tail])
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 18)])
+    path = folder / f"expand-through-shape-{batch}.onnx"
+    path.write_bytes(model.SerializeToString())
+    return path
+
+
 def non_initializer_structural_fixture(folder, constant):
     data = helper.make_tensor("data", TensorProto.FLOAT, [4], [1.0, 2.0, 3.0, 4.0])
     inputs = []
@@ -816,6 +833,19 @@ def main(driver):
         )
         assert len(constants(out)) == 3
         checks += 1
+
+        # Shape reads the runtime tensor's type. Only the static case can make
+        # the downstream Expand shape constant at import.
+        for batch, retain_tail in ((3, False), ("batch", True)):
+            shape_out = run(
+                driver,
+                "--input",
+                expand_through_shape_fixture(folder, batch),
+                "--skip-all",
+            )
+            assert "source weights live=1" in shape_out
+            assert ("source tail live=1" in shape_out) == retain_tail
+            checks += 1
 
         # Structural consumption snapshots an initializer into compiler-owned
         # constants. Replacing its backing bytes after serialization must not
