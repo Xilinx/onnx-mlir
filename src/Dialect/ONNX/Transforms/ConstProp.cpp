@@ -773,8 +773,15 @@ Value createNegOfConstantExpression(
     return ConstPropElementwiseUnary<ONNXNegOp>(
         rewriter, replacingValue, input);
 
-  return ONNXNegOp::create(
+  auto neg = ONNXNegOp::create(
       rewriter, input.getLoc(), replacingValue.getType(), input);
+  // The containing Add can use Neg as a constant operand in this pass.
+  OpBuilder::InsertionGuard guard(rewriter);
+  rewriter.setInsertionPoint(neg);
+  if (auto deferred = formDeferredFoldableExpression(neg, rewriter);
+      succeeded(deferred))
+    return *deferred;
+  return neg.getResult();
 }
 
 //===----------------------------------------------------------------------===//
