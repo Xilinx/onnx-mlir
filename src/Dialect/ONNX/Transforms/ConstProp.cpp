@@ -2030,10 +2030,11 @@ public:
 
   LogicalResult matchAndRewrite(
       ONNXSplitOp splitOp, PatternRewriter &rewriter) const override {
-    if (!isDenseONNXConstant(splitOp.getInput()))
+    if (!getDenseOrDisposableConstLikeElements(splitOp.getInput()))
       return failure();
     Value split = splitOp.getSplit();
-    if (!(isa<NoneType>(split.getType()) || isDenseONNXConstant(split)))
+    if (!isa<NoneType>(split.getType()) &&
+        !getDenseOrDisposableConstLikeElements(split))
       return failure();
 
     rewriter.replaceOp(splitOp,
