@@ -233,6 +233,12 @@ void arithmetic(Test &t) {
       {interval(-12, 12), interval(2, 5)}, 0, 4);
   t.expect(t.make("onnx.Mod", {data, data}, {type}, {t.integer("fmod", 0)}),
       {interval(-12, 12), interval(-5, -2)}, -4, 0);
+  t.expect(t.make("onnx.Mod", {data, data}, {type}, {t.integer("fmod", 0)}),
+      {interval(0, 2), interval(5, 5)}, 0, 2);
+  t.expect(t.make("onnx.Mod", {data, data}, {type}, {t.integer("fmod", 0)}),
+      {interval(1, 2), interval(5, 5)}, 1, 2);
+  t.expect(t.make("onnx.Mod", {data, data}, {type}, {t.integer("fmod", 0)}),
+      {interval(-2, 0), interval(-5, -5)}, -2, 0);
   t.expect(t.make("onnx.Mod", {data, data}, {type}, {t.integer("fmod", 1)}),
       {interval(-7, -1), interval(3, 3)}, -2, 0);
   t.expectFull(t.make("onnx.Mod", {data, data}, {type}, {t.integer("fmod", 0)}),
@@ -279,6 +285,9 @@ void arithmetic(Test &t) {
   auto mul = t.make("onnx.Mul", {div->getResult(0), divisor}, {type});
   auto remSub = t.make("onnx.Sub", {data, mul->getResult(0)}, {type});
   t.expect(remSub, {interval(0, 100), interval(0, 100)}, 0, 4);
+  t.expect(remSub, {interval(0, 2), interval(0, 0)}, 0, 2);
+  t.expect(remSub, {interval(1, 2), interval(0, 0)}, 1, 2);
+  t.expect(remSub, {interval(10, 20), interval(0, 0)}, 10, 20);
   t.expect(remSub, {interval(-5, 100), interval(0, 100)}, -105, 100);
   for (int64_t bad : {-5, 0}) {
     auto badDivisor = t.constant(t.tensor(64, {}), {bad});

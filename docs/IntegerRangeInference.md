@@ -61,7 +61,7 @@ dtype.
 
 | Operations | Inference |
 | --- | --- |
-| Constant | Integer bounds from dense or disposable elements, with splats read once. Scalar and list integer attributes are also handled. |
+| Constant | Integer bounds from dense or disposable elements, with splats read once. Scalar and list integer attributes are also handled. Unmaterialized `InitializerSource` and `DeferredFoldable` operations are not read and retain full ranges until materialized. |
 | Identity, Reshape, Transpose, Squeeze, Unsqueeze, Flatten, Slice, Expand, Tile, Gather, GatherElements, GatherND, Split | Forward the data operand's range to each integer result. |
 | Add, Sub, Mul | Use MLIR's arithmetic helpers, which account for the actual integer width. Sub also recognizes `x - (x / c) * c` for nonnegative `x` and a positive constant `c`. |
 | Div | Signed truncating or unsigned division, according to the integer type. |
@@ -82,6 +82,12 @@ dtype.
 These are forward transfer rules. Selection operations such as Slice and
 Gather can preserve forward bounds while discarding the information
 needed for backward inference.
+
+Only the latest-opset unversioned ONNX operations are registered. Older
+versioned operations (such as `ClipV6`/`V11`/`V12`, `PadV2`/`V11`/`V13`/`V18`,
+`ReduceMaxV13`/`V18`, `ReduceMinV13`/`V18`, `ReduceSumV11`, `SplitV11`/`V13`,
+`SqueezeV11`, and `UnsqueezeV11`) are not registered and retain full ranges
+unless upgraded to the latest opset beforehand.
 
 ## Example
 

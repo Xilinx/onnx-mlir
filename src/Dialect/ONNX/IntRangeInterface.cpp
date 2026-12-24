@@ -99,26 +99,28 @@ IntegerValueRange axisRange(Value result, Value input, int64_t axis) {
 std::optional<llvm::SmallBitVector> reductionAxes(
     int64_t rank, Value axesValue, bool noopWithEmptyAxes) {
   llvm::SmallBitVector axes(rank);
-  if (!isNoneValue(axesValue)) {
-    auto elements = getDenseOrDisposableConstLikeElements(axesValue);
-    if (!elements ||
-        cast<RankedTensorType>(elements.getType()).getRank() != 1 ||
-        !elements.getElementType().isInteger(64))
+  if (isNoneValue(axesValue)) {
+    if (!noopWithEmptyAxes)
+      axes.set();
+    return axes;
+  }
+  auto elements = getDenseOrDisposableConstLikeElements(axesValue);
+  if (!elements || cast<RankedTensorType>(elements.getType()).getRank() != 1 ||
+      !elements.getElementType().isInteger(64))
+    return std::nullopt;
+  auto addAxis = [&](int64_t axis) {
+    if (axis < -rank || axis >= rank)
+      return false;
+    axes.set(axis < 0 ? axis + rank : axis);
+    return true;
+  };
+  if (elements.size() && elements.isSplat()) {
+    if (!addAxis(elements.getSplatValue<int64_t>()))
       return std::nullopt;
-    auto addAxis = [&](int64_t axis) {
-      if (axis < -rank || axis >= rank)
-        return false;
-      axes.set(axis < 0 ? axis + rank : axis);
-      return true;
-    };
-    if (elements.size() && elements.isSplat()) {
-      if (!addAxis(elements.getSplatValue<int64_t>()))
+  } else {
+    for (int64_t axis : elements.getValues<int64_t>())
+      if (!addAxis(axis))
         return std::nullopt;
-    } else {
-      for (int64_t axis : elements.getValues<int64_t>())
-        if (!addAxis(axis))
-          return std::nullopt;
-    }
   }
   if (axes.none() && !noopWithEmptyAxes)
     axes.set();
@@ -185,7 +187,8 @@ struct ConstantModel : IntRangeModel<ConstantModel, ONNXConstantOp> {
 };
 
 /// Recognize x - (x / c) * c for nonnegative x and positive constant c.
-/// This relation supplies tighter bounds than independent operand intervals.
+/// This equals the remainder x mod c, which lies in [0, c - 1]. Intersecting
+/// with plain subtraction bounds avoids loosening ranges when x < c.
 std::optional<Range> quotientRemainderRange(ONNXSubOp sub, const Range &input) {
   auto mul = sub.getB().getDefiningOp<ONNXMulOp>();
   auto div = mul ? mul.getA().getDefiningOp<ONNXDivOp>() : ONNXDivOp();
@@ -198,6 +201,7 @@ std::optional<Range> quotientRemainderRange(ONNXSubOp sub, const Range &input) {
   if (!constant || constant->isZero() ||
       (!isUnsigned(div.getB()) && constant->isNegative()))
     return std::nullopt;
+  // For nonnegative x and positive c, x - (x / c) * c is in [0, c - 1].
   return Range::fromUnsigned(
       APInt::getZero(constant->getBitWidth()), *constant - 1);
 }
@@ -213,9 +217,14 @@ struct ArithmeticModel : IntRangeModel<ArithmeticModel<OpTy>, OpTy> {
     if constexpr (std::is_same_v<OpTy, ONNXAddOp>)
       return intrange::inferAdd(args);
     if constexpr (std::is_same_v<OpTy, ONNXSubOp>) {
-      if (auto range = quotientRemainderRange(cast<ONNXSubOp>(op), args[0]))
-        return *range;
-      return intrange::inferSub(args);
+      Range subRange = intrange::inferSub(args);
+      if (auto range = quotientRemainderRange(cast<ONNXSubOp>(op), args[0])) {
+        Range narrowed = range->intersection(subRange);
+        if (narrowed.umin().ule(narrowed.umax()) &&
+            narrowed.smin().sle(narrowed.smax()))
+          return narrowed;
+      }
+      return subRange;
     }
     if constexpr (std::is_same_v<OpTy, ONNXMulOp>)
       return intrange::inferMul(args);
@@ -226,6 +235,12 @@ struct ArithmeticModel : IntRangeModel<ArithmeticModel<OpTy>, OpTy> {
       if (isUnsigned(result))
         return intrange::inferRemU(args);
       if (cast<ONNXModOp>(op).getFmod() != 0)
+        return intrange::inferRemS(args);
+      // Floor remainder equals truncating remainder when dividend and divisor
+      // have matching signs (nonnegative quotient).
+      if ((args[0].smin().isNonNegative() &&
+              args[1].smin().isStrictlyPositive()) ||
+          (args[0].smax().isNonPositive() && args[1].smax().isNegative()))
         return intrange::inferRemS(args);
       if (args[1].smin().isStrictlyPositive())
         return Range::fromSigned(
