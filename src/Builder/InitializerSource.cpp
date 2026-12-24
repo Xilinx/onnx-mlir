@@ -147,6 +147,14 @@ bool collectStructuralInitializerSources(Value value,
     knownConstant[value] = true;
     return true;
   }
+  // A statically shaped operand determines Shape without reading its values.
+  if (auto shape = dyn_cast<ONNXShapeOp>(op)) {
+    auto dataType = dyn_cast<RankedTensorType>(shape.getData().getType());
+    if (dataType && dataType.hasStaticShape()) {
+      knownConstant[value] = true;
+      return true;
+    }
+  }
   if (!canBeInStructuralConstantExpression(op))
     return false;
   for (Value operand : op->getOperands())
