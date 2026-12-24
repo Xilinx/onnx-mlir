@@ -71,6 +71,8 @@ void configureBatchNormCanonicalization(bool disableBatchNormDecompose);
 void configureUnsafeOptimizations(
     bool enableFP, bool enableQuantization, bool enableLpPool);
 
+bool isUnsafeFPMathEnabled();
+
 // Return whether approximate LpPool decomposition is enabled.
 bool isApproximateLpPoolDecompositionEnabled();
 
