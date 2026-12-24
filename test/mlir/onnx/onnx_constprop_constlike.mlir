@@ -74,3 +74,17 @@ func.func @test_add_dyn_plus_tosa_const(%arg0: tensor<f32>) -> tensor<f32> {
 // CHECK-LABEL: @test_add_dyn_plus_tosa_const
 // CHECK:       onnx.Add
 // CHECK-NOT:   onnx.Constant
+
+// -----
+
+func.func @test_split_with_tosa_constants() -> (tensor<2xi8>, tensor<1xi8>) {
+  %data = "tosa.const"() <{value = dense<[7, 8, 9]> : tensor<3xi8>}> : () -> tensor<3xi8>
+  %sizes = "tosa.const"() <{value = dense<[2, 1]> : tensor<2xi64>}> : () -> tensor<2xi64>
+  %left, %right = "onnx.Split"(%data, %sizes) {axis = 0 : si64} : (tensor<3xi8>, tensor<2xi64>) -> (tensor<2xi8>, tensor<1xi8>)
+  "onnx.Return"(%left, %right) : (tensor<2xi8>, tensor<1xi8>) -> ()
+}
+
+// CHECK-LABEL: @test_split_with_tosa_constants
+// CHECK-DAG: %[[LEFT:.*]] = onnx.Constant dense<[7, 8]> : tensor<2xi8>
+// CHECK-DAG: %[[RIGHT:.*]] = onnx.Constant dense<9> : tensor<1xi8>
+// CHECK: onnx.Return %[[LEFT]], %[[RIGHT]]
