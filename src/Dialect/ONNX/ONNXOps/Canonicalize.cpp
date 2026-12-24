@@ -4325,11 +4325,8 @@ struct PushTransposeDownScalePattern : public OpRewritePattern<ONNXMulOp> {
         return rewriter.notifyMatchFailure(
             mulOp, "transpose without preceding layernorm");
       }
-      auto *op = scale.getDefiningOp();
-      if (op == nullptr || !isa<ONNXConstantOp>(op)) {
-        return rewriter.notifyMatchFailure(
-            mulOp, "transpose without preceding constant");
-      }
+      if (!isConstantFoldableExceptDequant(scale))
+        return rewriter.notifyMatchFailure(mulOp, "scale is not foldable");
     } else {
       return rewriter.notifyMatchFailure(mulOp, "no preceding transpose found");
     }
