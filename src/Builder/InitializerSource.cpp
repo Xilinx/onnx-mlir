@@ -601,9 +601,14 @@ FailureOr<ONNXConstantOp> materializeInitializerSource(
   auto value = loadInitializerSource(op, cache);
   if (failed(value))
     return failure();
+  return materializeLoadedInitializerSource(op, rewriter, *value);
+}
+
+ONNXConstantOp materializeLoadedInitializerSource(
+    ONNXInitializerSourceOp op, RewriterBase &rewriter, ElementsAttr contents) {
   OpBuilder::InsertionGuard guard(rewriter);
   rewriter.setInsertionPoint(op);
-  Value constantValue = OnnxBuilder(rewriter, op.getLoc()).constant(*value);
+  Value constantValue = OnnxBuilder(rewriter, op.getLoc()).constant(contents);
   auto constant = cast<ONNXConstantOp>(constantValue.getDefiningOp());
   for (auto attr : op->getDiscardableAttrs())
     constant->setAttr(attr.getName(), attr.getValue());
