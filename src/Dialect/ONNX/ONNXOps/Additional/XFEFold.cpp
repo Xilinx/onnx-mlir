@@ -10,6 +10,7 @@
 #include "mlir/IR/BuiltinAttributes.h"
 
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/ADT/bit.h"
 
 #include <cstdint>
 #include <optional>
@@ -40,6 +41,21 @@ APFloat convertF32ToBf16(APFloat value, StringRef roundMode,
   return APFloat(
       APFloat::BFloat(), APInt(16, onnx_mlir::xfe_cast::f32BitsToBf16(bits,
                                        roundMode, saturationMode, nanMode)));
+}
+
+ElementsAttr convertDenseF32ToBf16(DenseFPElementsAttr input,
+    ShapedType outputType, onnx_mlir::OnnxElementsAttrBuilder &builder,
+    StringRef roundMode, StringRef saturationMode, StringRef nanMode) {
+  return builder.fromArray<onnx_mlir::bfloat_16>(
+      outputType, [&](MutableArrayRef<onnx_mlir::bfloat_16> output) {
+        for (auto [result, value] :
+            llvm::zip_equal(output, input.getValues<float>())) {
+          const uint32_t bits = llvm::bit_cast<uint32_t>(value);
+          result = onnx_mlir::bfloat_16::bitcastFromUInt(
+              onnx_mlir::xfe_cast::f32BitsToBf16(
+                  bits, roundMode, saturationMode, nanMode));
+        }
+      });
 }
 
 APFloat convertFloat(APFloat value, FloatType outputType,
@@ -175,6 +191,10 @@ OpFoldResult mlir::XFECastOpFold(Operation *op, ArrayRef<Attribute> operands) {
     bool useOptimizedF32ToBF16 =
         inputFloatType.isF32() && outputFloatType.isBF16() &&
         (roundMode == "toward_zero" || roundMode == "nearest_even");
+    if (useOptimizedF32ToBF16)
+      if (auto denseInput = dyn_cast<DenseFPElementsAttr>(input))
+        return convertDenseF32ToBf16(denseInput, outputAttrType,
+            elementsBuilder, roundMode, saturationMode, nanMode);
     auto convert = [=](APFloat inputValue) {
       if (useOptimizedF32ToBF16)
         return convertF32ToBf16(inputValue, roundMode, saturationMode, nanMode);
