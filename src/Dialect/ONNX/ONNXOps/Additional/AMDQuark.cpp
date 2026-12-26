@@ -58,7 +58,7 @@ struct KnownConfig {
   int64_t axis;
   int64_t bit_width;
   int64_t block_size;
-  int64_t rounding_mode;
+  std::optional<int64_t> rounding_mode;
   int64_t sub_block_size;
   int64_t sub_block_shift_bits;
 };
@@ -76,7 +76,7 @@ struct KnownConfig {
     return false;
   if (op->getBlockSize() != config.block_size)
     return false;
-  if (op->getRoundingMode() != config.rounding_mode)
+  if (config.rounding_mode && op->getRoundingMode() != *config.rounding_mode)
     return false;
   if (op->getBfpMethod() == "to_bfp_prime") {
     if (op->getSubBlockSize() != config.sub_block_size)
@@ -95,7 +95,11 @@ bool AMDQuarkBFPQuantizeDequantizeOp::isMX4(bool ignoreAxis) {
   return isKnownConfig(this, {"to_bfp_prime", 1, 11, 16, 2, 2, 1}, ignoreAxis);
 }
 bool AMDQuarkBFPQuantizeDequantizeOp::isMX6(bool ignoreAxis) {
-  return isKnownConfig(this, {"to_bfp_prime", 1, 13, 16, 2, 2, 1}, ignoreAxis);
+  // Do not enforce rounding_mode for MX6: Quark 0.14 uses rounding_mode=0
+  // (matching AIE symmetric_inf), Quark 0.13 uses rounding_mode=2, and a
+  // user rounding_mode mismatch should not prevent MX6 matching.
+  return isKnownConfig(
+      this, {"to_bfp_prime", 1, 13, 16, std::nullopt, 2, 1}, ignoreAxis);
 }
 bool AMDQuarkBFPQuantizeDequantizeOp::isMX9(bool ignoreAxis) {
   return isKnownConfig(this, {"to_bfp_prime", 1, 16, 16, 2, 2, 1}, ignoreAxis);
