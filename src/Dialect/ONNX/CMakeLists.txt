@@ -18,6 +18,7 @@ add_onnx_mlir_dialect_doc(onnx ONNX.td)
 add_onnx_mlir_library(
   OMONNXOps
   # Top files for ONNX dialect
+  BackwardIntRangeInterface.cpp
   DialectBuilder.cpp
   IntRangeInterface.cpp
   OnnxElementsAttrBuilder.cpp
@@ -130,6 +131,7 @@ add_onnx_mlir_library(
   OMDeferredConstantOpInterfaceIncGen
   OMDequantizationOpInterfaceIncGen
   OMHasOnnxSubgraphOpInterfaceIncGen
+  OMInferBackwardIntRangeInterfaceIncGen
   OMONNXIncGen
   OMONNXCanonicalizeIncGen
   OMResultTypeInferenceOpInterfaceIncGen
@@ -143,6 +145,7 @@ add_onnx_mlir_library(
   PUBLIC
   OMDeferredConstantOpInterface
   OMDequantizationOpInterface
+  OMInferBackwardIntRangeInterface
   OMMlirDialects
   OMMlirUtilities
   OMShapeHelperOpInterface

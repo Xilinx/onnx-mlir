@@ -12,11 +12,61 @@
 
 #include "mlir/IR/TypeUtilities.h"
 #include "mlir/Interfaces/InferIntRangeInterface.h"
+#include "llvm/ADT/APInt.h"
 
 #include <algorithm>
 #include <optional>
 
 namespace onnx_mlir::intrange_detail {
+
+/// Intersect the signed and unsigned bit-pattern bounds. Returns std::nullopt
+/// when no bit pattern satisfies both ranges.
+inline std::optional<mlir::ConstantIntRanges> intersectIntRanges(
+    const mlir::ConstantIntRanges &lhs, const mlir::ConstantIntRanges &rhs) {
+  using llvm::APInt;
+  using mlir::ConstantIntRanges;
+  unsigned width = lhs.umin().getBitWidth();
+  if (width == 0 || rhs.umin().getBitWidth() != width)
+    return std::nullopt;
+
+  APInt uLo = llvm::APIntOps::umax(lhs.umin(), rhs.umin());
+  APInt uHi = llvm::APIntOps::umin(lhs.umax(), rhs.umax());
+  APInt sLo = llvm::APIntOps::smax(lhs.smin(), rhs.smin());
+  APInt sHi = llvm::APIntOps::smin(lhs.smax(), rhs.smax());
+
+  if (uLo.ugt(uHi) || sLo.sgt(sHi))
+    return std::nullopt;
+
+  // Split the signed interval [sLo, sHi] at 0 into at most two contiguous
+  // unsigned intervals and intersect each piece with [uLo, uHi].
+  bool hasPos = false;
+  APInt posLo(width, 0), posHi(width, 0);
+  if (sHi.isNonNegative()) {
+    APInt pLo = sLo.isNonNegative() ? sLo : APInt::getZero(width);
+    posLo = llvm::APIntOps::umax(pLo, uLo);
+    posHi = llvm::APIntOps::umin(sHi, uHi);
+    hasPos = posLo.ule(posHi);
+  }
+
+  bool hasNeg = false;
+  APInt negLo(width, 0), negHi(width, 0);
+  if (sLo.isNegative()) {
+    APInt nHi = sHi.isNegative() ? sHi : APInt::getAllOnes(width);
+    negLo = llvm::APIntOps::umax(sLo, uLo);
+    negHi = llvm::APIntOps::umin(nHi, uHi);
+    hasNeg = negLo.ule(negHi);
+  }
+
+  if (!hasPos && !hasNeg)
+    return std::nullopt;
+  if (hasPos && !hasNeg)
+    return ConstantIntRanges{posLo, posHi, posLo, posHi};
+  if (!hasPos && hasNeg)
+    return ConstantIntRanges{negLo, negHi, negLo, negHi};
+  // Both non-negative [posLo, posHi] and negative [negLo, negHi] bit patterns
+  // survive. Unsigned hull spans posLo..negHi; signed hull spans negLo..posHi.
+  return ConstantIntRanges{posLo, negHi, negLo, posHi};
+}
 
 inline bool isUnsignedIntType(mlir::Type type) {
   auto intType =
