@@ -5,7 +5,7 @@
 
 #include "src/Dialect/ONNX/IntRangeInterface.hpp"
 
-#include "src/Dialect/ONNX/ElementsAttr/ElementsAttrHelper.hpp"
+#include "src/Dialect/ONNX/IntRangeHelpers.hpp"
 #include "src/Dialect/ONNX/ONNXDialect.hpp"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
@@ -28,8 +28,7 @@ using Range = ConstantIntRanges;
 using Ranges = ArrayRef<IntegerValueRange>;
 
 bool isUnsigned(Value value) {
-  auto type = cast<IntegerType>(getElementTypeOrSelf(value.getType()));
-  return type.isUnsigned() || type.getWidth() == 1;
+  return intrange_detail::isUnsignedIntValue(value);
 }
 
 /// Read only the data operands a model needs. Unknown shape operands do not
@@ -43,37 +42,7 @@ IntegerValueRange operandRange(Operation *op, Ranges ranges, unsigned index) {
 }
 
 std::optional<Range> integerElementsRange(ElementsAttr elements) {
-  auto type = elements ? dyn_cast<IntegerType>(elements.getElementType())
-                       : IntegerType();
-  if (!type || elements.size() == 0)
-    return std::nullopt;
-  if (elements.isSplat())
-    return Range::constant(elements.getSplatValue<APInt>());
-
-  unsigned width = type.getWidth();
-  bool unsignedType = type.isUnsigned() || width == 1;
-  // Reuse the bulk integer views for ONNX's usual storage types, including
-  // disposable constants. Dense attributes also allow other integer widths.
-  if (width == 4 || width == 8 || width == 16 || width == 32 || width == 64) {
-    auto bounds = getIntegerElementRanges(elements);
-    return Range::range(bounds.front().min, bounds.front().max, !unsignedType);
-  }
-  APInt lo = unsignedType ? APInt::getMinValue(width)
-                          : APInt::getSignedMinValue(width);
-  APInt hi = lo;
-  bool first = true;
-  for (const APInt &value : elements.getValues<APInt>()) {
-    if (first) {
-      lo = hi = value;
-      first = false;
-    } else {
-      lo = unsignedType ? llvm::APIntOps::umin(lo, value)
-                        : llvm::APIntOps::smin(lo, value);
-      hi = unsignedType ? llvm::APIntOps::umax(hi, value)
-                        : llvm::APIntOps::smax(hi, value);
-    }
-  }
-  return Range::range(lo, hi, !unsignedType);
+  return intrange_detail::integerElementsRange(elements);
 }
 
 /// Construct a nonnegative range without truncating a shape-derived bound.
@@ -162,26 +131,9 @@ struct ForwardModel : IntRangeModel<ForwardModel<OpTy>, OpTy> {
 };
 
 struct ConstantModel : IntRangeModel<ConstantModel, ONNXConstantOp> {
-  static IntegerValueRange infer(Operation *op, Value result, Ranges) {
-    unsigned resultWidth = Range::getStorageBitwidth(result.getType());
-    if (auto range =
-            integerElementsRange(getDenseOrDisposableConstLikeElements(result));
-        range && range->smin().getBitWidth() == resultWidth)
+  static IntegerValueRange infer(Operation *, Value result, Ranges) {
+    if (auto range = intrange_detail::constantIntValueRange(result))
       return *range;
-    auto constant = cast<ONNXConstantOp>(op);
-    if (auto value = constant.getValueIntAttr();
-        value && value.getValue().getBitWidth() == resultWidth)
-      return Range::constant(value.getValue());
-    if (auto values = constant.getValueIntsAttr();
-        resultWidth == 64 && values && !values.empty()) {
-      int64_t lo = cast<IntegerAttr>(values[0]).getInt(), hi = lo;
-      for (Attribute value : values) {
-        int64_t integer = cast<IntegerAttr>(value).getInt();
-        lo = std::min(lo, integer);
-        hi = std::max(hi, integer);
-      }
-      return Range::fromSigned(APInt(64, lo, true), APInt(64, hi, true));
-    }
     return IntegerValueRange::getMaxRange(result);
   }
 };
