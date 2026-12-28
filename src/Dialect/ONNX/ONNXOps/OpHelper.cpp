@@ -375,6 +375,52 @@ void ArrayAttrIntVals(ArrayAttr a, mlir::SmallVectorImpl<int64_t> &i) {
     i.emplace_back(mlir::cast<IntegerAttr>(a.getValue()[k]).getInt());
 }
 
+FailureOr<SmallVector<int64_t>> getPoolExplicitPads(Value X, StringRef autoPad,
+    std::optional<ArrayAttr> kernelShape, std::optional<ArrayAttr> padsAttr,
+    std::optional<ArrayAttr> strides, std::optional<ArrayAttr> dilations) {
+  if (!kernelShape)
+    return failure();
+  const int64_t spatialRank = ArrayAttrSize(kernelShape);
+  SmallVector<int64_t> pads(2 * spatialRank, 0);
+
+  if (autoPad == "NOTSET") {
+    if (padsAttr) {
+      if (static_cast<int64_t>(ArrayAttrSize(padsAttr)) != 2 * spatialRank)
+        return failure();
+      for (int64_t i = 0; i < 2 * spatialRank; ++i)
+        pads[i] = ArrayAttrIntVal(padsAttr, i);
+    }
+    return pads;
+  }
+  if (autoPad == "VALID")
+    return pads;
+  if (autoPad != "SAME_UPPER" && autoPad != "SAME_LOWER")
+    return failure();
+
+  if (!hasShapeAndRank(X))
+    return failure();
+  const auto inputShape = cast<ShapedType>(X.getType()).getShape();
+  if (static_cast<int64_t>(inputShape.size()) != spatialRank + 2)
+    return failure();
+
+  for (int64_t i = 0; i < spatialRank; ++i) {
+    const int64_t inputSize = inputShape[i + 2];
+    if (ShapedType::isDynamic(inputSize))
+      return failure();
+
+    const int64_t kernel = ArrayAttrIntVal(kernelShape, i);
+    const int64_t stride = strides ? ArrayAttrIntVal(strides, i) : 1;
+    const int64_t dilation = dilations ? ArrayAttrIntVal(dilations, i) : 1;
+    const int64_t effectiveKernel = (kernel - 1) * dilation + 1;
+    const int64_t outputSize = llvm::divideCeil(inputSize, stride);
+    const int64_t totalPad = std::max<int64_t>(
+        0, (outputSize - 1) * stride + effectiveKernel - inputSize);
+    pads[i] = autoPad == "SAME_UPPER" ? totalPad / 2 : totalPad - totalPad / 2;
+    pads[spatialRank + i] = totalPad - pads[i];
+  }
+  return pads;
+}
+
 FailureOr<ConvGeometry> getConvGeometry(ONNXConvOp convOp) {
   Value W = convOp.getW();
   if (!hasShapeAndRank(W))

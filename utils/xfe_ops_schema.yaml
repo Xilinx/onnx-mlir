@@ -282,10 +282,6 @@
     description: Output data tensor with channel-last layout
     type_str: T
   attributes:
-  - name: auto_pad
-    description: Auto padding strategy (NOTSET, SAME_UPPER, SAME_LOWER, VALID)
-    type: string
-    default_value: NOTSET
   - name: ceil_mode
     description: Whether to use ceil or floor to compute output shape
     type: int
@@ -340,10 +336,6 @@
     description: Output data tensor with channel-last layout
     type_str: T
   attributes:
-  - name: auto_pad
-    description: Auto padding strategy (NOTSET, SAME_UPPER, SAME_LOWER, VALID)
-    type: string
-    default_value: NOTSET
   - name: ceil_mode
     description: Whether to use ceil or floor to compute output shape
     type: int
