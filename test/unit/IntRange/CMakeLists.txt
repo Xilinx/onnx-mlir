@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+
+add_onnx_mlir_unittest(TestIntRangeInterface
+  TestIntRangeInterface.cpp
+
+  LINK_LIBS PRIVATE
+  OMONNXOps
+  MLIRAnalysis
+  MLIRParser
+  )
