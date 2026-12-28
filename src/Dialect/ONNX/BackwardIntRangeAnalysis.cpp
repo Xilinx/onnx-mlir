@@ -26,6 +26,12 @@ bool isFullRange(const ConstantIntRanges &range) {
   return range == ConstantIntRanges::maxRange(width);
 }
 
+/// Returns true iff `value` is guaranteed to hold at least one element (a
+/// scalar integer or a statically shaped tensor whose dimensions are all > 0,
+/// including 0-D tensors). Dimensions are checked individually rather than
+/// multiplied to avoid `int64_t` overflow on large shapes. Dynamic, unranked,
+/// and zero-dimension tensors return false because an empty element-value set
+/// holds vacuously for zero elements.
 bool isDefinitelyNonEmpty(Value value) {
   if (auto shaped = dyn_cast<ShapedType>(value.getType()))
     return shaped.hasStaticShape() &&
@@ -101,6 +107,10 @@ bool BackwardIntRangeAnalysis::canEnqueue(Operation *op) const {
          !inWorklist.contains(op);
 }
 
+/// Returns true if `value` has at least one eligible dependent not already in
+/// `worklist`. Used by `applyCandidate` so repeated pre-solve seeds or updates
+/// to dependent-free values do not consume `maxRefinementsPerValue` or falsely
+/// flag `hitRefinementCap`.
 bool BackwardIntRangeAnalysis::hasUnqueuedDependent(Value value) const {
   if (canEnqueue(value.getDefiningOp()))
     return true;
@@ -127,15 +137,29 @@ bool BackwardIntRangeAnalysis::hasAnyKnownResult(Operation *op) const {
   return false;
 }
 
+/// Enqueues operations in `block` whose backward rules may produce new operand
+/// refinements after `value` tightens:
+/// - `value`'s defining op, to propagate the tighter result bound backward;
+/// - same-block users that already have a non-`Unknown` result state. This is
+///   not forward propagation onto the user's result—it re-runs the user's
+///   *backward* rule because `inferOperandRanges` also consults
+///   `operandRanges` (for example, cross-operand refinement on `Add`/`Sub`/
+///   `Mul`/`Div`/`Mod`, `Clip` limit bounds, and narrowing `Cast`).
 void BackwardIntRangeAnalysis::scheduleDependents(Value value) {
   if (Operation *defOp = value.getDefiningOp())
     enqueue(defOp);
   for (Operation *user : value.getUsers()) {
-    if (user->getBlock() == &block && hasAnyKnownResult(user))
+    if (hasAnyKnownResult(user))
       enqueue(user);
   }
 }
 
+/// Lazily seeds `states[value]` with a normalized constant range when
+/// `foldConstants` is enabled and `value` has no state yet (skipping
+/// full-width ranges). Returns true iff a new entry was inserted, allowing
+/// `applyCandidate` to treat lazy constant initialization on an explicit
+/// `seed()` as a state change even when the seeded bound is wider than the
+/// constant.
 bool BackwardIntRangeAnalysis::ensureConstantSeeded(Value value) {
   if (!options.foldConstants || states.count(value))
     return false;
@@ -152,6 +176,12 @@ bool BackwardIntRangeAnalysis::ensureConstantSeeded(Value value) {
       .second;
 }
 
+/// Applies a candidate bound (`std::nullopt` for `Empty`) to `value`,
+/// ignoring non-integer, bitwidth-mismatched, and trivial full-width
+/// (`maxRange`) candidates. Lazily seeds constants before intersecting so
+/// conflicting bounds on constants are detected as `Empty`. Transitions to
+/// `Empty` always schedule dependents once (bypassing
+/// `maxRefinementsPerValue`, since `Empty` is absorbing and cannot cycle).
 bool BackwardIntRangeAnalysis::applyCandidate(
     Value value, const std::optional<ConstantIntRanges> &candidate) {
   if (!value || !isa<IntegerType>(getElementTypeOrSelf(value.getType())))
@@ -221,20 +251,13 @@ void BackwardIntRangeAnalysis::seedFromLookup(
 
 void BackwardIntRangeAnalysis::visitOperation(Operation *op) {
   auto backward = dyn_cast<InferBackwardIntRangeInterface>(op);
-  if (!backward)
+  if (!backward || !hasAnyKnownResult(op))
     return;
 
   SmallVector<BackwardIntRange> resultRanges;
   resultRanges.reserve(op->getNumResults());
-  bool anyKnownResult = false;
-  for (Value result : op->getResults()) {
-    BackwardIntRange state = getState(result);
-    if (!state.isUnknown())
-      anyKnownResult = true;
-    resultRanges.push_back(state);
-  }
-  if (!anyKnownResult)
-    return;
+  for (Value result : op->getResults())
+    resultRanges.push_back(getState(result));
 
   SmallVector<BackwardIntRange> operandRanges;
   operandRanges.reserve(op->getNumOperands());
