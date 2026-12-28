@@ -2288,6 +2288,22 @@ func.func @test_slice() -> tensor<*xf32> {
 
 // -----
 
+func.func @test_slice_dense_f32_strided() -> tensor<*xf32> {
+  %data = onnx.Constant dense<[[1.0, 2.0, 3.0, 4.0], [5.0, -0.0, 7.0, 8.0], [9.0, 10.0, 11.0, 12.0]]> : tensor<3x4xf32>
+  %starts = onnx.Constant dense<[1, 1]> : tensor<2xi64>
+  %ends = onnx.Constant dense<[3, 4]> : tensor<2xi64>
+  %axes = onnx.Constant dense<[0, 1]> : tensor<2xi64>
+  %steps = onnx.Constant dense<[1, 2]> : tensor<2xi64>
+  %result = "onnx.Slice"(%data, %starts, %ends, %axes, %steps) : (tensor<3x4xf32>, tensor<2xi64>, tensor<2xi64>, tensor<2xi64>, tensor<2xi64>) -> tensor<*xf32>
+  onnx.Return %result : tensor<*xf32>
+
+  // CHECK-LABEL: func.func @test_slice_dense_f32_strided
+  // CHECK: [[RESULT:%.+]] = onnx.Constant dense<{{.}}[-0.000000e+00, 8.000000e+00], [1.000000e+01, 1.200000e+01]]> : tensor<2x2xf32>
+  // CHECK: onnx.Return [[RESULT]] : tensor<2x2xf32>
+}
+
+// -----
+
 func.func @test_slice_reversed() -> tensor<*xf32> {
   %0 = onnx.Constant dense<[[2.0, 3.0], [4.0, 5.0], [6.0, 7.0]]> : tensor<3x2xf32>
   %starts = onnx.Constant dense<[-1, 2]> : tensor<2xi64>
