@@ -120,8 +120,9 @@ func.func @shared_mean(%x: tensor<1x512xf32>) -> (tensor<1x512xf32>, tensor<1x1x
 // CHECK-DAG:       [[VAR_2_:%.+]] = onnx.Constant dense<5.000000e-01> : tensor<1x512xf32>
 // CHECK:           [[VAR_3_:%.+]] = "onnx.ReduceMean"([[PARAM_0_]], [[VAR_0_]]) {keepdims = 1 : si64, noop_with_empty_axes = 1 : si64} : (tensor<1x512xf32>, tensor<1xi64>) -> tensor<1x1xf32>
 // CHECK:           [[VAR_4_:%.+]] = "onnx.Sub"([[PARAM_0_]], [[VAR_3_]]) : (tensor<1x512xf32>, tensor<1x1xf32>) -> tensor<1x512xf32>
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[VAR_4_]], [[VAR_1_]], [[VAR_2_]]) {axis = 1 : si64, epsilon = 9.99999997E-7 : f32, stash_type = 1 : si64} : (tensor<1x512xf32>, tensor<1x512xf32>, tensor<1x512xf32>) -> (tensor<1x512xf32>, none)
-// CHECK:           return [[VAR_Y_]], [[VAR_3_]] : tensor<1x512xf32>, tensor<1x1xf32>
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.RMSNormalization"([[VAR_4_]], [[VAR_1_]]) {axis = 1 : si64, epsilon = 9.99999997E-7 : f32, stash_type = 1 : si64} : (tensor<1x512xf32>, tensor<1x512xf32>) -> tensor<1x512xf32>
+// CHECK:           [[BIASED:%.+]] = "onnx.Add"([[VAR_Y_]], [[VAR_2_]])
+// CHECK:           return [[BIASED]], [[VAR_3_]] : tensor<1x512xf32>, tensor<1x1xf32>
 // CHECK:         }
 
 // -----
@@ -161,6 +162,7 @@ func.func @shared_mean_square(%x: tensor<1x512xf32>) -> (tensor<1x512xf32>, tens
 // CHECK:           [[VAR_4_:%.+]] = "onnx.Mul"([[VAR_3_]], [[VAR_3_]]) : (tensor<1x1xf32>, tensor<1x1xf32>) -> tensor<1x1xf32>
 // CHECK-DAG:       [[VAR_5_:%.+]] = "onnx.Reshape"([[VAR_4_]], [[VAR_0_]]) {allowzero = 0 : si64} : (tensor<1x1xf32>, tensor<1xi64>) -> tensor<1xf32>
 // CHECK-DAG:       [[VAR_6_:%.+]] = "onnx.Sub"([[PARAM_0_]], [[VAR_3_]]) : (tensor<1x512xf32>, tensor<1x1xf32>) -> tensor<1x512xf32>
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[VAR_6_]], [[VAR_1_]], [[VAR_2_]]) {axis = 1 : si64, epsilon = 9.99999997E-7 : f32, stash_type = 1 : si64} : (tensor<1x512xf32>, tensor<1x512xf32>, tensor<1x512xf32>) -> (tensor<1x512xf32>, none)
-// CHECK:           return [[VAR_Y_]], [[VAR_5_]] : tensor<1x512xf32>, tensor<1xf32>
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.RMSNormalization"([[VAR_6_]], [[VAR_1_]]) {axis = 1 : si64, epsilon = 9.99999997E-7 : f32, stash_type = 1 : si64} : (tensor<1x512xf32>, tensor<1x512xf32>) -> tensor<1x512xf32>
+// CHECK:           [[BIASED:%.+]] = "onnx.Add"([[VAR_Y_]], [[VAR_2_]])
+// CHECK:           return [[BIASED]], [[VAR_5_]] : tensor<1x512xf32>, tensor<1xf32>
 // CHECK:         }

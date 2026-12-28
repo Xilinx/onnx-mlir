@@ -188,10 +188,8 @@ struct ReplaceContainedConcatPass
     GreedyRewriteConfig config;
     config.setMaxIterations(10);
     config.setUseTopDownTraversal(false);
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
 
-    if (failed(applyPatternsGreedily(
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
             getOperation(), std::move(patterns), config))) {
       signalPassFailure();
     }

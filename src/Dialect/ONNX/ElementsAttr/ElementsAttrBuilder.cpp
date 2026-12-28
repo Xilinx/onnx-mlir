@@ -22,7 +22,7 @@
 #include "src/Dialect/ONNX/ElementsAttr/ElementsAttrHelper.hpp"
 #include "src/Dialect/ONNX/ElementsAttr/Strides.hpp"
 #include "src/Dialect/ONNX/ElementsAttr/StridesRange.hpp"
-#include "src/Support/Int4.hpp"
+#include "src/Support/SmallInt.hpp"
 #include "src/Support/TypeUtilities.hpp"
 
 #include <algorithm>
@@ -177,13 +177,10 @@ bool ElementsAttrBuilder::allEqual(
             return llvm::all_of(values, nEquals);
           }
         } else if (auto dense = mlir::dyn_cast<DenseElementsAttr>(lhs)) {
-          if (dense.isSplat()) {
-            cpptype x = dense.getSplatValue<cpptype>();
-            return nEquals(x);
-          } else {
-            auto values = dense.getValues<cpptype>();
-            return llvm::all_of(values, nEquals);
-          }
+          if (dense.isSplat())
+            return nEquals(getElementsArraySplatValue<cpptype>(dense));
+          auto values = getElementsArray<cpptype>(dense);
+          return llvm::all_of(values.get(), nEquals);
         }
         // TODO: consider supporting more ElementsAttr types
         llvm_unreachable("unexpected ElementsAttr instance");
@@ -463,9 +460,10 @@ ElementsAttr ElementsAttrBuilder::castToFPElementType(
     using cpptype = decltype(wideZero);
     Transformer transformer;
     if (saturate) {
-      // Smallest is -max for all ONNX fp types.
-      const double max = APFloat::getLargest(newElementType.getFloatSemantics())
-                             .convertToDouble();
+      // Clip overflow to the largest finite magnitude before narrowing.
+      const double max = WideNum::fromAPFloat(
+          APFloat::getLargest(newElementType.getFloatSemantics()))
+                             .dbl;
       // Note that we saturate by clipping which isn't 100% faithful to the
       // onnx spec here: https://onnx.ai/onnx/technical/float8.html
       // and here: https://github.com/onnx/onnx/blob/main/docs/Operators.md#Cast
@@ -1178,6 +1176,77 @@ ElementsAttr ElementsAttrBuilder::gather(
   });
 }
 
+ElementsAttr ElementsAttrBuilder::gatherND(
+    ElementsAttr input, ElementsAttr indices) {
+  ShapedType inputType = input.getShapedType();
+  ArrayRef<int64_t> inputShape = inputType.getShape();
+  ShapedType indicesType = indices.getShapedType();
+  assert((indicesType.getElementType().isSignlessInteger() ||
+             indicesType.getElementType().isUnsignedInteger()) &&
+         "gatherND indices must be a signless or unsigned integer "
+         "(i32/i64/uiN)");
+  ArrayRef<int64_t> indicesShape = indicesType.getShape();
+  int64_t indicesNd = indicesShape.back();
+  assert(indicesNd <= static_cast<int64_t>(inputShape.size()) &&
+         "gatherND index tuple longer than input rank");
+  auto sliceShape = inputShape.drop_front(indicesNd);
+  SmallVector<int64_t> outShape(indicesShape.drop_back());
+  outShape.append(sliceShape.begin(), sliceShape.end());
+  auto outType = inputType.clone(outShape);
+  return fromWideNums(outType, [&](MutableArrayRef<WideNum> dst) {
+    ArrayBuffer<WideNum> src = getElementsWideNums(input);
+    ArrayBuffer<WideNum> indicesWideNums = getElementsWideNums(indices);
+    ArrayRef<int64_t> indicesArray =
+        castArrayRef<int64_t, WideNum>(indicesWideNums.get());
+    SmallVector<int64_t, 4> inputStrides = getDefaultStrides(inputShape);
+    int64_t sliceSize = ShapedType::getNumElements(sliceShape);
+    int64_t numSlices = ShapedType::getNumElements(indicesShape.drop_back());
+    for (int64_t i = 0; i < numSlices; ++i) {
+      int64_t pos = 0;
+      for (int64_t d = 0; d < indicesNd; ++d) {
+        int64_t idx = indicesArray[i * indicesNd + d];
+        if (idx < 0)
+          idx += inputShape[d];
+        assert(
+            idx >= 0 && idx < inputShape[d] && "gatherND index out of range");
+        pos += idx * inputStrides[d];
+      }
+      llvm::copy(src.get().slice(pos, sliceSize),
+          dst.slice(i * sliceSize, sliceSize).begin());
+    }
+  });
+}
+
+ElementsAttr ElementsAttrBuilder::cumSum(ElementsAttr input, unsigned axis,
+    bool exclusive, bool reverse, WideNum (*adder)(WideNum, WideNum)) {
+  ShapedType type = input.getShapedType();
+  ArrayRef<int64_t> shape = type.getShape();
+  assert(axis < shape.size() && "cumSum axis out of range");
+  return fromWideNums(type, [&](MutableArrayRef<WideNum> dst) {
+    ArrayBuffer<WideNum> src = getElementsWideNums(input);
+    int64_t outer = ShapedType::getNumElements(shape.take_front(axis));
+    int64_t len = shape[axis];
+    int64_t inner = ShapedType::getNumElements(shape.drop_front(axis + 1));
+    // An all-zero bit pattern is zero for every WideNum interpretation.
+    const WideNum zero = WideNum::widen<BType::INT64>(0);
+    for (int64_t o = 0; o < outer; ++o) {
+      for (int64_t in = 0; in < inner; ++in) {
+        WideNum acc = zero;
+        for (int64_t k = 0; k < len; ++k) {
+          int64_t pos = (o * len + (reverse ? len - 1 - k : k)) * inner + in;
+          if (exclusive) {
+            dst[pos] = acc;
+            acc = adder(acc, src.get()[pos]);
+          } else {
+            acc = adder(acc, src.get()[pos]);
+            dst[pos] = acc;
+          }
+        }
+      }
+    }
+  });
+}
+
 ElementsAttr ElementsAttrBuilder::scatterND(
     ElementsAttr input, ElementsAttr indices, ElementsAttr updates) {
   ShapedType indicesType = indices.getShapedType();
@@ -1468,11 +1537,19 @@ ElementsAttr ElementsAttrBuilder::range(
     wideZeroDispatchNonBool(resultType.getElementType(), [&](auto wideZero) {
       using cpptype = decltype(wideZero);
       constexpr BType TAG = toBType<cpptype>;
-      // Traverse and populate each element d in dstNums.
-      cpptype x = start.narrow<TAG>();
-      for (auto &d : dstNums) {
-        d = WideNum::widen<TAG>(x);
-        x += delta.narrow<TAG>();
+      const cpptype first = start.narrow<TAG>();
+      const cpptype step = delta.narrow<TAG>();
+      if constexpr (TAG == BType::DOUBLE) {
+        // Evaluate the documented Range formula in double for each element.
+        // This avoids accumulating rounding errors across successive values.
+        for (auto [i, value] : llvm::enumerate(dstNums))
+          value = WideNum::widen<TAG>(first + static_cast<double>(i) * step);
+      } else {
+        cpptype current = first;
+        for (WideNum &value : dstNums) {
+          value = WideNum::widen<TAG>(current);
+          current += step;
+        }
       }
     });
   });

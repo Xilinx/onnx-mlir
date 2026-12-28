@@ -311,6 +311,19 @@ WideNum getScalarNum(Value constValue) {
   }
 }
 
+// Checks that the CumSum axis is an integer scalar constant that is within
+// [-rank, rank-1] of x, so that the fold declines on malformed models.
+bool isCumSumAxisInRange(Value x, Value axis) {
+  auto xType = dyn_cast<RankedTensorType>(x.getType());
+  ElementsAttr axisElements = getConstValueElements(axis);
+  if (!xType || !axisElements.getElementType().isInteger() ||
+      axisElements.getNumElements() != 1)
+    return false;
+  int64_t rank = xType.getRank();
+  int64_t axisVal = getScalarNum(axis).i64;
+  return axisVal >= -rank && axisVal < rank;
+}
+
 ElementsAttr ConstPropReshapeImpl(PatternRewriter &rewriter,
     Value replacingValue, Value constValue, ArrayRef<int64_t> reshapedShape) {
   ElementsAttr constElements = getConstValueElements(constValue);
@@ -395,28 +408,6 @@ struct ElementWiseBinaryOpImpl<ONNXMaxOp, T> {
   static T eval(T lhs, T rhs) { return std::max<T>(lhs, rhs); }
 };
 
-template <>
-struct ElementWiseBinaryOpImpl<ONNXModOp, int64_t, EnableNotBool<int64_t>> {
-  static int64_t eval(int64_t lhs, int64_t rhs) {
-    // The original calculation for mod
-    int64_t mod = lhs % rhs;
-    // Handle the case when one of the int values are negative
-    // If both int values are positive or multiples of each other, we can
-    // calculate as normal
-    if ((mod != 0) && ((lhs < 0) ^ (rhs < 0)))
-      return (mod + rhs);
-    return mod;
-  }
-};
-
-template <>
-struct ElementWiseBinaryOpImpl<ONNXModOp, double, EnableNotBool<double>> {
-  static double eval(double lhs, double rhs) {
-    // Rounding to match the results of the backend tests
-    return (std::floor(fmod(lhs, rhs) * 1000000000) / 1000000000);
-  }
-};
-
 template <typename T>
 struct ElementWiseBinaryOpImpl<ONNXEqualOp, T> {
   static bool eval(T lhs, T rhs) { return lhs == rhs; }
@@ -482,6 +473,64 @@ Value ConstPropElementwiseBinary(PatternRewriter &rewriter,
   ElementsAttr resultElements = elementsBuilder.combine(lhs, rhs, replacingType,
       elementwiseBinaryOpCombiner<ElementwiseBinaryOp>(operandsElemType));
   return createReplacingConstantOp(rewriter, replacingValue, resultElements);
+}
+
+// Called by the TableGen-generated ModConstPropPattern.
+[[maybe_unused]] bool canFoldMod(Value rhsValue) {
+  ElementsAttr rhs = getConstValueElements(rhsValue);
+  if (!isa<IntegerType>(rhs.getElementType()))
+    return true;
+  if (rhs.isSplat())
+    return !rhs.getSplatValue<APInt>().isZero();
+  return llvm::none_of(rhs.getValues<APInt>(),
+      [](const APInt &value) { return value.isZero(); });
+}
+
+template <bool truncate>
+WideNum modFloat(WideNum lhs, WideNum rhs) {
+  double divisor = rhs.dbl;
+  double remainder = std::fmod(lhs.dbl, divisor);
+  if constexpr (!truncate) {
+    if (remainder == 0.0)
+      remainder = std::copysign(0.0, divisor);
+    else if (!std::isnan(remainder) &&
+             std::signbit(remainder) != std::signbit(divisor))
+      remainder += divisor;
+  }
+  return WideNum::widen<BType::DOUBLE>(remainder);
+}
+
+template <bool truncate>
+WideNum modSigned(WideNum lhs, WideNum rhs) {
+  // A divisor of -1 always gives zero and avoids overflow for INT64_MIN.
+  int64_t divisor = rhs.i64;
+  int64_t remainder = divisor == -1 ? 0 : lhs.i64 % divisor;
+  if (!truncate && remainder != 0 && ((remainder < 0) != (divisor < 0)))
+    remainder += divisor;
+  return WideNum::widen<BType::INT64>(remainder);
+}
+
+Value constPropMod(
+    PatternRewriter &rewriter, Value result, Value lhsValue, Value rhsValue) {
+  auto op = cast<ONNXModOp>(result.getDefiningOp());
+  ElementsAttr lhs = getConstValueElements(lhsValue);
+  ElementsAttr rhs = getConstValueElements(rhsValue);
+  auto resultType = cast<ShapedType>(result.getType());
+  Type elementType = lhs.getElementType();
+  bool truncate = op.getFmod() == 1;
+  WideNum (*combine)(WideNum, WideNum);
+  if (isa<FloatType>(elementType))
+    combine = truncate ? modFloat<true> : modFloat<false>;
+  else if (elementType.isUnsignedInteger())
+    combine = [](WideNum a, WideNum b) {
+      return WideNum::widen<BType::UINT64>(a.u64 % b.u64);
+    };
+  else
+    combine = truncate ? modSigned<true> : modSigned<false>;
+
+  OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
+  return createReplacingConstantOp(
+      rewriter, result, elementsBuilder.combine(lhs, rhs, resultType, combine));
 }
 
 /// Do element-wise binary calculation of a variadic value and create an
@@ -650,6 +699,21 @@ struct ElementWiseUnaryOpImpl<ONNXSigmoidOp, T, EnableFloatingPoint<T>> {
 };
 
 template <typename T>
+struct ElementWiseUnaryOpImpl<ONNXSignOp, T, EnableNotBool<T>> {
+  static T eval(T val) {
+    if constexpr (std::is_unsigned_v<T>) {
+      return val != 0;
+    } else {
+      if constexpr (std::is_floating_point_v<T>) {
+        if (std::isnan(val))
+          return val;
+      }
+      return static_cast<T>((T(0) < val) - (val < T(0)));
+    }
+  }
+};
+
+template <typename T>
 struct ElementWiseUnaryOpImpl<ONNXSinOp, T, EnableFloatingPoint<T>> {
   static T eval(T val) { return sin(val); }
 };
@@ -709,8 +773,15 @@ Value createNegOfConstantExpression(
     return ConstPropElementwiseUnary<ONNXNegOp>(
         rewriter, replacingValue, input);
 
-  return ONNXNegOp::create(
+  auto neg = ONNXNegOp::create(
       rewriter, input.getLoc(), replacingValue.getType(), input);
+  // The containing Add can use Neg as a constant operand in this pass.
+  OpBuilder::InsertionGuard guard(rewriter);
+  rewriter.setInsertionPoint(neg);
+  if (auto deferred = formDeferredFoldableExpression(neg, rewriter);
+      succeeded(deferred))
+    return *deferred;
+  return neg.getResult();
 }
 
 //===----------------------------------------------------------------------===//
@@ -961,9 +1032,42 @@ bool isMatMulIntegerRhsZero(Value matrixValue, Value zeroPointValue) {
       matrixValue, zeroPointValue, reshapeMatMulIntegerRhsZero);
 }
 
+// True if slice only slices the last axis with positive constant steps. Such a
+// slice keeps the per-N layout of its input, so a per-N bias on its result is
+// still a bias of the producing linear op.
+static bool isLastAxisSlice(ONNXSliceOp slice) {
+  auto dataType = dyn_cast<ShapedType>(slice.getData().getType());
+  if (!dataType || !dataType.hasRank())
+    return false;
+  int64_t rank = dataType.getRank();
+  SmallVector<int64_t> starts, axes, steps;
+  if (!getI64ValuesFromONNXConstantOp(slice.getStarts(), starts))
+    return false;
+  if (isNoneValue(slice.getAxes())) {
+    for (int64_t i = 0, e = starts.size(); i < e; ++i)
+      axes.push_back(i);
+  } else if (!getI64ValuesFromONNXConstantOp(slice.getAxes(), axes)) {
+    return false;
+  }
+  if (axes.empty() || !llvm::all_of(axes, [&](int64_t axis) {
+        return (axis < 0 ? axis + rank : axis) == rank - 1;
+      }))
+    return false;
+  if (isNoneValue(slice.getSteps()))
+    return true;
+  return getI64ValuesFromONNXConstantOp(slice.getSteps(), steps) &&
+         llvm::all_of(steps, [](int64_t step) { return step > 0; });
+}
+
 bool canOpLikelyBeFusedWithBias(Value opValue) {
-  return llvm::isa_and_nonnull<ONNXConvOp, ONNXMatMulOp, ONNXGemmOp>(
-      opValue.getDefiningOp());
+  Operation *op = opValue.getDefiningOp();
+  if (auto slice = dyn_cast_or_null<ONNXSliceOp>(op)) {
+    if (!isLastAxisSlice(slice))
+      return false;
+    op = slice.getData().getDefiningOp();
+    return llvm::isa_and_nonnull<ONNXMatMulOp, ONNXGemmOp>(op);
+  }
+  return llvm::isa_and_nonnull<ONNXConvOp, ONNXMatMulOp, ONNXGemmOp>(op);
 }
 
 ElementsAttr getMatMulIntegerMatrixElements(
@@ -1113,6 +1217,38 @@ Value ConstPropSqueeze(
   ElementsAttr reshapedElements =
       ConstPropReshapeImpl(rewriter, replacingValue, input, reshapedShape);
   return createReplacingConstantOp(rewriter, replacingValue, reshapedElements);
+}
+
+//===----------------------------------------------------------------------===//
+// Code to perform constant propagation for GatherND.
+//===----------------------------------------------------------------------===//
+
+Value ConstPropGatherND(PatternRewriter &rewriter, Value replacingValue,
+    Value data, Value indices) {
+  OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
+  ElementsAttr dataElements = getConstValueElements(data);
+  ElementsAttr indicesElements = getConstValueElements(indices);
+  ElementsAttr gatheredElements =
+      elementsBuilder.gatherND(dataElements, indicesElements);
+  return createReplacingConstantOp(rewriter, replacingValue, gatheredElements);
+}
+
+//===----------------------------------------------------------------------===//
+// Code to perform constant propagation for CumSum.
+//===----------------------------------------------------------------------===//
+
+Value ConstPropCumSum(PatternRewriter &rewriter, Value replacingValue, Value x,
+    Value axis, IntegerAttr exclusive, IntegerAttr reverse) {
+  ElementsAttr xElements = getConstValueElements(x);
+  int64_t rank = xElements.getShapedType().getRank();
+  int64_t axisVal = getScalarNum(axis).i64;
+  if (axisVal < 0)
+    axisVal += rank;
+  OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
+  ElementsAttr summed =
+      elementsBuilder.cumSum(xElements, axisVal, exclusive.getSInt() != 0,
+          reverse.getSInt() != 0, addCombiner(xElements.getElementType()));
+  return createReplacingConstantOp(rewriter, replacingValue, summed);
 }
 
 //===----------------------------------------------------------------------===//
@@ -1366,9 +1502,15 @@ Value ConstPropConstantOfShape(PatternRewriter &rewriter, Value replacingValue,
 //===----------------------------------------------------------------------===//
 
 Value ConstPropRange(PatternRewriter &rewriter, Value replacingValue,
-    Value start, Value limit, Value delta) {
+    Value start, Value /*limit*/, Value delta) {
   ShapedType replacingType = mlir::cast<ShapedType>(replacingValue.getType());
 
+  // Range-27 is ambiguous about rounding because the description uses
+  // start + i * delta and the function body repeatedly adds delta.
+  // Constant folding always accumulates floating-point values in double,
+  // regardless of stash_type. This helps avoid the precision loss from
+  // repeated FP16 or BF16 additions that stash_type was added to address.
+  // Each output is rounded to the result element type.
   OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
   ElementsAttr rangeElements = elementsBuilder.range(
       replacingType, getScalarNum(start), getScalarNum(delta));
@@ -1833,6 +1975,16 @@ public:
 
 #include "src/Dialect/ONNX/Transforms/ONNXConstProp.inc"
 
+class ReshapeConstantPropagation : public OpRewritePattern<ONNXReshapeOp> {
+public:
+  using OpRewritePattern<ONNXReshapeOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXReshapeOp op, PatternRewriter &rewriter) const override {
+    return ReshapeofConst(getContext()).matchAndRewrite(op, rewriter);
+  }
+};
+
 //===----------------------------------------------------------------------===//
 // Code to perform constant propagation for split.
 // Not done with tablegen which doesn't support variadic results.
@@ -1885,10 +2037,11 @@ public:
 
   LogicalResult matchAndRewrite(
       ONNXSplitOp splitOp, PatternRewriter &rewriter) const override {
-    if (!isDenseONNXConstant(splitOp.getInput()))
+    if (!getDenseOrDisposableConstLikeElements(splitOp.getInput()))
       return failure();
     Value split = splitOp.getSplit();
-    if (!(isa<NoneType>(split.getType()) || isDenseONNXConstant(split)))
+    if (!isa<NoneType>(split.getType()) &&
+        !getDenseOrDisposableConstLikeElements(split))
       return failure();
 
     rewriter.replaceOp(splitOp,
@@ -2596,8 +2749,20 @@ public:
             dqOp, "unsupported per-axis scale/zp");
     }
 
-    FloatType f64Type = rewriter.getF64Type();
     OnnxElementsAttrBuilder elementsBuilder(rewriter.getContext());
+
+    // Splat x and non-f32 results take the generic path below.
+    if (!xElems.isSplat()) {
+      if (ElementsAttr dequantized =
+              dequantizeDirect(elementsBuilder, xElems, scaleElems, zpElems,
+                  axis, RankedTensorType::get(xShape, floatType))) {
+        rewriter.replaceOp(dqOp,
+            createReplacingConstantOp(rewriter, dqOp.getY(), dequantized));
+        return success();
+      }
+    }
+
+    FloatType f64Type = rewriter.getF64Type();
 
     // Reshape a per-axis scale/zp (1-D of length xShape[axis]) so it
     // broadcasts against x's shape; per-tensor (scalar) needs no reshape.
@@ -2640,6 +2805,59 @@ public:
   }
 
 private:
+  static double pick(ArrayRef<double> v, int64_t channel) {
+    return v.size() == 1 ? v[0] : v[channel];
+  }
+
+  // y = (x - zp) * scale over [outer, axisDim, inner].
+  template <BType XTag>
+  static ElementsAttr dequantizeTyped(OnnxElementsAttrBuilder &builder,
+      ElementsAttr xElems, ShapedType yType, ArrayRef<double> scales,
+      ArrayRef<double> zps, int64_t axisDim, int64_t inner) {
+    ArrayBuffer<CppType<XTag>> xBuf = getElementsArray<CppType<XTag>>(xElems);
+    ArrayRef<CppType<XTag>> x = xBuf.get();
+    return builder.fromArray<float>(yType, [&](MutableArrayRef<float> y) {
+      for (size_t i = 0, n = y.size(); i < n;) {
+        for (int64_t c = 0; c < axisDim; ++c) {
+          double s = scales.size() == 1 ? scales[0] : scales[c];
+          double z = zps.size() == 1 ? zps[0] : zps[c];
+          for (int64_t k = 0; k < inner; ++k, ++i) {
+            double v = WideNum::widen<XTag>(x[i]).template to<double>(XTag);
+            y[i] = static_cast<float>((v - z) * s);
+          }
+        }
+      }
+    });
+  }
+
+  // Writes the f32 result directly instead of keeping the generic path's f64
+  // buffer alive. Null if the result is not f32.
+  static ElementsAttr dequantizeDirect(OnnxElementsAttrBuilder &builder,
+      ElementsAttr xElems, ElementsAttr scaleElems, ElementsAttr zpElems,
+      int64_t axis, ShapedType yType) {
+    if (!yType.getElementType().isF32())
+      return ElementsAttr();
+    static const double zero = 0.0;
+    FloatType f64 = Float64Type::get(yType.getContext());
+    ArrayBuffer<double> scales =
+        getElementsArray<double>(builder.castToFPElementType(scaleElems, f64));
+    ArrayBuffer<double> zps =
+        zpElems ? getElementsArray<double>(
+                      builder.castToFPElementType(zpElems, f64))
+                : ArrayBuffer<double>(ArrayRef<double>(zero));
+
+    int64_t axisDim = 1, inner = yType.getNumElements();
+    if (scales.get().size() > 1 || zps.get().size() > 1) {
+      axisDim = yType.getDimSize(axis);
+      inner = ShapedType::getNumElements(yType.getShape().drop_front(axis + 1));
+    }
+    return dispatchByBType(
+        btypeOfMlirType(xElems.getElementType()), [&](auto xTag) {
+          return dequantizeTyped<decltype(xTag)::value>(
+              builder, xElems, yType, scales.get(), zps.get(), axisDim, inner);
+        });
+  }
+
   bool foldWeights;
 };
 
@@ -2841,6 +3059,13 @@ LogicalResult onnx_mlir::normalizeDequantizationInDeferredBodies(
     return WalkResult::advance();
   });
   return failure(result.wasInterrupted());
+}
+
+void onnx_mlir::populateReshapeConstantPropagation(
+    RewritePatternSet &patterns, PatternBenefit benefit) {
+  if (isConstantPropagationDisabled())
+    return;
+  patterns.insert<ReshapeConstantPropagation>(patterns.getContext(), benefit);
 }
 
 void onnx_mlir::getConstPropONNXToONNXPatterns(RewritePatternSet &patterns,

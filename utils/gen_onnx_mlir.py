@@ -8,7 +8,7 @@
 # `make OMONNXOpsIncTranslation` in the build dir.
 # Alternatively, gen_onnx_mlir_multiple_custom_ops.sh can be used to generate
 # the ONNX Dialect with custom dialect extensions.
-# Before running these scripts, ensure that onnx==1.22.0 is installed
+# Before running these scripts, ensure that onnx==1.23.2 is installed
 # in the python environment.
 # If the changes are not seen, then you need to rebuild the entire onnx-mlir.
 
@@ -81,7 +81,7 @@ list_operation_version = args.list_operation_version
 
 # ==UPDATE_ONNX_VERSION_OPSET==
 # Look for tag above and update all references when upgrading the ONNX support within ONNX-MLIR.
-current_onnx_version = "1.22.0"
+current_onnx_version = "1.23.2"
 
 # Check the version of onnx package being used.
 # Allow version mismatch if only processing custom ops from YAML
@@ -123,27 +123,27 @@ version_dict = {
         "Asinh": [22],
         "Atan": [22],
         "Atanh": [22],
-        "Attention": [23],
+        "Attention": [25],
         "AveragePool": [22],
         "BatchNormalization": [15, 9],
         "Bernoulli": [22],
-        "BitShift": [11],
+        "BitShift": [28],
         "BitwiseAnd": [18],
         "BitwiseNot": [18],
         "BitwiseOr": [18],
         "BitwiseXor": [18],
         "BlackmanWindow": [17],
-        "Cast": [21],
-        "CastLike": [21],
+        "Cast": [28],
+        "CastLike": [25],
         "Ceil": [13],
-        "Celu": [12],
+        "Celu": [28],
         "CenterCropPad": [18],
         "Clip": [13, 12, 11, 6],
-        "Compress": [11],
+        "Compress": [28],
         "Concat": [13],
         "ConcatFromSequence": [11],
-        "Constant": [21],
-        "ConstantOfShape": [21],
+        "Constant": [25],
+        "ConstantOfShape": [25],
         "Conv": [22],
         "ConvInteger": [10],
         "ConvTranspose": [22],
@@ -152,21 +152,21 @@ version_dict = {
         "Col2Im": [18],
         "CumSum": [14],
         "DeformConv": [22],
-        "DepthToSpace": [13],
+        "DepthToSpace": [28],
         "DequantizeLinear": [21],
         "Det": [22],
         "DFT": [20, 17],
         "Div": [14],
         "Dropout": [22],
         "DynamicQuantizeLinear": [11],
-        "Einsum": [12],
+        "Einsum": [28],
         "Elu": [22],
         "Equal": [19],
         "Erf": [13],
         "Exp": [13],
         "Expand": [13],
         "EyeLike": [22],
-        "Flatten": [21],
+        "Flatten": [25],
         "Floor": [13],
         "GRU": [22],
         "Gather": [13],
@@ -175,7 +175,7 @@ version_dict = {
         "Gelu": [20],
         "Gemm": [13],
         "GlobalAveragePool": [22],
-        "GlobalLpPool": [2],
+        "GlobalLpPool": [22],
         "GlobalMaxPool": [22],
         "Greater": [13],
         "GreaterOrEqual": [16],
@@ -186,8 +186,8 @@ version_dict = {
         "HardSigmoid": [22],
         "Hardmax": [13],
         "HardSwish": [22],
-        "Identity": [21],
-        "If": [21],
+        "Identity": [25],
+        "If": [25],
         "ImageDecoder": [20],
         "InstanceNormalization": [22],
         "IsInf": [20],
@@ -200,7 +200,7 @@ version_dict = {
         "LessOrEqual": [16],
         "Log": [13],
         "LogSoftmax": [13],
-        "Loop": [21],
+        "Loop": [25],
         "LpNormalization": [22],
         "LpPool": [22],
         "MatMul": [13],
@@ -214,7 +214,7 @@ version_dict = {
         "MelWeightMatrix": [17],
         "Min": [13],
         "Mish": [22],
-        "Mod": [13],
+        "Mod": [28],
         "Mul": [14],
         "Multinomial": [22],
         "Neg": [13],
@@ -222,13 +222,13 @@ version_dict = {
         "NonMaxSuppression": [11],
         "NonZero": [13],
         "Not": [1],
-        "OneHot": [11],
-        "Optional": [15],
-        "OptionalGetElement": [18],
-        "OptionalHasElement": [18],
+        "OneHot": [28],
+        "Optional": [28],
+        "OptionalGetElement": [28],
+        "OptionalHasElement": [28],
         "Or": [7],
         "PRelu": [16],
-        "Pad": [21, 18, 13, 11, 2],
+        "Pad": [25, 18, 13, 11, 2],
         "Pow": [15],
         "QLinearConv": [10],
         "QLinearMatMul": [21],
@@ -238,12 +238,12 @@ version_dict = {
         "RandomNormalLike": [22],
         "RandomUniform": [22],
         "RandomUniformLike": [22],
-        "Range": [11],
+        "Range": [27],
         "Reciprocal": [13],
         "ReduceL1": [18, 13],
         "ReduceL2": [18, 13],
-        "ReduceLogSum": [18, 13],
-        "ReduceLogSumExp": [18, 13],
+        "ReduceLogSum": [28, 18, 13],
+        "ReduceLogSumExp": [28, 18, 13],
         "ReduceMax": [20, 18, 13],
         "ReduceMean": [18, 13],
         "ReduceMin": [20, 18, 13],
@@ -252,13 +252,14 @@ version_dict = {
         "ReduceSumSquare": [18, 13],
         "RegexFullMatch": [20],
         "Relu": [14],
-        "Reshape": [21],
+        "Reshape": [25],
         "Resize": [19, 18, 13, 11, 10],
-        "ReverseSequence": [10],
+        "ReverseSequence": [28],
+        "RMSNormalization": [23],
         "RoiAlign": [22],
         "RotaryEmbedding": [23],
         "Round": [22],
-        "Scan": [21],
+        "Scan": [25],
         "Scatter": [11],
         "ScatterElements": [18],
         "ScatterND": [18],
@@ -270,23 +271,23 @@ version_dict = {
         "SequenceInsert": [11],
         "SequenceLength": [11],
         "SequenceMap": [17],
-        "Shape": [21],
+        "Shape": [25],
         "Shrink": [9],
         "Sigmoid": [13],
         "Sign": [13],
         "Sin": [22],
         "Sinh": [22],
-        "Size": [21],
+        "Size": [25],
         "Slice": [13],
         "Softmax": [13, 11],
         "SoftmaxCrossEntropyLoss": [13],
         "Softplus": [22],
         "Softsign": [22],
-        "SpaceToDepth": [13],
+        "SpaceToDepth": [28],
         "Split": [18, 13, 11],
-        "SplitToSequence": [11],
+        "SplitToSequence": [24],
         "Sqrt": [13],
-        "Squeeze": [21, 11],
+        "Squeeze": [25, 11],
         "StringConcat": [20],
         "StringNormalizer": [10],
         "StringSplit": [20],
@@ -299,10 +300,10 @@ version_dict = {
         "ThresholdedRelu": [22],
         "Tile": [13],
         "TopK": [24],
-        "Transpose": [21],
+        "Transpose": [25],
         "Trilu": [14],
-        "Unique": [11],
-        "Unsqueeze": [21, 11],
+        "Unique": [28],
+        "Unsqueeze": [25, 11],
         "Upsample": [10, 7],
         "Where": [16],
         "Xor": [7],
@@ -596,10 +597,8 @@ narrow_integer_data_types = [
 # Values are dicts of type_param -> extra allowed type strings:
 #   "*" applies to all type params, named keys (e.g. "T4") target one param.
 special_type_constraints = {
-    # FIXME(FXML-4138): Celu opset 12 is float-only; widen with bf16 here until
-    # opset 28 lands with bfloat16 support.
-    "Celu": {
-        "T": ["tensor(bfloat16)", "tensor(float16)"],
+    "Shrink": {
+        "T": ["tensor(bfloat16)"],
     },
     "QLinearConv": {
         "*": ["tensor(uint16)"],
@@ -607,6 +606,9 @@ special_type_constraints = {
     },
     "QLinearMatMul": {
         "*": ["tensor(int16)", "tensor(uint16)"],
+    },
+    "MatMul": {
+        "T": ["tensor(int8)"],
     },
     "Concat": {
         "T": ["tensor(uint4)", "tensor(int4)"],
@@ -629,10 +631,6 @@ special_type_constraints = {
     # Index consumers whose indices operand is a named type-constraint param.
     # Widen so they accept the smaller unsigned index widths (ui16/ui32) that
     # our index producers can emit.
-    "OneHot": {
-        # T1 is the `indices` operand's type param.
-        "T1": ["tensor(uint16)", "tensor(uint32)"],
-    },
     "MaxUnpool": {
         # T2 is shared by the `I` (indices) and `output_shape` operands.
         "T2": ["tensor(uint16)", "tensor(uint32)"],
@@ -666,12 +664,10 @@ special_type_constraints = {
     "ReduceL2": {
         "T": narrow_integer_data_types,
     },
-    "ReduceLogSum": {
-        "T": narrow_integer_data_types,
-    },
-    "ReduceLogSumExp": {
-        "T": narrow_integer_data_types,
-    },
+    "ReduceLogSumV18": {"T": narrow_integer_data_types},
+    "ReduceLogSumV13": {"T": narrow_integer_data_types},
+    "ReduceLogSumExpV18": {"T": narrow_integer_data_types},
+    "ReduceLogSumExpV13": {"T": narrow_integer_data_types},
     "ReduceMean": {
         "T": narrow_integer_data_types,
     },
@@ -683,9 +679,6 @@ special_type_constraints = {
     },
     "Scaler": {
         "T": narrow_integer_data_types,
-    },
-    "ReverseSequence": {
-        "T": ["tensor(bfloat16)"],
     },
 }
 
@@ -740,8 +733,10 @@ structural_inputs = {
     "ReduceL2": {"axes"},
     "ReduceL2V13": set(),
     "ReduceLogSum": {"axes"},
+    "ReduceLogSumV18": {"axes"},
     "ReduceLogSumV13": set(),
     "ReduceLogSumExp": {"axes"},
+    "ReduceLogSumExpV18": {"axes"},
     "ReduceLogSumExpV13": set(),
     "ReduceMax": {"axes"},
     "ReduceMaxV13": set(),
@@ -812,6 +807,8 @@ special_op_handler = dict(
 
 # Operations with custom assembly format (alphabetical order).
 OpsWithCustomAssemblyFormat = [
+    "Cast",
+    "CastLike",
     "Constant",
     "ConstantOfShape",
 ]
@@ -836,6 +833,7 @@ OpsWithCanonicalizer = [
     "BatchNormalizationV9",
     "BitwiseNot",
     "Cast",
+    "CastLike",
     "Ceil",
     "Clip",
     "Concat",
@@ -884,7 +882,11 @@ OpsWithCanonicalizer = [
     "ReduceMinV13",
     "ReduceProd",
     "ReduceLogSum",
+    "ReduceLogSumV18",
+    "ReduceLogSumV13",
     "ReduceLogSumExp",
+    "ReduceLogSumExpV18",
+    "ReduceLogSumExpV13",
     "ReduceSum",
     "ReduceSumSquare",
     "ReduceSumV11",
@@ -982,6 +984,7 @@ OpsWithVerifier = [
     "Reshape",
     "Resize",
     "ReverseSequence",
+    "RMSNormalization",
     "RoiAlign",
     "RotaryEmbedding",
     "ScatterElements",
@@ -1194,6 +1197,7 @@ OpsWithResultTypeInference = [
     "ConstantOfShape",
     "EyeLike",
     "If",
+    "LayerNormalization",
     "Loop",
     "RandomNormal",
     "RandomNormalLike",
@@ -1225,6 +1229,7 @@ custom_builder_unranked_ops_list = [
     "Neg",
     "Pad",
     "ReduceLogSum",
+    "ReduceLogSumV18",
     "ReduceMaxV13",
     "ReduceMaxV18",
     "ReduceMax",
@@ -1294,7 +1299,17 @@ custom_definition_misc = dict(
             """   let builders = [
   OpBuilder<(ins "Value":$input, "IntegerAttr":$saturate, "TypeAttr":$to), [{
    auto resultType = mlir::UnrankedTensorType::get(to.getValue());
-   build($_builder, $_state, resultType, input, saturate, to);
+   build($_builder, $_state, resultType, input, StringAttr(), saturate, to);
+  }] >,
+  OpBuilder<(ins "Value":$input, "StringAttr":$round_mode, "IntegerAttr":$saturate, "TypeAttr":$to), [{
+   auto resultType = mlir::UnrankedTensorType::get(to.getValue());
+   build($_builder, $_state, resultType, input, round_mode, saturate, to);
+  }] >,
+  OpBuilder<(ins "Type":$outputType, "Value":$input, "IntegerAttr":$saturate, "TypeAttr":$to), [{
+   build($_builder, $_state, outputType, input, StringAttr(), saturate, to);
+  }] >,
+  OpBuilder<(ins "Type":$outputType, "Value":$input, "int64_t":$saturate, "Type":$to), [{
+   build($_builder, $_state, outputType, input, "up", saturate, to);
   }] >
   ];""",
         ),
@@ -1355,6 +1370,13 @@ custom_definition_misc = dict(
 #     UINT4 = 21;  // Unsigned integer in range [0, 15]
 #     INT4 = 22;   // Signed integer in range [-8, 7], using two's-complement representation
 #
+#     FLOAT4E2M1 = 23;
+#     FLOAT8E8M0 = 24;
+#     UINT2 = 25;
+#     INT2 = 26;
+#     FLOAT6E2M3 = 27;
+#     FLOAT6E3M2 = 28;
+#
 #     // Future extensions go here.
 #   }
 onnx_types = (
@@ -1381,6 +1403,12 @@ onnx_types = (
     "float8e5m2fnuz",
     "uint4",
     "int4",
+    "float4e2m1",
+    "float8e8m0",
+    "uint2",
+    "int2",
+    "float6e2m3",
+    "float6e3m2",
 )
 tblgen_types = (
     "BF16",
@@ -1406,6 +1434,12 @@ tblgen_types = (
     "F8E5M2FNUZ",
     "AnyUI4",
     "AnyI4",
+    "F4E2M1FN",
+    "F8E8M0FNU",
+    "UI<2>",
+    "I<2>",
+    "F6E2M3FN",
+    "F6E3M2FN",
 )
 
 # Maximum count for actual type. Number more than MAX_NUM_TYPES will be used to encode
@@ -1525,7 +1559,7 @@ def tblgen_operand_type_to_cpp_type(op_type):
 def np_type_to_tblgen_attr_type(tstr):
     index = -1
     for i in range(len(onnx_types)):
-        if onnx_types[i] in tstr:
+        if onnx_types[i] == tstr:
             index = i
             break
     if index == -1:
@@ -1928,11 +1962,13 @@ def parse_type_str(allowedType):
         "seq": "SeqOf",
         "map": "TupleOf",
         "bool": "I1",
+        "uint2": "UI<2>",
         "uint4": "UI<4>",
         "uint8": "UI8",
         "uint16": "UI16",
         "uint32": "UI32",
         "uint64": "UI64",
+        "int2": "I<2>",
         "int4": "I<4>",
         "int8": "I8",
         "int16": "I16",
@@ -1946,6 +1982,10 @@ def parse_type_str(allowedType):
         "float8e4m3fnuz": "F8E4M3FNUZ",
         "float8e5m2": "F8E5M2",
         "float8e5m2fnuz": "F8E5M2FNUZ",
+        "float4e2m1": "F4E2M1FN",
+        "float6e2m3": "F6E2M3FN",
+        "float6e3m2": "F6E3M2FN",
+        "float8e8m0": "F8E8M0FNU",
         "complex64": "Complex<F32>",
         "complex128": "Complex<F64>",
         "string": "StringType",
@@ -2566,6 +2606,27 @@ def main(args):  # type: (Type[Args]) -> None
                 version_dict[domain] = {}
             version_dict[domain].update(ops_dict)
 
+    if check_operation_version:
+        operator_schemas, _ = build_operator_schemas(custom_ops)
+        new_version_dict = defaultdict(dict)
+        for domain, support_map in operator_schemas:
+            for _, name_map in support_map:
+                for _, schema, _ in name_map:
+                    new_version_dict[domain][schema.name] = [schema.since_version]
+        for domain, version_map in version_dict.items():
+            for key in version_map:
+                if (
+                    not domain in new_version_dict
+                    or not key in new_version_dict[domain]
+                ):
+                    print("op {}.{} is not in the version".format(domain, key))
+                # Assume the top version will be upgraded to the latest version.
+                # The existing extra version (from index 1) will be kept.
+                for x in version_map[key][1:]:
+                    new_version_dict[domain][key].append(x)
+        pprint.pprint(new_version_dict)
+        return
+
     curr_utc_time = datetime.datetime.now(datetime.timezone.utc).strftime(
         "%m/%d/%Y, %H:%M:%S"
     )
@@ -3089,20 +3150,6 @@ def main(args):  # type: (Type[Args]) -> None
 
     op_importer.write("\n// clang-format on\n")
 
-    if check_operation_version:
-        for domain, version_map in version_dict.items():
-            for key in version_map:
-                if (
-                    not domain in new_version_dict
-                    or not key in new_version_dict[domain]
-                ):
-                    print("op {}.{} is not in the version".format(domain, key))
-                # Assume the top version will be upgraded to the latest version.
-                # The existing extra version (from index 1) will be kept.
-                for x in version_map[key][1:]:
-                    new_version_dict[domain][key].append(x)
-        pprint.pprint(new_version_dict)
-
 
 if __name__ == "__main__":
     curr_dir = os.path.dirname(os.path.realpath(__file__))
@@ -3115,7 +3162,7 @@ if __name__ == "__main__":
         # both of them as true. Otherwise, one of them runs as a dry-run and one
         # of them runs as a real run creating unnecessary artifacts in the wrong
         # locations in the build tree.
-        if dry_run:
+        if dry_run or check_operation_version or list_operation_version:
             op_def = StringIO()
             op_importer = StringIO()
         else:

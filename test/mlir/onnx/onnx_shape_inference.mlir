@@ -1650,7 +1650,7 @@ func.func @test_space_to_depth(%arg0 : tensor<1x16x32x64xf32>) -> tensor<*xf32> 
   "onnx.Return"(%0) : (tensor<*xf32>) -> ()
 
   // CHECK-LABEL: test_space_to_depth
-  // CHECK: [[RES:%.+]] = "onnx.SpaceToDepth"(%arg0) {blocksize = 4 : si64} : (tensor<1x16x32x64xf32>) -> tensor<1x256x8x16xf32>
+  // CHECK: [[RES:%.+]] = "onnx.SpaceToDepth"(%arg0) {blocksize = 4 : si64, mode = "DCR"} : (tensor<1x16x32x64xf32>) -> tensor<1x256x8x16xf32>
   // CHECK: onnx.Return [[RES]] : tensor<1x256x8x16xf32>
 }
 
@@ -2043,7 +2043,7 @@ func.func @test_cast_1(%arg0 : tensor<2x3x4xf32>) -> tensor<*xf32> {
   "onnx.Return"(%1) : (tensor<*xf32>) -> ()
 
   // CHECK-LABEL: test_cast_1
-  // CHECK: [[RES:%.+]] = "onnx.Cast"(%arg0) {saturate = 1 : si64, to = f32} : (tensor<2x3x4xf32>) -> tensor<2x3x4xf32>
+  // CHECK: [[RES:%.+]] = onnx.Cast(%arg0) {to = f32} : (tensor<2x3x4xf32>) -> tensor<2x3x4xf32>
   // CHECK: onnx.Return [[RES]] : tensor<2x3x4xf32>
 }
 
@@ -2054,7 +2054,7 @@ func.func @test_cast_2(%arg0 : tensor<2x3x4xf32>) -> tensor<*xui8> {
   "onnx.Return"(%1) : (tensor<*xui8>) -> ()
 
   // CHECK-LABEL: test_cast_2
-  // CHECK: [[RES:%.+]] = "onnx.Cast"(%arg0) {saturate = 1 : si64, to = ui8} : (tensor<2x3x4xf32>) -> tensor<2x3x4xui8>
+  // CHECK: [[RES:%.+]] = onnx.Cast(%arg0) {to = ui8} : (tensor<2x3x4xf32>) -> tensor<2x3x4xui8>
   // CHECK: onnx.Return [[RES]] : tensor<2x3x4xui8>
 }
 
@@ -2065,7 +2065,7 @@ func.func @test_cast_3(%arg0 : tensor<2x3x4xf32>) -> tensor<*xi8> {
   "onnx.Return"(%1) : (tensor<*xi8>) -> ()
 
   // CHECK-LABEL: test_cast_3
-  // CHECK: [[RES:%.+]] = "onnx.Cast"(%arg0) {saturate = 1 : si64, to = i8} : (tensor<2x3x4xf32>) -> tensor<2x3x4xi8>
+  // CHECK: [[RES:%.+]] = onnx.Cast(%arg0) {to = i8} : (tensor<2x3x4xf32>) -> tensor<2x3x4xi8>
   // CHECK: onnx.Return [[RES]] : tensor<2x3x4xi8>
 }
 
@@ -2076,7 +2076,7 @@ func.func @test_cast_10(%arg0 : tensor<2x3x4xf32>) -> tensor<*xf16> {
   "onnx.Return"(%1) : (tensor<*xf16>) -> ()
 
   // CHECK-LABEL: test_cast_10
-  // CHECK: [[RES:%.+]] = "onnx.Cast"(%arg0) {saturate = 1 : si64, to = f16} : (tensor<2x3x4xf32>) -> tensor<2x3x4xf16>
+  // CHECK: [[RES:%.+]] = onnx.Cast(%arg0) {to = f16} : (tensor<2x3x4xf32>) -> tensor<2x3x4xf16>
   // CHECK: onnx.Return [[RES]] : tensor<2x3x4xf16>
 }
 
@@ -3140,7 +3140,7 @@ func.func @test_range(%arg0: tensor<f32>, %arg1: tensor<f32>, %arg2: tensor<f32>
   onnx.Return %0 : tensor<*xf32>
 
   // CHECK-LABEL: test_range
-  // CHECK: {{.*}} = "onnx.Range"(%arg0, %arg1, %arg2) : (tensor<f32>, tensor<f32>, tensor<f32>) -> tensor<?xf32>
+  // CHECK: {{.*}} = "onnx.Range"(%arg0, %arg1, %arg2) {stash_type = 1 : si64} : (tensor<f32>, tensor<f32>, tensor<f32>) -> tensor<?xf32>
 }
 
 // -----
@@ -3153,7 +3153,7 @@ func.func @test_range_float_constant() -> tensor<*xf32> {
   onnx.Return %0 : tensor<*xf32>
 
   // CHECK-LABEL: test_range_float_constant
-  // CHECK: {{.*}} = "onnx.Range"(%0, %1, %2) : (tensor<1xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<8xf32>
+  // CHECK: {{.*}} = "onnx.Range"(%0, %1, %2) {stash_type = 1 : si64} : (tensor<1xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<8xf32>
 }
 
 // -----
@@ -3166,7 +3166,7 @@ func.func @test_range_int_constant() -> tensor<*xi32> {
   onnx.Return %0 : tensor<*xi32>
 
   // CHECK-LABEL: test_range_int_constant
-  // CHECK: {{.*}} = "onnx.Range"(%0, %1, %2) : (tensor<1xi32>, tensor<1xi32>, tensor<1xi32>) -> tensor<8xi32>
+  // CHECK: {{.*}} = "onnx.Range"(%0, %1, %2) {stash_type = 1 : si64} : (tensor<1xi32>, tensor<1xi32>, tensor<1xi32>) -> tensor<8xi32>
 }
 
 // -----
@@ -4707,32 +4707,14 @@ func.func @test_layer_norm_2inputs(%arg0: tensor<12x3x5xf32>, %arg1: tensor<5xf3
 
 // Test RMS layer norm
 
-func.func @test_RMSlayer_norm_3inputs(%arg0: tensor<12x3x5xf32>, %arg1: tensor<5xf32>,  %arg2: tensor<5xf32>) -> tensor<*xf32> {
-  %Y, %InvStdDev = "onnx.RMSLayerNormalization"(%arg0, %arg1, %arg2) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<12x3x5xf32>, tensor<5xf32>, tensor<5xf32>) -> (tensor<*xf32>, tensor<*xf32>)
-  return %Y : tensor<*xf32>
-
-// mlir2FileCheck.py
-// CHECK-LABEL:  func.func @test_RMSlayer_norm_3inputs
-// CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<12x3x5xf32>, [[PARAM_1_:%.+]]: tensor<5xf32>, [[PARAM_2_:%.+]]: tensor<5xf32>) -> tensor<12x3x5xf32> {
-// CHECK:           [[Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[PARAM_0_]], [[PARAM_1_]], [[PARAM_2_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<12x3x5xf32>, tensor<5xf32>, tensor<5xf32>) -> (tensor<12x3x5xf32>, tensor<12x3x1xf32>)
-// CHECK:           return [[Y_]] : tensor<12x3x5xf32>
-// CHECK:         }
-}
-
-// -----
-
-// Test RMS layer norm
-
 func.func @test_RMSlayer_norm_2inputs(%arg0: tensor<12x3x5xf32>, %arg1: tensor<5xf32>) -> tensor<*xf32> {
-  %0 = "onnx.NoValue"() {value} : () -> none
-  %Y, %InvStdDev = "onnx.RMSLayerNormalization"(%arg0, %arg1, %0) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<12x3x5xf32>, tensor<5xf32>, none) -> (tensor<*xf32>, tensor<*xf32>)
+  %Y = "onnx.RMSNormalization"(%arg0, %arg1) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<12x3x5xf32>, tensor<5xf32>) -> tensor<*xf32>
   return %Y : tensor<*xf32>
 
 // mlir2FileCheck.py
 // CHECK-LABEL:  func.func @test_RMSlayer_norm_2inputs
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<12x3x5xf32>, [[PARAM_1_:%.+]]: tensor<5xf32>) -> tensor<12x3x5xf32> {
-// CHECK:           [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
-// CHECK:           [[Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[PARAM_0_]], [[PARAM_1_]], [[VAR_0_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<12x3x5xf32>, tensor<5xf32>, none) -> (tensor<12x3x5xf32>, tensor<12x3x1xf32>)
+// CHECK:           [[Y_:%.+]] = "onnx.RMSNormalization"([[PARAM_0_]], [[PARAM_1_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<12x3x5xf32>, tensor<5xf32>) -> tensor<12x3x5xf32>
 // CHECK:           return [[Y_]] : tensor<12x3x5xf32>
 // CHECK:         }
 }
@@ -4952,7 +4934,7 @@ func.func @test_slice_negative_steps(%arg0: tensor<100x200xf32>) -> tensor<*xf32
   %ends = "onnx.Constant"() {value = dense<[10, 20]> : tensor<2xi64> } : () -> tensor<2xi64>
   %steps = "onnx.Constant"() {value = dense<[-5, -10]> : tensor<2xi64> } : () -> tensor<2xi64>
   %1 = "onnx.Slice"(%arg0, %starts, %ends, %axes, %steps) : (tensor<100x200xf32>, tensor<2xi64>, tensor<2xi64>, tensor<2xi64>, tensor<2xi64>) -> tensor<*xf32>
-  return %1 : tensor<*xf32> 
+  return %1 : tensor<*xf32>
 }
 // CHECK-LABEL:  func.func @test_slice_negative_steps
 // CHECK:          "onnx.Slice"
@@ -4965,7 +4947,7 @@ func.func @test_slice_negative_steps_mixed_dialects(%arg0: tensor<100x200xf32>) 
   %ends = "tosa.const"() {value = dense<[10, 20]> : tensor<2xi64> } : () -> tensor<2xi64>
   %steps = "tosa.const"() {value = dense<[-5, -10]> : tensor<2xi64> } : () -> tensor<2xi64>
   %1 = "onnx.Slice"(%arg0, %starts, %ends, %axes, %steps) : (tensor<100x200xf32>, tensor<2xi64>, tensor<2xi64>, tensor<2xi64>, tensor<2xi64>) -> tensor<*xf32>
-  return %1 : tensor<*xf32> 
+  return %1 : tensor<*xf32>
 }
 // CHECK-LABEL:  func.func @test_slice_negative_steps_mixed_dialects
 // CHECK:          "onnx.Slice"
@@ -5021,57 +5003,57 @@ func.func @test_rotary_embedding_3d_no_pos_ids(%data: tensor<1x128x3072xf32>, %c
 
 func.func @test_attention_4d(%q: tensor<1x32x128x96xf32>, %k: tensor<1x16x128x96xf32>, %v: tensor<1x16x128x48xf32>) -> tensor<*xf32> {
   %none = "onnx.NoValue"() {value} : () -> none
-  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none) : (tensor<1x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, none, none) -> (tensor<*xf32>, none, none, none)
+  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) : (tensor<1x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, none, none, none) -> (tensor<*xf32>, none, none, none)
   return %out : tensor<*xf32>
 }
 // CHECK-LABEL:  func.func @test_attention_4d
 // CHECK:          "onnx.Attention"
-// CHECK-SAME:       (tensor<1x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, none, none) -> (tensor<1x32x128x48xf32>
+// CHECK-SAME:       (tensor<1x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, none, none, none) -> (tensor<1x32x128x48xf32>
 
 func.func @test_attention_3d(%q: tensor<1x128x3072xf32>, %k: tensor<1x128x1536xf32>, %v: tensor<1x128x768xf32>) -> tensor<*xf32> {
   %none = "onnx.NoValue"() {value} : () -> none
-  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none) {q_num_heads = 32: si64, kv_num_heads = 16: si64} : (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, none, none) -> (tensor<*xf32>, none, none, none)
+  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) {q_num_heads = 32: si64, kv_num_heads = 16: si64} : (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, none, none, none) -> (tensor<*xf32>, none, none, none)
   return %out : tensor<*xf32>
 }
 // CHECK-LABEL:  func.func @test_attention_3d
 // CHECK:          "onnx.Attention"
-// CHECK-SAME:       (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, none, none) -> (tensor<1x128x1536xf32>
+// CHECK-SAME:       (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, none, none, none) -> (tensor<1x128x1536xf32>
 
 func.func @test_attention_4d_present_kv(%q: tensor<1x32x128x96xf32>, %k: tensor<1x16x128x96xf32>, %v: tensor<1x16x128x48xf32>, %past_k: tensor<1x16x256x96xf32>, %past_v: tensor<1x16x256x48xf32>) -> tensor<*xf32> {
   %none = "onnx.NoValue"() {value} : () -> none
-  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v) : (tensor<1x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf32>, none)
+  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none) : (tensor<1x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf32>, none)
   return %out : tensor<*xf32>
 }
 // CHECK-LABEL:  func.func @test_attention_4d_present_kv
 // CHECK:          "onnx.Attention"
-// CHECK-SAME:        (tensor<1x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>) -> (tensor<1x32x128x48xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x48xf32>, none)
+// CHECK-SAME:        (tensor<1x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>, none) -> (tensor<1x32x128x48xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x48xf32>, none)
 
 func.func @test_attention_4d_qk_output(%q: tensor<1x32x128x96xf32>, %k: tensor<1x16x128x96xf32>, %v: tensor<1x16x128x48xf32>, %past_k: tensor<1x16x256x96xf32>, %past_v: tensor<1x16x256x48xf32>) -> tensor<*xf32> {
   %none = "onnx.NoValue"() {value} : () -> none
-  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v) {qk_matmul_output_mode = 1: si64 }: (tensor<1x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf32>, tensor<*xf32>)
+  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none) {qk_matmul_output_mode = 1: si64 }: (tensor<1x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf32>, tensor<*xf32>)
   return %out : tensor<*xf32>
 }
 // CHECK-LABEL:  func.func @test_attention_4d_qk_output
 // CHECK:          "onnx.Attention"
-// CHECK-SAME:       (tensor<1x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>) -> (tensor<1x32x128x48xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x48xf32>, tensor<1x16x384x48xf32>)
+// CHECK-SAME:       (tensor<1x32x128x96xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>, none) -> (tensor<1x32x128x48xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x48xf32>, tensor<1x32x128x384xf32>)
 
 func.func @test_attention_3d_inputs_4d_present_kv(%q: tensor<1x128x3072xf32>, %k: tensor<1x128x1536xf32>, %v: tensor<1x128x768xf32>, %past_k: tensor<1x16x256x96xf32>, %past_v: tensor<1x16x256x48xf32>) -> tensor<*xf32> {
   %none = "onnx.NoValue"() {value} : () -> none
-  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v) {q_num_heads = 32: si64, kv_num_heads = 16: si64} : (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf32>, none)
+  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none) {q_num_heads = 32: si64, kv_num_heads = 16: si64} : (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf32>, none)
   return %out : tensor<*xf32>
 }
 // CHECK-LABEL:  func.func @test_attention_3d_inputs_4d_present_kv
 // CHECK:          "onnx.Attention"
-// CHECK-SAME:        (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>) -> (tensor<1x128x1536xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x48xf32>, none)
+// CHECK-SAME:        (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x768xf32>, none, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>, none) -> (tensor<1x128x1536xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x48xf32>, none)
 
 func.func @test_attention_3d_q_4d_kv(%q: tensor<1x128x3072xf32>, %k: tensor<1x16x128x96xf32>, %v: tensor<1x16x128x48xf32>) -> tensor<*xf32> {
   %none = "onnx.NoValue"() {value} : () -> none
-  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none) {q_num_heads = 32: si64} : (tensor<1x128x3072xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, none, none) -> (tensor<*xf32>, none, none, none)
+  %out, %present_k, %present_v, %qk_out = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) {q_num_heads = 32: si64} : (tensor<1x128x3072xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, none, none, none) -> (tensor<*xf32>, none, none, none)
   return %out : tensor<*xf32>
 }
 // CHECK-LABEL:  func.func @test_attention_3d_q_4d_kv
 // CHECK:          "onnx.Attention"
-// CHECK-SAME:       (tensor<1x128x3072xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, none, none) -> (tensor<1x128x1536xf32>
+// CHECK-SAME:       (tensor<1x128x3072xf32>, tensor<1x16x128x96xf32>, tensor<1x16x128x48xf32>, none, none, none, none) -> (tensor<1x128x1536xf32>
 
 // -----
 
@@ -5509,3 +5491,201 @@ func.func @test_tree_ensemble_no_n_targets_dynamic(%arg0: tensor<?x5xf32>) -> te
 }
 // CHECK-LABEL:  func.func @test_tree_ensemble_no_n_targets_dynamic
 // CHECK:          : (tensor<?x5xf32>) -> tensor<?x?xf32>
+
+// -----
+
+func.func @test_attention_present_without_past(%q: tensor<2x4x3x8xf32>, %k: tensor<2x4x5x8xf32>, %v: tensor<2x4x5x6xf16>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) : (tensor<2x4x3x8xf32>, tensor<2x4x5x8xf32>, tensor<2x4x5x6xf16>, none, none, none, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_present_without_past
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, tensor<2x4x5x8xf32>, tensor<2x4x5x6xf16>, tensor<2x4x3x5xf32>)
+
+// -----
+
+func.func @test_attention_unranked_past(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf16>, %past_k: tensor<*xf32>, %past_v: tensor<*xf16>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, none, tensor<*xf32>, tensor<*xf16>, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_unranked_past(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, tensor<2x2x?x8xf32>, tensor<2x2x?x6xf16>, tensor<2x4x3x?xf32>)
+
+// -----
+
+func.func @test_attention_ranked_key_unranked_value(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf16>, %past_k: tensor<2x2x7x8xf32>, %past_v: tensor<*xf16>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, none, tensor<2x2x7x8xf32>, tensor<*xf16>, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_ranked_key_unranked_value(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, tensor<2x2x12x8xf32>, tensor<2x2x12x6xf16>, tensor<2x4x3x12xf32>)
+
+// -----
+
+func.func @test_attention_unranked_key_ranked_value(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf16>, %past_k: tensor<*xf32>, %past_v: tensor<2x2x7x6xf16>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, none, tensor<*xf32>, tensor<2x2x7x6xf16>, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_unranked_key_ranked_value(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, tensor<2x2x12x8xf32>, tensor<2x2x12x6xf16>, tensor<2x4x3x12xf32>)
+
+// -----
+
+func.func @test_attention_dynamic_past(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf16>, %past_k: tensor<2x2x?x8xf32>, %past_v: tensor<2x2x?x6xf16>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, none, tensor<2x2x?x8xf32>, tensor<2x2x?x6xf16>, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_dynamic_past(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, tensor<2x2x?x8xf32>, tensor<2x2x?x6xf16>, tensor<2x4x3x?xf32>)
+
+// -----
+
+func.func @test_attention_dynamic_key_static_value(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf16>, %past_k: tensor<2x2x?x8xf32>, %past_v: tensor<2x2x7x6xf16>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, none, tensor<2x2x?x8xf32>, tensor<2x2x7x6xf16>, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_dynamic_key_static_value(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, tensor<2x2x12x8xf32>, tensor<2x2x12x6xf16>, tensor<2x4x3x12xf32>)
+
+// -----
+
+func.func @test_attention_mixed_types_with_past(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf16>, %past_k: tensor<2x2x7x8xf32>, %past_v: tensor<2x2x7x6xf16>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, none, tensor<2x2x7x8xf32>, tensor<2x2x7x6xf16>, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_mixed_types_with_past(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, tensor<2x2x12x8xf32>, tensor<2x2x12x6xf16>, tensor<2x4x3x12xf32>)
+
+// -----
+
+func.func @test_attention_empty_past(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf16>, %past_k: tensor<2x2x0x8xf32>, %past_v: tensor<2x2x0x6xf16>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none)  : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, none, tensor<2x2x0x8xf32>, tensor<2x2x0x6xf16>, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_empty_past(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, tensor<2x4x3x5xf32>)
+
+// -----
+
+func.func @test_attention_packed_no_past(%q: tensor<2x3x32xf32>, %k: tensor<2x5x16xf32>, %v: tensor<2x5x12xf16>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) {q_num_heads = 4 : si64, kv_num_heads = 2 : si64} : (tensor<2x3x32xf32>, tensor<2x5x16xf32>, tensor<2x5x12xf16>, none, none, none, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_packed_no_past(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x3x24xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, tensor<2x4x3x5xf32>)
+
+// -----
+
+func.func @test_attention_packed_with_past(%q: tensor<2x3x32xf32>, %k: tensor<2x5x16xf32>, %v: tensor<2x5x12xf16>, %past_k: tensor<2x2x7x8xf32>, %past_v: tensor<2x2x7x6xf16>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none) {q_num_heads = 4 : si64, kv_num_heads = 2 : si64} : (tensor<2x3x32xf32>, tensor<2x5x16xf32>, tensor<2x5x12xf16>, none, tensor<2x2x7x8xf32>, tensor<2x2x7x6xf16>, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_packed_with_past(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x3x24xf32>, tensor<2x2x12x8xf32>, tensor<2x2x12x6xf16>, tensor<2x4x3x12xf32>)
+
+// -----
+
+func.func @test_attention_external_lengths(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf16>, %lengths: tensor<2xi64>) -> (tensor<*xf32>, none, none, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %lengths) {left_window_size = 0 : si64, right_window_size = 0 : si64, qk_matmul_output_mode = 3 : si64, softmax_precision = 11 : si64} : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, none, none, none, tensor<2xi64>) -> (tensor<*xf32>, none, none, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, none, none, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_external_lengths(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, none, none, tensor<2x4x3x5xf32>)
+
+// -----
+
+func.func @test_attention_dynamic_batch(%q: tensor<?x4x3x8xf32>, %k: tensor<?x2x5x8xf32>, %v: tensor<?x2x5x6xf16>, %lengths: tensor<2xi64>) -> (tensor<*xf32>, none, none, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %lengths) {left_window_size = 0 : si64, right_window_size = 0 : si64, qk_matmul_output_mode = 3 : si64, softmax_precision = 11 : si64} : (tensor<?x4x3x8xf32>, tensor<?x2x5x8xf32>, tensor<?x2x5x6xf16>, none, none, none, tensor<2xi64>) -> (tensor<*xf32>, none, none, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, none, none, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_dynamic_batch(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<?x4x3x6xf32>, none, none, tensor<?x4x3x5xf32>)
+
+// -----
+
+func.func @test_attention_dynamic_lengths(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf16>, %lengths: tensor<?xi64>) -> (tensor<*xf32>, none, none, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %lengths) {left_window_size = 0 : si64, right_window_size = 0 : si64, qk_matmul_output_mode = 3 : si64, softmax_precision = 11 : si64} : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, none, none, none, tensor<?xi64>) -> (tensor<*xf32>, none, none, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, none, none, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_dynamic_lengths(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, none, none, tensor<2x4x3x5xf32>)
+
+// -----
+
+func.func @test_attention_unranked_lengths(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf16>, %lengths: tensor<*xi64>) -> (tensor<*xf32>, none, none, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %lengths) {left_window_size = 0 : si64, right_window_size = 0 : si64, qk_matmul_output_mode = 3 : si64, softmax_precision = 11 : si64} : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, none, none, none, tensor<*xi64>) -> (tensor<*xf32>, none, none, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, none, none, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_unranked_lengths(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, none, none, tensor<2x4x3x5xf32>)
+
+// -----
+
+func.func @test_attention_unranked_q(%q: tensor<*xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf16>, %lengths: tensor<2xi64>) -> (tensor<*xf32>, none, none, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %lengths) {left_window_size = 0 : si64, right_window_size = 0 : si64, qk_matmul_output_mode = 3 : si64, softmax_precision = 11 : si64} : (tensor<*xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, none, none, none, tensor<2xi64>) -> (tensor<*xf32>, none, none, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, none, none, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_unranked_q(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<*xf32>, none, none, tensor<*xf32>)
+
+// -----
+
+func.func @test_attention_scores_without_present(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x5x8xf32>, %v: tensor<2x2x5x6xf16>, %past_k: tensor<*xf32>, %past_v: tensor<*xf16>) -> (tensor<*xf32>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none) : (tensor<2x4x3x8xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, none, tensor<*xf32>, tensor<*xf16>, none) -> (tensor<*xf32>, none, none, tensor<*xf32>)
+  return %y, %scores : tensor<*xf32>, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_scores_without_present(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, none, none, tensor<2x4x3x?xf32>)
+
+// -----
+
+func.func @test_attention_dynamic_current_length(%q: tensor<2x4x3x8xf32>, %k: tensor<2x2x?x8xf32>, %v: tensor<2x2x?x6xf16>, %past_k: tensor<2x2x7x8xf32>, %past_v: tensor<2x2x7x6xf16>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %past_k, %past_v, %none) : (tensor<2x4x3x8xf32>, tensor<2x2x?x8xf32>, tensor<2x2x?x6xf16>, none, tensor<2x2x7x8xf32>, tensor<2x2x7x6xf16>, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_dynamic_current_length(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, tensor<2x2x?x8xf32>, tensor<2x2x?x6xf16>, tensor<2x4x3x?xf32>)
+
+// -----
+
+func.func @test_attention_q4_kv3(%q: tensor<2x4x3x8xf32>, %k: tensor<2x5x16xf32>, %v: tensor<2x5x12xf16>) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>) {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %y, %pk, %pv, %scores = "onnx.Attention"(%q, %k, %v, %none, %none, %none, %none) {kv_num_heads = 2 : si64} : (tensor<2x4x3x8xf32>, tensor<2x5x16xf32>, tensor<2x5x12xf16>, none, none, none, none) -> (tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>)
+  return %y, %pk, %pv, %scores : tensor<*xf32>, tensor<*xf32>, tensor<*xf16>, tensor<*xf32>
+}
+// CHECK-LABEL: func.func @test_attention_q4_kv3(
+// CHECK: "onnx.Attention"
+// CHECK-SAME: -> (tensor<2x4x3x6xf32>, tensor<2x2x5x8xf32>, tensor<2x2x5x6xf16>, tensor<2x4x3x5xf32>)

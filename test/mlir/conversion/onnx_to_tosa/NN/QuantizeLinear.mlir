@@ -193,13 +193,13 @@ func.func @test_quantizeLinear_round_half_even(%arg0: tensor<8x2xf32>) -> tensor
 // EXCLUDE-CAST:          %[[EVENNB:.*]] = tosa.mul %[[FLOORSHIFTED]], %[[TWO]]
 // EXCLUDE-CAST:          %[[TIE:.*]] = tosa.equal %[[R]], %[[HALF]]
 // EXCLUDE-CAST:          %[[ROUNDED:.*]] = tosa.select %[[TIE]], %[[EVENNB]], %[[NEAREST]]
-// EXCLUDE-CAST:          %[[NARROWED:.*]] = "onnx.Cast"(%[[ROUNDED]]) {{.*}}to = i32{{.*}} : (tensor<8x2xf32>) -> tensor<8x2xi32>
+// EXCLUDE-CAST:          %[[NARROWED:.*]] = onnx.Cast(%[[ROUNDED]]) {{.*}}to = i32{{.*}} : (tensor<8x2xf32>) -> tensor<8x2xi32>
 // EXCLUDE-CAST-NOT:      tosa.cast
 // EXCLUDE-CAST:          return
 
 // KEEP-ROUND-LABEL: @test_quantizeLinear_round_half_even
 // KEEP-ROUND: %[[SCALED:.*]] = tosa.mul %arg0
 // KEEP-ROUND: %[[ROUND:.*]] = "onnx.Round"(%[[SCALED]])
-// KEEP-ROUND: %[[CAST:.*]] = "onnx.Cast"(%[[ROUND]]) {{.*}}to = i32
+// KEEP-ROUND: %[[CAST:.*]] = onnx.Cast(%[[ROUND]]) {{.*}}to = i32
 // KEEP-ROUND: tosa.add %[[CAST]],
 // KEEP-ROUND: return

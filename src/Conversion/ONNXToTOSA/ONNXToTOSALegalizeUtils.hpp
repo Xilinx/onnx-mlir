@@ -5,7 +5,7 @@
 //==== ONNXToTosaLegalizeUtils.hpp - ONNX dialects to TOSA lowering Utils-===//
 //
 // Copyright 2020-2024 The TensorFlow Authors. All Rights Reserved.
-// Copyright (c) 2022-2024 Advanced Micro Devices, Inc.
+// Copyright (c) 2022-2026 Advanced Micro Devices, Inc.
 //
 // =============================================================================
 //
@@ -94,14 +94,6 @@ TosaOp CreateOpAndInfer(mlir::PatternRewriter &rewriter, mlir::Location loc,
     updateType(nullptr, op, predictedShape.getDims(),
         mlir::cast<mlir::ShapedType>(result_ty).getElementType());
   return op;
-}
-
-template <typename TosaOp, typename... Args>
-void CreateReplaceOpAndInfer(mlir::PatternRewriter &rewriter,
-    mlir::Operation *op, mlir::Type result_ty, Args &&...args) {
-  auto result =
-      CreateOpAndInfer<TosaOp>(rewriter, op->getLoc(), result_ty, args...);
-  rewriter.replaceOp(op, result->getResults());
 }
 
 // Create a TOSA rescale op from input framework scaling, zero points and

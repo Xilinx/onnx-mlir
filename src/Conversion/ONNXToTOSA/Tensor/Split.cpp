@@ -64,7 +64,7 @@ public:
       slices.push_back(onnxBuilder.slice(input, starts, size));
       start += size[splitAxis];
     }
-    rewriter.replaceOp(op, slices);
+    tosa::replaceOpPreservingResultNames(rewriter, op, slices);
     return success();
   }
 };

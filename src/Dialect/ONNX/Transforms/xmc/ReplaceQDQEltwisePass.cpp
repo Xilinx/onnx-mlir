@@ -1,6 +1,6 @@
 //===- ReplaceQDQEltwisePass.cpp - Fuse Quantized Eltwise Patterns -------===//
 //
-// Copyright (C) 2023, Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2023-2026, Advanced Micro Devices, Inc. All rights reserved.
 //
 // This pass performs fusion patterns on element-wise operations that already
 // have quantized types (after quant-types pass). It runs after quant-types, so
@@ -492,6 +492,10 @@ struct FuseQuantizedEltwiseWithoutActivation
         !isQuantizedType(eltwiseOp.getResult().getType()))
       return rewriter.notifyMatchFailure(
           eltwiseOp, "operands/result are not quantized");
+
+    if constexpr (std::is_same_v<EltwiseOp, ONNXModOp>)
+      if (eltwiseOp.getFmod() != 0)
+        return rewriter.notifyMatchFailure(eltwiseOp, "MOD requires fmod=0");
 
     // Standalone Relu/LeakyRelu: do not fuse here if input is from an eltwise
     // that Pattern 2 can fuse with us (Add/Sub/Mul/Div/Tanh/Sqrt+Activation).
@@ -1196,10 +1200,8 @@ struct ReplaceQDQEltwisePass
     config.setUseTopDownTraversal(true);
     config.setMaxIterations(10);
 
-    onnx_mlir::ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-
-    if (failed(applyPatternsGreedily(function, std::move(patterns), config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            function, std::move(patterns), config))) {
       signalPassFailure();
     }
   }

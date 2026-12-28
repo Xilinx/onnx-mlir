@@ -1892,10 +1892,9 @@ struct ONNXTransposeOptimizationPass
     GreedyRewriteConfig config;
     config.setMaxIterations(maxIterations);
     config.setUseTopDownTraversal(true);
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
 
-    if (failed(applyPatternsGreedily(function, std::move(patterns), config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            function, std::move(patterns), config))) {
       LLVM_DEBUG(llvm::dbgs() << "Pattern application failed!\n");
       signalPassFailure();
       return;

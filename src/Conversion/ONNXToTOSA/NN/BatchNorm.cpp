@@ -78,7 +78,7 @@ public:
     auto op5MulOp4Scale = create.onnx.mul(op4MulOp1Op3, reshapedScale);
     auto newOutput = create.onnx.add(op5MulOp4Scale, reshapedBias);
 
-    rewriter.replaceOp(op, {newOutput});
+    tosa::replaceOpPreservingResultNames(rewriter, op, newOutput);
     return success();
   }
 };

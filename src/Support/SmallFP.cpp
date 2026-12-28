@@ -4,7 +4,7 @@
 
 //===---------------------------- SmallFP.cpp -----------------------------===//
 //
-// 8 and 16 bits floating point types.
+// Small floating-point formats.
 //
 //===----------------------------------------------------------------------===//
 
@@ -42,12 +42,16 @@ FP SmallFPBase<FP, BITWIDTH>::fromAPFloat(APFloat a) {
 }
 
 // Explicit instantiation for all the classes derived from SmallFPBase.
-template class SmallFPBase<float_16, 16>;
-template class SmallFPBase<bfloat_16, 16>;
+template class SmallFPBase<float_4e2m1, 4>;
+template class SmallFPBase<float_6e2m3, 6>;
+template class SmallFPBase<float_6e3m2, 6>;
 template class SmallFPBase<float_8e4m3fn, 8>;
 template class SmallFPBase<float_8e4m3fnuz, 8>;
 template class SmallFPBase<float_8e5m2, 8>;
 template class SmallFPBase<float_8e5m2fnuz, 8>;
+template class SmallFPBase<float_8e8m0, 8>;
+template class SmallFPBase<float_16, 16>;
+template class SmallFPBase<bfloat_16, 16>;
 
 } // namespace detail
 

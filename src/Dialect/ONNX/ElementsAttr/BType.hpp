@@ -14,8 +14,8 @@
 #ifndef ONNX_MLIR_B_TYPE_H
 #define ONNX_MLIR_B_TYPE_H
 
-#include "src/Support/Int4.hpp"
 #include "src/Support/SmallFP.hpp"
+#include "src/Support/SmallInt.hpp"
 
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/Types.h"
@@ -82,6 +82,8 @@ enum class BType : int8_t {
   FLOAT8E8M0 = 24,
   UINT2 = 25,
   INT2 = 26,
+  FLOAT6E2M3 = 27,
+  FLOAT6E3M2 = 28,
 
   // Storage-only types for a DisposableElementsAttr buffer that holds two
   // UINT4/INT4 values per byte, in the layout of ONNX's packed int4/uint4 data.
@@ -137,10 +139,13 @@ struct BTypeTraitBase {
           (std::is_signed_v<CPPTY> || std::numeric_limits<CPPTY>::is_signed));
   static constexpr bool isUnsignedInt = (isInt && !isSignedInt);
   static constexpr unsigned bytewidth = bytewidthOf<CPPTY>();
-  static constexpr unsigned bitwidth =
-      std::is_same_v<CPPTY, bool>
-          ? 1
-          : (isAnyInt4Type<CPPTY> ? 4 : (CHAR_BIT * bytewidth));
+  static constexpr unsigned bitwidth = []() {
+    if constexpr (isSmallFPType<CPPTY> || isAnyInt4Type<CPPTY> ||
+                  isAnyInt2Type<CPPTY>)
+      return CPPTY::bitwidth;
+    else
+      return std::is_same_v<CPPTY, bool> ? 1u : CHAR_BIT * bytewidth;
+  }();
   using cpptype = CPPTY;
   using widetype = std::conditional_t<isFloat, double,
       std::conditional_t<isSignedInt, int64_t, uint64_t>>;
@@ -160,6 +165,8 @@ struct CppTypeTrait : public detail::BTypeTraitBase<BType::UNDEFINED, CPPTY> {};
   struct CppTypeTrait<CPPTY> : public BTypeTrait<BTYPE> {}
 
 DEFINE_BTypeCppTypeTraits(BType::BOOL, bool);
+DEFINE_BTypeCppTypeTraits(BType::INT2, int_2);
+DEFINE_BTypeCppTypeTraits(BType::UINT2, uint_2);
 DEFINE_BTypeCppTypeTraits(BType::INT4, int_4);
 DEFINE_BTypeCppTypeTraits(BType::UINT4, uint_4);
 DEFINE_BTypeCppTypeTraits(BType::INT8, int8_t);
@@ -170,14 +177,18 @@ DEFINE_BTypeCppTypeTraits(BType::INT32, int32_t);
 DEFINE_BTypeCppTypeTraits(BType::UINT32, uint32_t);
 DEFINE_BTypeCppTypeTraits(BType::INT64, int64_t);
 DEFINE_BTypeCppTypeTraits(BType::UINT64, uint64_t);
-DEFINE_BTypeCppTypeTraits(BType::DOUBLE, double);
-DEFINE_BTypeCppTypeTraits(BType::FLOAT, float);
-DEFINE_BTypeCppTypeTraits(BType::FLOAT16, float_16);
-DEFINE_BTypeCppTypeTraits(BType::BFLOAT16, bfloat_16);
+DEFINE_BTypeCppTypeTraits(BType::FLOAT4E2M1, float_4e2m1);
+DEFINE_BTypeCppTypeTraits(BType::FLOAT6E2M3, float_6e2m3);
+DEFINE_BTypeCppTypeTraits(BType::FLOAT6E3M2, float_6e3m2);
 DEFINE_BTypeCppTypeTraits(BType::FLOAT8E4M3FN, float_8e4m3fn);
 DEFINE_BTypeCppTypeTraits(BType::FLOAT8E4M3FNUZ, float_8e4m3fnuz);
 DEFINE_BTypeCppTypeTraits(BType::FLOAT8E5M2, float_8e5m2);
 DEFINE_BTypeCppTypeTraits(BType::FLOAT8E5M2FNUZ, float_8e5m2fnuz);
+DEFINE_BTypeCppTypeTraits(BType::FLOAT8E8M0, float_8e8m0);
+DEFINE_BTypeCppTypeTraits(BType::FLOAT16, float_16);
+DEFINE_BTypeCppTypeTraits(BType::BFLOAT16, bfloat_16);
+DEFINE_BTypeCppTypeTraits(BType::FLOAT, float);
+DEFINE_BTypeCppTypeTraits(BType::DOUBLE, double);
 
 #undef DEFINE_BTypeCppTypeTraits
 
@@ -248,7 +259,9 @@ bool isUnsignedIntBType(BType);
 // == mlirTypeOfBType(btype, ctx).getIntOrFloatBitWidth()
 unsigned bitwidthOfBType(BType);
 
-// Returns the number of bits occupied by one element in an ONNX tensor payload.
+// Returns the number of bits occupied by one element in ONNX raw_data.
+// Typed protobuf fields may use different packing: FP6 raw_data packs
+// consecutive 6-bit encodings, while int32_data stores one encoding per entry.
 // Unlike bitwidthOfBType, this covers types without an MLIR element type and
 // reports that ONNX stores BOOL as one byte. Returns nullopt for types without
 // fixed-width payload elements, such as STRING and UNDEFINED.
@@ -290,6 +303,8 @@ auto dispatchByBType(BType btype, Action &&act) {
   // clang-format off
   switch (btype) {
   case BType::BOOL           : return ACT(BType::BOOL);
+  case BType::INT2           : return ACT(BType::INT2);
+  case BType::UINT2          : return ACT(BType::UINT2);
   case BType::INT4           : return ACT(BType::INT4);
   case BType::UINT4          : return ACT(BType::UINT4);
   case BType::INT8           : return ACT(BType::INT8);
@@ -300,14 +315,18 @@ auto dispatchByBType(BType btype, Action &&act) {
   case BType::UINT32         : return ACT(BType::UINT32);
   case BType::INT64          : return ACT(BType::INT64);
   case BType::UINT64         : return ACT(BType::UINT64);
-  case BType::DOUBLE         : return ACT(BType::DOUBLE);
-  case BType::FLOAT          : return ACT(BType::FLOAT);
-  case BType::FLOAT16        : return ACT(BType::FLOAT16);
-  case BType::BFLOAT16       : return ACT(BType::BFLOAT16);
+  case BType::FLOAT4E2M1     : return ACT(BType::FLOAT4E2M1);
+  case BType::FLOAT6E2M3     : return ACT(BType::FLOAT6E2M3);
+  case BType::FLOAT6E3M2     : return ACT(BType::FLOAT6E3M2);
   case BType::FLOAT8E4M3FN   : return ACT(BType::FLOAT8E4M3FN);
   case BType::FLOAT8E4M3FNUZ : return ACT(BType::FLOAT8E4M3FNUZ);
   case BType::FLOAT8E5M2     : return ACT(BType::FLOAT8E5M2);
   case BType::FLOAT8E5M2FNUZ : return ACT(BType::FLOAT8E5M2FNUZ);
+  case BType::FLOAT8E8M0     : return ACT(BType::FLOAT8E8M0);
+  case BType::FLOAT16        : return ACT(BType::FLOAT16);
+  case BType::BFLOAT16       : return ACT(BType::BFLOAT16);
+  case BType::FLOAT          : return ACT(BType::FLOAT);
+  case BType::DOUBLE         : return ACT(BType::DOUBLE);
   default: llvm_unreachable("not a supported datatype");
   }
   // clang-format on

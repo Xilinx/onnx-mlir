@@ -242,11 +242,8 @@ struct TransferScalarConstInputDivToRequantizePass
     patterns.add<TransferScalarConstInputBinToRequantizePattern<ONNXDivOp>>(
         ctx);
 
-    GreedyRewriteConfig config;
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-    if (failed(
-            applyPatternsGreedily(getOperation(), std::move(patterns), config)))
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns))))
       signalPassFailure();
   }
 };

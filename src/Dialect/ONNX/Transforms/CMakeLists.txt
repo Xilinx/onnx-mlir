@@ -30,6 +30,7 @@ add_onnx_mlir_library(OMShapeInferencePass
 
   LINK_LIBS PUBLIC
   OMONNXOps
+  OMONNXRewrite
   OMShapeInferenceOpInterface
   MLIRFuncDialect
   MLIRPass
@@ -155,6 +156,7 @@ add_onnx_mlir_library(OMONNXRewrite
   OMONNXConvOptIncGen
 
   LINK_LIBS PUBLIC
+  MLIRTransforms
   MLIRTransformUtils
   OMONNXOps
   )

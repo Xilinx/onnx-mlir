@@ -181,7 +181,7 @@ def ScalerNullPattern
 
 // No attribute, input x not float type
 def ScalerNullPattern2
-    : Pat<(ONNXScalerOp $x, $offset, $scale), (ONNXCastOp $x, (GetNullIntegerAttr), (ScalerT)),
+    : Pat<(ONNXScalerOp $x, $offset, $scale), (ONNXCastOp $x, (GetNullStringAttr), (GetNullIntegerAttr), (ScalerT)),
           [(AttributeIsNull:$offset), (AttributeIsNull:$scale)], [],
           (addBenefit 4)>;
 
@@ -196,7 +196,7 @@ def ScalerNoScalePattern
 // No scale, input x not float type
 def ScalerNoScalePattern2
     : Pat<(ONNXScalerOp $x, $offset, $scale),
-          (ONNXSubOp(ONNXCastOp $x, (GetNullIntegerAttr), (ScalerT)),
+          (ONNXSubOp(ONNXCastOp $x, (GetNullStringAttr), (GetNullIntegerAttr), (ScalerT)),
               (ONNXConstantOpFromDenseAttr(createDenseArrayAttr $offset))),
           [(AttributeIsNull:$scale)], [],
           (addBenefit 2)>;
@@ -212,7 +212,7 @@ def ScalerNoOffsetPattern
 // No offset, input x not float type
 def ScalerNoOffsetPattern2
     : Pat<(ONNXScalerOp $x, $offset, $scale),
-          (ONNXMulOp(ONNXCastOp $x, (GetNullIntegerAttr), (ScalerT)),
+          (ONNXMulOp(ONNXCastOp $x, (GetNullStringAttr), (GetNullIntegerAttr), (ScalerT)),
               (ONNXConstantOpFromDenseAttr(createDenseArrayAttr $scale))),
           [(AttributeIsNull:$offset)], [],
           (addBenefit 2)>;
@@ -229,7 +229,7 @@ def ScalerPattern
 // Normal ONNXScalerOp, input x not float type
 def ScalerPattern2
     : Pat<(ONNXScalerOp $x, $offset, $scale),
-          (ONNXMulOp(ONNXSubOp(ONNXCastOp $x, (GetNullIntegerAttr), (ScalerT)),
+          (ONNXMulOp(ONNXSubOp(ONNXCastOp $x, (GetNullStringAttr), (GetNullIntegerAttr), (ScalerT)),
                (ONNXConstantOpFromDenseAttr(createDenseArrayAttr $offset))),
               (ONNXConstantOpFromDenseAttr(createDenseArrayAttr $scale))),
           [], [], (addBenefit 0)>;
@@ -456,38 +456,6 @@ def ReduceL2V13OpPattern1
 def ReduceL2V13OpPattern2
     : Pat<(ONNXReduceL2V13Op $oprd, $axes, $keepdims),
           (ONNXReduceL2Op $oprd,
-              (ONNXConstantOpFromDenseAttr(createDenseArrayAttr $axes)),
-              $keepdims, (noop_with_empty_axes)),
-          [], [], (addBenefit 0)>;
-
-//===----------------------------------------------------------------------===//
-// ONNXReduceLogSumV13Op %X -> ONNXReduceLogSumOp %X =
-//===----------------------------------------------------------------------===//
-def ReduceLogSumV13OpPattern1
-    : Pat<(ONNXReduceLogSumV13Op $oprd, $axes, $keepdims),
-          (ONNXReduceLogSumOp $oprd,
-              (CreateNoneValue), $keepdims, (noop_with_empty_axes)),
-          [(AttributeIsNull:$axes)], [], (addBenefit 1)>;
-
-def ReduceLogSumV13OpPattern2
-    : Pat<(ONNXReduceLogSumV13Op $oprd, $axes, $keepdims),
-          (ONNXReduceLogSumOp $oprd,
-              (ONNXConstantOpFromDenseAttr(createDenseArrayAttr $axes)),
-              $keepdims, (noop_with_empty_axes)),
-          [], [], (addBenefit 0)>;
-
-//===----------------------------------------------------------------------===//
-// ONNXReduceLogSumExpV13Op %X -> ONNXReduceLogSumExpOp %X =
-//===----------------------------------------------------------------------===//
-def ReduceLogSumExpV13OpPattern1
-    : Pat<(ONNXReduceLogSumExpV13Op $oprd, $axes, $keepdims),
-          (ONNXReduceLogSumExpOp $oprd,
-              (CreateNoneValue), $keepdims, (noop_with_empty_axes)),
-          [(AttributeIsNull:$axes)], [], (addBenefit 1)>;
-
-def ReduceLogSumExpV13OpPattern2
-    : Pat<(ONNXReduceLogSumExpV13Op $oprd, $axes, $keepdims),
-          (ONNXReduceLogSumExpOp $oprd,
               (ONNXConstantOpFromDenseAttr(createDenseArrayAttr $axes)),
               $keepdims, (noop_with_empty_axes)),
           [], [], (addBenefit 0)>;

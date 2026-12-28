@@ -1,0 +1,21 @@
+// RUN: onnx-mlir --EmitONNXBasic --printIR %s | FileCheck %s --check-prefix=IMPORT
+// RUN: onnx-mlir --EmitONNXBasic --printIR %s | onnx-mlir-opt --shape-inference --canonicalize | FileCheck %s --check-prefix=UPGRADE
+
+<
+    ir_version: 8,
+    opset_import: ["" : 18]
+>
+log_reductions (float[2, 3] input)
+    => (float[2, 1] sum, float[2, 1] sum_exp)
+<int64[1] axes = {1}>
+{
+    sum = ReduceLogSum<keepdims = 1>(input, axes)
+    sum_exp = ReduceLogSumExp<keepdims = 1>(input, axes)
+}
+
+// IMPORT: "onnx.ReduceLogSumV18"
+// IMPORT: "onnx.ReduceLogSumExpV18"
+// UPGRADE: "onnx.ReduceLogSum"
+// UPGRADE-SAME: (tensor<2x3xf32>, tensor<1xi64>) -> tensor<2x1xf32>
+// UPGRADE: "onnx.ReduceLogSumExp"
+// UPGRADE-SAME: (tensor<2x3xf32>, tensor<1xi64>) -> tensor<2x1xf32>

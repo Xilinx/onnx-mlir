@@ -1,4 +1,4 @@
-// Copyright (C) 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2025-2026 Advanced Micro Devices, Inc. All rights reserved.
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Quant/IR/QuantTypes.h"
@@ -524,11 +524,8 @@ struct ConvertMulToDepthwiseConv2dPass
     patterns.add<MulReluToDepthwiseConvPattern>(context);
 
     // Apply patterns greedily
-    ResultNamesUpdater rnUpdater;
-    GreedyRewriteConfig config;
-    config.setListener(&rnUpdater);
-    if (failed(applyPatternsGreedily(
-            getOperation(), std::move(patterns), config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns)))) {
       signalPassFailure();
     }
   }

@@ -19,6 +19,7 @@ add_onnx_mlir_library(
   OMONNXOps
   # Top files for ONNX dialect
   DialectBuilder.cpp
+  IntRangeInterface.cpp
   OnnxElementsAttrBuilder.cpp
   ONNXAttributes.cpp
   ONNXDialect.cpp
@@ -88,6 +89,7 @@ add_onnx_mlir_library(
   ONNXOps/Sequence/SplitToSequence.cpp
   ONNXOps/Tensor/AffineGrid.cpp
   ONNXOps/Tensor/ArgMinMax.cpp
+  ONNXOps/Tensor/CenterCropPad.cpp
   ONNXOps/Tensor/Col2Im.cpp
   ONNXOps/Tensor/Compress.cpp
   ONNXOps/Tensor/Concat.cpp
@@ -149,6 +151,8 @@ add_onnx_mlir_library(
   OMONNXElementsAttr
   onnx
   MLIRFuncDialect
+  MLIRInferIntRangeInterface
+  MLIRInferIntRangeCommon
   MLIRQuantDialect
   MLIRUBDialect
   MLIRMemRefTransforms

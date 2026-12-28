@@ -1,0 +1,36 @@
+// RUN: onnx-mlir --EmitONNXBasic --printIR %s 2>&1 | FileCheck %s
+
+// Intermediate tensors have no value_info, so local function imports must
+// reconstruct their ONNX types from the inferred MLIR types.
+
+<
+ir_version: 13,
+opset_import: [ "" : 26, "local" : 1 ]
+>
+agraph (int2[4] signed_input, uint2[4] unsigned_input, float4e2m1[4] float4_input, float8e8m0[4] float8_input)
+    => (int2[4] signed_output, uint2[4] unsigned_output, float4e2m1[4] float4_output, float8e8m0[4] float8_output)
+{
+    signed_intermediate = Identity (signed_input)
+    unsigned_intermediate = Identity (unsigned_input)
+    float4_intermediate = Identity (float4_input)
+    float8_intermediate = Identity (float8_input)
+    signed_output = local.identity (signed_intermediate)
+    unsigned_output = local.identity (unsigned_intermediate)
+    float4_output = local.identity (float4_intermediate)
+    float8_output = local.identity (float8_intermediate)
+}
+
+<
+opset_import: [ "" : 26 ],
+domain: "local"
+>
+identity (x) => (y) {
+    y = Identity (x)
+}
+
+// CHECK-LABEL: func.func @main_graph
+// CHECK-SAME: tensor<4xi2>
+// CHECK-SAME: tensor<4xui2>
+// CHECK-SAME: tensor<4xf4E2M1FN>
+// CHECK-SAME: tensor<4xf8E8M0FNU>
+// CHECK: onnx.Return {{.*}} : tensor<4xi2>, tensor<4xui2>, tensor<4xf4E2M1FN>, tensor<4xf8E8M0FNU>

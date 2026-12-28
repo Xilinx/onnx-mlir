@@ -58,8 +58,8 @@ func.func @incompatible_scale_rank(%input: tensor<1x2x4xf32>, %scale: tensor<1x1
 
 // -----
 
-func.func @rms_incompatible_quantized_input(%input: tensor<1x2x4x!quant.uniform<i16:f32, 0.25>>, %scale: tensor<4xf16>, %bias: tensor<4xf32>) -> tensor<1x2x4xf32> {
-  // expected-error @+1 {{LayerNormalization op with incompatible scale type}}
-  %output, %invstd = "onnx.RMSLayerNormalization"(%input, %scale, %bias) {axis = -1 : si64} : (tensor<1x2x4x!quant.uniform<i16:f32, 0.25>>, tensor<4xf16>, tensor<4xf32>) -> (tensor<1x2x4xf32>, none)
+func.func @rms_incompatible_quantized_input(%input: tensor<1x2x4x!quant.uniform<i16:f32, 0.25>>, %scale: tensor<4xf16>) -> tensor<1x2x4xf32> {
+  // expected-error @+1 {{incompatible scale type}}
+  %output = "onnx.RMSNormalization"(%input, %scale) {axis = -1 : si64} : (tensor<1x2x4x!quant.uniform<i16:f32, 0.25>>, tensor<4xf16>) -> tensor<1x2x4xf32>
   return %output : tensor<1x2x4xf32>
 }

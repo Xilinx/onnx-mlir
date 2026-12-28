@@ -1,0 +1,16 @@
+// RUN: onnx-mlir --EmitONNXBasic --printIR %s | FileCheck %s
+
+// A model without metadata_props gets no onnx.metadata_props attribute.
+
+<
+   ir_version: 7,
+   opset_import: ["" : 13],
+   producer_name: "test"
+>
+test_metadata_props_absent (float[3,4,5] x) => (float[3,4,5] y) {
+   y = Abs(x)
+}
+
+// CHECK: module attributes {
+// CHECK-NOT: onnx.metadata_props
+// CHECK-LABEL: func.func @main_graph

@@ -1,4 +1,4 @@
-// (c) Copyright 2022 - 2024 Advanced Micro Devices, Inc. All Rights Reserved.
+// (c) Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
 
 #include "mlir/Support/LogicalResult.h"
 #include "src/Conversion/ONNXToTOSA/ONNXToTOSACommon.hpp"
@@ -46,8 +46,8 @@ public:
       return rewriter.notifyMatchFailure(op, "Only int and float supported");
     }
 
-    rewriter.replaceOpWithNewOp<mlir::tosa::ConstOp>(
-        op, convertedType, replacementAttr);
+    tosa::replaceOpWithNewOpPreservingResultNames<mlir::tosa::ConstOp>(
+        rewriter, op, convertedType, replacementAttr);
     return success();
   }
 

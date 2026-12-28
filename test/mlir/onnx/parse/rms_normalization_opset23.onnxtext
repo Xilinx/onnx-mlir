@@ -1,0 +1,16 @@
+// RUN: onnx-mlir --EmitONNXIR --useOnnxModelTypes=false --printIR %s | FileCheck %s
+
+<ir_version: 11, opset_import: ["" : 23]>
+rms_normalization (float[2, 3, 4] input, float[3, 4] scale) => (float[2, 3, 4] output)
+{
+    output = RMSNormalization <axis: int = -2, epsilon: float = 0.01> (input, scale)
+}
+
+// CHECK-LABEL: func.func @main_graph
+// CHECK-SAME: %[[INPUT:[^:]+]]: tensor<2x3x4xf32>
+// CHECK-SAME: %[[SCALE:[^:]+]]: tensor<3x4xf32>
+// CHECK: %[[OUTPUT:[^ ]+]] = "onnx.RMSNormalization"(%[[INPUT]], %[[SCALE]])
+// CHECK-SAME: axis = 1 : si64
+// CHECK-SAME: epsilon = 0.00999999977 : f32
+// CHECK-SAME: : (tensor<2x3x4xf32>, tensor<3x4xf32>) -> tensor<2x3x4xf32>
+// CHECK: return %[[OUTPUT]]

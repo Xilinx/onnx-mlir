@@ -29,7 +29,7 @@
 // CHECK-NOT:    "onnx.Mul"
 
 // ============================================================================
-// CASE A: lhs = DQ, rhs = Const  (fold into Q; update Q.y_zero_point) 
+// CASE A: lhs = DQ, rhs = Const  (fold into Q; update Q.y_zero_point)
 // ============================================================================
 
 func.func @caseA_lhsDQ_rhsConst_foldIntoQ(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
@@ -72,7 +72,7 @@ func.func @caseA_rev_rhsDQ_lhsConst_foldIntoQ(%arg0: tensor<1x4xf32>) -> tensor<
     %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
     return %10 : tensor<1x4xi8>
   }
- 
+
 // CHECK-LABEL: func.func @caseA_rev_rhsDQ_lhsConst_foldIntoQ
 // CHECK: %[[S:.*]] = onnx.Constant dense<1.000000e-01> : tensor<f32>
 // CHECK: %[[ZP:.*]] = onnx.Constant dense<99> : tensor<i8>
@@ -107,7 +107,7 @@ func.func @caseB_bothDQ_constViaDQ1_foldIntoQ(%arg0: tensor<1x4xf32>) -> tensor<
 // CHECK: return %[[Q]] : tensor<1x4xi8>
 
 // ============================================================================
-// CASE B with value-preserving link on constant side: Reshape(const_q) → DQ 
+// CASE B with value-preserving link on constant side: Reshape(const_q) → DQ
 // ============================================================================
 
   func.func @caseB_constViaReshape_foldIntoQ(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
@@ -139,7 +139,7 @@ func.func @caseB_bothDQ_constViaDQ1_foldIntoQ(%arg0: tensor<1x4xf32>) -> tensor<
 // CHECK-NOT:    onnx.Reshape
 
 // ============================================================================
-// BRANCH-BEFORE: Q1 has another user  (fold into DQ; update DQ.x_zero_point) 
+// BRANCH-BEFORE: Q1 has another user  (fold into DQ; update DQ.x_zero_point)
 // Also checks for Removal of Q->DQ chain after the binary op
 // ============================================================================
 
@@ -213,7 +213,7 @@ func.func @test_kval_0_dst_q_mul(%arg0: tensor<10x1xf32>) -> tensor<10x1xf32> {
   %1 = onnx.Constant dense<5.78499521E-6> : tensor<f32>
   %2 = onnx.Constant dense<0> : tensor<ui16>
   %3 = onnx.Constant dense<0.00152590231> : tensor<f32>
-  %4 = onnx.Constant dense<0> : tensor<ui16>  
+  %4 = onnx.Constant dense<0> : tensor<ui16>
   %5 = onnx.Constant dense<10> : tensor<ui16>
   %6 = onnx.Constant dense<1.000000e-01> : tensor<f32>
   %7 = "onnx.DequantizeLinear"(%4, %3, %2) {axis = 1 : si64, block_size = 0 : si64}
@@ -314,11 +314,11 @@ func.func @sub_weight_first_operand_no_fold(%arg0: tensor<1x4xf32>) -> tensor<1x
   %3 = onnx.Constant dense<5.000000e-01> : tensor<f32>
   %4 = onnx.Constant dense<0> : tensor<i8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
-  
+
   // Constant is first operand of Sub - should NOT fold
   %6 = onnx.Constant dense<1.000000e+01> : tensor<f32>
   %7 = "onnx.Sub"(%6, %5) : (tensor<f32>, tensor<1x4xf32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<1.000000e-01> : tensor<f32>
   %9 = onnx.Constant dense<0> : tensor<i8>
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
@@ -343,11 +343,11 @@ func.func @div_weight_first_operand_no_fold(%arg0: tensor<1x4xf32>) -> tensor<1x
   %3 = onnx.Constant dense<5.000000e-01> : tensor<f32>
   %4 = onnx.Constant dense<0> : tensor<i8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
-  
+
   // Constant is first operand of Div - should NOT fold
   %6 = onnx.Constant dense<2.000000e+00> : tensor<f32>
   %7 = "onnx.Div"(%6, %5) : (tensor<f32>, tensor<1x4xf32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<1.000000e-01> : tensor<f32>
   %9 = onnx.Constant dense<0> : tensor<i8>
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
@@ -372,11 +372,11 @@ func.func @zp_overflow_ui8(%arg0: tensor<1x4xf32>) -> tensor<1x4xui8> {
   %3 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<255> : tensor<ui8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xui8>, tensor<f32>, tensor<ui8>) -> tensor<1x4xf32>
-  
+
   // Add large constant: new_zp = 255 + (1000.0 / 0.5) = 255 + 2000 = 2255 > 255 (overflow!)
   %6 = onnx.Constant dense<1.000000e+03> : tensor<f32>
   %7 = "onnx.Add"(%5, %6) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<5.000000e-01> : tensor<f32>
   %9 = onnx.Constant dense<0> : tensor<ui8>
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<ui8>) -> tensor<1x4xui8>
@@ -401,11 +401,11 @@ func.func @zp_underflow_i8(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
   %3 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<-128> : tensor<i8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
-  
+
   // Sub large constant when folding into Q: new_zp = -128 - (500.0 / 0.5) = -128 - 1000 = -1128 < -128 (underflow!)
   %6 = onnx.Constant dense<5.000000e+02> : tensor<f32>
   %7 = "onnx.Sub"(%5, %6) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<5.000000e-01> : tensor<f32>
   %9 = onnx.Constant dense<0> : tensor<i8>
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
@@ -430,11 +430,11 @@ func.func @mul_by_zero_fold_into_q(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
   %3 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<0> : tensor<i8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
-  
+
   // Mul by 0.0 when folding into Q would cause: new_scale = scale / 0 (division by zero)
   %6 = onnx.Constant dense<0.000000e+00> : tensor<f32>
   %7 = "onnx.Mul"(%5, %6) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %9 = onnx.Constant dense<0> : tensor<i8>
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
@@ -459,11 +459,11 @@ func.func @zp_overflow_ui4(%arg0: tensor<1x4xf32>) -> tensor<1x4xui4> {
   %3 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<15> : tensor<ui4>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xui4>, tensor<f32>, tensor<ui4>) -> tensor<1x4xf32>
-  
+
   // Add causing overflow: new_zp = 15 + (100.0 / 0.1) = 15 + 1000 = 1015 > 15 (max ui4)
   %6 = onnx.Constant dense<1.000000e+02> : tensor<f32>
   %7 = "onnx.Add"(%5, %6) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<1.000000e-01> : tensor<f32>
   %9 = onnx.Constant dense<0> : tensor<ui4>
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<ui4>) -> tensor<1x4xui4>
@@ -490,16 +490,16 @@ func.func @qdq_weight_sub_first_operand(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8
   %3 = onnx.Constant dense<5.000000e-01> : tensor<f32>
   %4 = onnx.Constant dense<0> : tensor<i8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
-  
+
   // Quantized weight DQ (from Constant -> Q -> DQ)
   %c_raw = onnx.Constant dense<10> : tensor<i8>
   %c_s = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %c_zp = onnx.Constant dense<0> : tensor<i8>
   %weight_dq = "onnx.DequantizeLinear"(%c_raw, %c_s, %c_zp) {axis = 1 : si64, block_size = 0 : si64} : (tensor<i8>, tensor<f32>, tensor<i8>) -> tensor<f32>
-  
+
   // Weight is first operand - should NOT fold for Sub
   %7 = "onnx.Sub"(%weight_dq, %5) : (tensor<f32>, tensor<1x4xf32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<1.000000e-01> : tensor<f32>
   %9 = onnx.Constant dense<0> : tensor<i8>
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
@@ -525,11 +525,11 @@ func.func @zp_overflow_i8_add(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
   %3 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<100> : tensor<i8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
-  
+
   // Add large constant: new_zp = 100 + (500.0 / 2.0) = 100 + 250 = 350 > 127 (overflow!)
   %6 = onnx.Constant dense<5.000000e+02> : tensor<f32>
   %7 = "onnx.Add"(%5, %6) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<2.000000e+00> : tensor<f32>
   %9 = onnx.Constant dense<0> : tensor<i8>
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
@@ -554,11 +554,11 @@ func.func @zp_underflow_i8_sub(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
   %3 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<0> : tensor<i8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
-  
+
   // Sub large constant when folding into Q: new_zp = -100 - (300.0 / 2.0) = -100 - 150 = -250 < -128 (underflow!)
   %6 = onnx.Constant dense<3.000000e+02> : tensor<f32>
   %7 = "onnx.Sub"(%5, %6) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<2.000000e+00> : tensor<f32>
   %9 = onnx.Constant dense<-100> : tensor<i8>  // Start from -100, subtract will underflow
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
@@ -583,11 +583,11 @@ func.func @zp_underflow_ui16_sub(%arg0: tensor<1x4xf32>) -> tensor<1x4xui16> {
   %3 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<10> : tensor<ui16>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xui16>, tensor<f32>, tensor<ui16>) -> tensor<1x4xf32>
-  
+
   // Sub large constant: new_zp = 10 - (500.0 / 1.0) = 10 - 500 = -490 < 0 (underflow for unsigned!)
   %6 = onnx.Constant dense<5.000000e+02> : tensor<f32>
   %7 = "onnx.Sub"(%5, %6) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %9 = onnx.Constant dense<0> : tensor<ui16>
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<ui16>) -> tensor<1x4xui16>
@@ -612,13 +612,13 @@ func.func @zp_overflow_ui16_add(%arg0: tensor<1x4xf32>) -> tensor<1x4xui16> {
   %3 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<0> : tensor<ui16>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xui16>, tensor<f32>, tensor<ui16>) -> tensor<1x4xf32>
-  
+
   // Add large constant: new_zp = 60000 + (10000.0 / 1.0) = 60000 + 10000 = 70000 > 65535 (overflow!)
   %6 = onnx.Constant dense<1.000000e+04> : tensor<f32>
   %7 = "onnx.Add"(%5, %6) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<1.000000e+00> : tensor<f32>
-  %9 = onnx.Constant dense<60000> : tensor<ui16>  // Start from 60000, add will overflow  
+  %9 = onnx.Constant dense<60000> : tensor<ui16>  // Start from 60000, add will overflow
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<ui16>) -> tensor<1x4xui16>
   return %10 : tensor<1x4xui16>
 }
@@ -641,11 +641,11 @@ func.func @zp_overflow_i16_sub_into_dq(%arg0: tensor<1x4xf32>) -> tensor<1x4xf32
   %3 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<30000> : tensor<i16>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xi16>, tensor<f32>, tensor<i16>) -> tensor<1x4xf32>
-  
+
   // Sub negative constant (equivalent to Add) when folding into DQ: new_zp = 30000 - (-5000/1.0) = 30000 + 5000 = 35000 > 32767 (overflow!)
   %6 = onnx.Constant dense<-5.000000e+03> : tensor<f32>
   %7 = "onnx.Sub"(%5, %6) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   return %7 : tensor<1x4xf32>
 }
 
@@ -666,11 +666,11 @@ func.func @valid_add_no_overflow(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
   %3 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<0> : tensor<i8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
-  
+
   // Add reasonable constant: new_zp = 0 + (50.0 / 1.0) = 50 (valid for i8: -128 to 127)
   %6 = onnx.Constant dense<5.000000e+01> : tensor<f32>
   %7 = "onnx.Add"(%5, %6) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %9 = onnx.Constant dense<0> : tensor<i8>
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
@@ -698,11 +698,11 @@ func.func @valid_sub_no_underflow(%arg0: tensor<1x4xf32>) -> tensor<1x4xui8> {
   %3 = onnx.Constant dense<2.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<0> : tensor<ui8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xui8>, tensor<f32>, tensor<ui8>) -> tensor<1x4xf32>
-  
+
   // Sub reasonable constant: new_zp = 200 - (100.0 / 2.0) = 200 - 50 = 150 (valid for ui8: 0 to 255)
   %6 = onnx.Constant dense<1.000000e+02> : tensor<f32>
   %7 = "onnx.Sub"(%5, %6) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<2.000000e+00> : tensor<f32>
   %9 = onnx.Constant dense<200> : tensor<ui8>  // Start from 200, subtract 50 = 150
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<ui8>) -> tensor<1x4xui8>
@@ -731,7 +731,7 @@ func.func @qdq_chain_add(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
   %3 = onnx.Constant dense<2.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<0> : tensor<i8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
-  
+
   // Constant path: float constant -> Q -> DQ
   %6 = onnx.Constant dense<1.000000e+01> : tensor<f32>  // k_value = 10.0
   %7 = onnx.Constant dense<1.000000e+00> : tensor<f32>
@@ -740,10 +740,10 @@ func.func @qdq_chain_add(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
   %10 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %11 = onnx.Constant dense<0> : tensor<i8>
   %12 = "onnx.DequantizeLinear"(%9, %10, %11) {axis = 1 : si64, block_size = 0 : si64} : (tensor<i8>, tensor<f32>, tensor<i8>) -> tensor<f32>
-  
+
   // Binary operation: DQ + DQ(Q(Constant))
   %13 = "onnx.Add"(%5, %12) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   // Output quantization
   %14 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %15 = onnx.Constant dense<0> : tensor<i8>
@@ -774,7 +774,7 @@ func.func @qdq_chain_mul(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
   %3 = onnx.Constant dense<2.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<0> : tensor<i8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
-  
+
   // Constant path: float constant -> Q -> DQ (k_value = 5.0)
   %6 = onnx.Constant dense<5.000000e+00> : tensor<f32>
   %7 = onnx.Constant dense<1.000000e+00> : tensor<f32>
@@ -783,10 +783,10 @@ func.func @qdq_chain_mul(%arg0: tensor<1x4xf32>) -> tensor<1x4xi8> {
   %10 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %11 = onnx.Constant dense<0> : tensor<i8>
   %12 = "onnx.DequantizeLinear"(%9, %10, %11) {axis = 1 : si64, block_size = 0 : si64} : (tensor<i8>, tensor<f32>, tensor<i8>) -> tensor<f32>
-  
+
   // Binary operation: DQ * DQ(Q(Constant))
   %13 = "onnx.Mul"(%5, %12) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   // Output quantization
   %14 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %15 = onnx.Constant dense<10> : tensor<i8>
@@ -815,7 +815,7 @@ func.func @qdq_chain_div_into_dq(%arg0: tensor<1x4xf32>) -> tensor<1x4xf32> {
   %0 = onnx.Constant dense<2.000000e+00> : tensor<f32>
   %1 = onnx.Constant dense<0> : tensor<i8>
   %2 = "onnx.QuantizeLinear"(%arg0, %0, %1) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
-  
+
   // Constant path: float constant -> Q -> DQ (k_value = 4.0)
   %3 = onnx.Constant dense<4.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<1.000000e+00> : tensor<f32>
@@ -824,11 +824,11 @@ func.func @qdq_chain_div_into_dq(%arg0: tensor<1x4xf32>) -> tensor<1x4xf32> {
   %7 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %8 = onnx.Constant dense<0> : tensor<i8>
   %9 = "onnx.DequantizeLinear"(%6, %7, %8) {axis = 1 : si64, block_size = 0 : si64} : (tensor<i8>, tensor<f32>, tensor<i8>) -> tensor<f32>
-  
+
   // Binary operation: Q / DQ(Q(Constant)) -> fold into DQ
   %10 = "onnx.DequantizeLinear"(%2, %0, %1) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
   %11 = "onnx.Div"(%10, %9) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   // Output dequantization - folding into this DQ
   %12 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %13 = onnx.Constant dense<0> : tensor<i8>
@@ -865,7 +865,7 @@ func.func @qdq_chain_sub(%arg0: tensor<1x4xf32>) -> tensor<1x4xui8> {
   %3 = onnx.Constant dense<3.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<0> : tensor<ui8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xui8>, tensor<f32>, tensor<ui8>) -> tensor<1x4xf32>
-  
+
   // Constant path: float constant -> Q -> DQ (k_value = 15.0)
   %6 = onnx.Constant dense<1.500000e+01> : tensor<f32>
   %7 = onnx.Constant dense<1.000000e+00> : tensor<f32>
@@ -874,10 +874,10 @@ func.func @qdq_chain_sub(%arg0: tensor<1x4xf32>) -> tensor<1x4xui8> {
   %10 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %11 = onnx.Constant dense<0> : tensor<ui8>
   %12 = "onnx.DequantizeLinear"(%9, %10, %11) {axis = 1 : si64, block_size = 0 : si64} : (tensor<ui8>, tensor<f32>, tensor<ui8>) -> tensor<f32>
-  
+
   // Binary operation: DQ - DQ(Q(Constant))
   %13 = "onnx.Sub"(%5, %12) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   // Output quantization
   %14 = onnx.Constant dense<2.000000e+00> : tensor<f32>
   %15 = onnx.Constant dense<100> : tensor<ui8>
@@ -908,11 +908,11 @@ func.func @div_by_zero_fold_into_dq(%arg0: tensor<1x4xf32>) -> tensor<1x4xf32> {
   %3 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %4 = onnx.Constant dense<1> : tensor<i8>
   %5 = "onnx.DequantizeLinear"(%2, %3, %4) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x4xi8>, tensor<f32>, tensor<i8>) -> tensor<1x4xf32>
-  
+
   // Div by constant 0.0 - should NOT fold (would cause division by zero in new_scale = scale / k)
   %6 = onnx.Constant dense<0.000000e+00> : tensor<f32>
   %7 = "onnx.Div"(%5, %6) : (tensor<1x4xf32>, tensor<f32>) -> tensor<1x4xf32>
-  
+
   %8 = onnx.Constant dense<1.000000e+00> : tensor<f32>
   %9 = onnx.Constant dense<0> : tensor<i8>
   %10 = "onnx.QuantizeLinear"(%7, %8, %9) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x4xf32>, tensor<f32>, tensor<i8>) -> tensor<1x4xi8>
@@ -977,6 +977,52 @@ func.func @fold_add_into_dq_moves_name(%arg0: tensor<1x4xi8>) -> (tensor<1x4xf32
 }
 
 // CHECK-LABEL: func.func @fold_add_into_dq_moves_name
-// CHECK:      "onnx.DequantizeLinear"
-// CHECK-SAME:   ResultNames = ["/Add_output_0"]
+// CHECK-DAG:  %[[S:.*]] = onnx.Constant dense<5.000000e-01> : tensor<f32>
+// CHECK-DAG:  %[[Z:.*]] = onnx.Constant dense<0> : tensor<i8>
+// CHECK-DAG:  %[[NEWZ:.*]] = onnx.Constant dense<-20> : tensor<i8>
+// CHECK-DAG:  %[[DQ:.*]] = "onnx.DequantizeLinear"(%arg0, %[[S]], %[[Z]]) {axis
+// CHECK-DAG:  "onnx.DequantizeLinear"(%arg0, %[[S]], %[[NEWZ]]) {ResultNames = ["/Add_output_0"]
 // CHECK-NOT:  "onnx.Add"
+// The other consumer of the shared DQ must keep the original zero point.
+// CHECK:      "onnx.Neg"(%[[DQ]])
+
+// -----
+
+// x * sigmoid(k * x) (QuickGELU): the activation DQ feeds both the Mul by k and
+// the final Mul. k must fold only into the Sigmoid branch; the final Mul keeps
+// x's original scale.
+func.func @fold_mul_into_shared_dq_quickgelu(%arg0: tensor<1x8xf32>) -> tensor<1x8xui16> {
+  %xs = onnx.Constant dense<3.000000e-04> : tensor<f32>
+  %xz = onnx.Constant dense<50155> : tensor<ui16>
+  %ks = onnx.Constant dense<6.674510e-03> : tensor<f32>
+  %kz = onnx.Constant dense<0> : tensor<ui8>
+  %kq = onnx.Constant dense<255> : tensor<ui8>
+  %ms = onnx.Constant dense<5.000000e-04> : tensor<f32>
+  %ss = onnx.Constant dense<1.500000e-05> : tensor<f32>
+  %sz = onnx.Constant dense<0> : tensor<ui16>
+  %os = onnx.Constant dense<7.500000e-05> : tensor<f32>
+  %oz = onnx.Constant dense<2199> : tensor<ui16>
+  %kdq = "onnx.DequantizeLinear"(%kq, %ks, %kz) {axis = 1 : si64, block_size = 0 : si64} : (tensor<ui8>, tensor<f32>, tensor<ui8>) -> tensor<f32>
+  %xq = "onnx.QuantizeLinear"(%arg0, %xs, %xz) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x8xf32>, tensor<f32>, tensor<ui16>) -> tensor<1x8xui16>
+  %xdq = "onnx.DequantizeLinear"(%xq, %xs, %xz) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x8xui16>, tensor<f32>, tensor<ui16>) -> tensor<1x8xf32>
+  %m = "onnx.Mul"(%xdq, %kdq) : (tensor<1x8xf32>, tensor<f32>) -> tensor<1x8xf32>
+  %mq = "onnx.QuantizeLinear"(%m, %ms, %xz) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x8xf32>, tensor<f32>, tensor<ui16>) -> tensor<1x8xui16>
+  %mdq = "onnx.DequantizeLinear"(%mq, %ms, %xz) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x8xui16>, tensor<f32>, tensor<ui16>) -> tensor<1x8xf32>
+  %sig = "onnx.Sigmoid"(%mdq) : (tensor<1x8xf32>) -> tensor<1x8xf32>
+  %sq = "onnx.QuantizeLinear"(%sig, %ss, %sz) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x8xf32>, tensor<f32>, tensor<ui16>) -> tensor<1x8xui16>
+  %sdq = "onnx.DequantizeLinear"(%sq, %ss, %sz) {axis = 1 : si64, block_size = 0 : si64} : (tensor<1x8xui16>, tensor<f32>, tensor<ui16>) -> tensor<1x8xf32>
+  %y = "onnx.Mul"(%xdq, %sdq) : (tensor<1x8xf32>, tensor<1x8xf32>) -> tensor<1x8xf32>
+  %yq = "onnx.QuantizeLinear"(%y, %os, %oz) {axis = 1 : si64, block_size = 0 : si64, output_dtype = 0 : si64, saturate = 1 : si64} : (tensor<1x8xf32>, tensor<f32>, tensor<ui16>) -> tensor<1x8xui16>
+  return %yq : tensor<1x8xui16>
+}
+
+// CHECK-LABEL: func.func @fold_mul_into_shared_dq_quickgelu
+// CHECK-DAG:  %[[XS:.*]] = onnx.Constant dense<3.000000e-04> : tensor<f32>
+// The Mul constant folds into the clone's scale: 3e-4 * 255 * 6.67451e-3.
+// CHECK-DAG:  %[[KXS:.*]] = onnx.Constant dense<5.10600046E-4> : tensor<f32>
+// CHECK:      %[[XQ:.*]] = "onnx.QuantizeLinear"(%arg0, %[[XS]],
+// CHECK-DAG:  %[[SIGIN:.*]] = "onnx.DequantizeLinear"(%[[XQ]], %[[KXS]],
+// CHECK-DAG:  %[[X:.*]] = "onnx.DequantizeLinear"(%[[XQ]], %[[XS]],
+// CHECK:      "onnx.Sigmoid"(%[[SIGIN]])
+// CHECK:      "onnx.Mul"(%[[X]],
+// CHECK-NOT:  "onnx.Mul"

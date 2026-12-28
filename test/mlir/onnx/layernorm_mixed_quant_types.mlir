@@ -36,8 +36,8 @@ func.func @optional_bias(%input: tensor<1x2x4xf32>, %scale: tensor<4x!quant.unif
 
 // -----
 
-func.func @rms_float_input_quantized_affine(%input: tensor<1x2x4xf32>, %scale: tensor<4x!quant.uniform<i16:f32, 1.0>>, %bias: tensor<4x!quant.uniform<i16:f32, 1.0>>) -> tensor<1x2x4xf32> {
-  %output, %invstd = "onnx.RMSLayerNormalization"(%input, %scale, %bias) {axis = -1 : si64} : (tensor<1x2x4xf32>, tensor<4x!quant.uniform<i16:f32, 1.0>>, tensor<4x!quant.uniform<i16:f32, 1.0>>) -> (tensor<1x2x4xf32>, none)
+func.func @rms_float_input_quantized_affine(%input: tensor<1x2x4xf32>, %scale: tensor<4x!quant.uniform<i16:f32, 1.0>>) -> tensor<1x2x4xf32> {
+  %output = "onnx.RMSNormalization"(%input, %scale) {axis = -1 : si64} : (tensor<1x2x4xf32>, tensor<4x!quant.uniform<i16:f32, 1.0>>) -> tensor<1x2x4xf32>
   return %output : tensor<1x2x4xf32>
 }
 

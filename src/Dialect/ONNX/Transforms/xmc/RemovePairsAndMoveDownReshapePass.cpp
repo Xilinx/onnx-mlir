@@ -128,13 +128,11 @@ struct RemovePairsAndMoveDownReshapePass
     patterns.add<RemovePairedReshapePattern>(context);
 
     GreedyRewriteConfig config;
-    ResultNamesUpdater rnUpdater;
     config.setMaxIterations(10);
     config.setUseTopDownTraversal(true);
-    config.setListener(&rnUpdater);
 
-    if (failed(
-            applyPatternsGreedily(getOperation(), std::move(patterns), config)))
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns), config)))
       signalPassFailure();
   }
 };

@@ -949,10 +949,8 @@ struct ConvertMatMulToXFEConvPass
     patterns.add<MatMulToXFEConvPattern>(context);
     patterns.add<GemmToXFEConvPattern>(context);
 
-    GreedyRewriteConfig config;
-    onnx_mlir::ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-    if (failed(applyPatternsGreedily(func, std::move(patterns), config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            func, std::move(patterns)))) {
       signalPassFailure();
     }
   }

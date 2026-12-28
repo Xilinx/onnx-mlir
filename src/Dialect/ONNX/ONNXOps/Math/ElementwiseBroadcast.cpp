@@ -289,20 +289,8 @@ LogicalResult ONNXMinOp::inferShapes(
 //===----------------------------------------------------------------------===//
 
 LogicalResult ONNXModOp::verify() {
-  Type elementType;
-  if (mlir::isa<ShapedType>(getA().getType()))
-    elementType = mlir::cast<ShapedType>(getA().getType()).getElementType();
-  else
-    return emitOpError("Input type must be TensorType or MemRefType");
-
-  // Verify that when the input type is floating point, then `fmod` attribute
-  // must be set to 1.
-  if (mlir::isa<FloatType>(elementType) && (getFmod() != 1))
-    return emitOpError("fmod must be 1 when the input type is floating point");
-  // Verify that when the input type is integer, then `fmod` attribute
-  // must be set to 0.
-  if (mlir::isa<IntegerType>(elementType) && (getFmod() != 0))
-    return emitOpError("fmod must be 0 when the input type is an integer");
+  if (getFmod() != 0 && getFmod() != 1)
+    return emitOpError("fmod must be 0 or 1");
 
   return success();
 }

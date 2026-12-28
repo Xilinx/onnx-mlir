@@ -52,7 +52,7 @@ Install MLIR (as a part of LLVM-Project):
 ```shell
 git clone -n https://github.com/llvm/llvm-project.git
 # Check out a specific branch that is known to work with ONNX-MLIR.
-cd llvm-project && git checkout e587aea753468df60af2a9747f2ebb6d115d296d && cd ..
+cd llvm-project && git checkout 3c204c1e8ef69f72d262b160f6a7c46d4be19338 && cd ..
 ```
 
 [same-as-file]: <> (utils/build-mlir.cmd)

@@ -10,16 +10,16 @@ func.func @matmulinteger(%arg0: tensor<?x?x768xui8>, %arg1: tensor<768x768xi8>, 
 // CHECK-DAG:       [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
 // CHECK-DAG:       [[VAR_1_:%.+]] = onnx.Constant dense<0.000000e+00> : tensor<f32>
 // CHECK-DAG:       [[VAR_2_:%.+]] = onnx.Constant dense<1.000000e+00> : tensor<f32>
-// CHECK-DAG:       [[VAR_3_:%.+]] = "onnx.Cast"([[PARAM_0_]]) {saturate = 1 : si64, to = i8} : (tensor<?x?x768xui8>) -> tensor<?x?x768xi8>
-// CHECK-DAG:       [[VAR_4_:%.+]] = "onnx.Cast"([[PARAM_2_]]) {saturate = 1 : si64, to = i8} : (tensor<ui8>) -> tensor<i8>
+// CHECK-DAG:       [[VAR_3_:%.+]] = onnx.Cast([[PARAM_0_]]) {to = i8} : (tensor<?x?x768xui8>) -> tensor<?x?x768xi8>
+// CHECK-DAG:       [[VAR_4_:%.+]] = onnx.Cast([[PARAM_2_]]) {to = i8} : (tensor<ui8>) -> tensor<i8>
 // CHECK-NOT: separator of consecutive DAGs
-// CHECK-DAG:       [[VAR_5_:%.+]] = "onnx.Cast"([[VAR_4_]]) {saturate = 1 : si64, to = f32} : (tensor<i8>) -> tensor<f32>
-// CHECK-DAG:       [[VAR_6_:%.+]] = "onnx.Cast"([[PARAM_3_]]) {saturate = 1 : si64, to = f32} : (tensor<i8>) -> tensor<f32>
+// CHECK-DAG:       [[VAR_5_:%.+]] = onnx.Cast([[VAR_4_]]) {to = f32} : (tensor<i8>) -> tensor<f32>
+// CHECK-DAG:       [[VAR_6_:%.+]] = onnx.Cast([[PARAM_3_]]) {to = f32} : (tensor<i8>) -> tensor<f32>
 // CHECK:           [[VAR_Out_:%.+]], [[VAR_RecScale_:%.+]], [[VAR_Offset_:%.+]] = "zhigh.QuantizedStick"([[VAR_3_]], [[VAR_2_]], [[VAR_5_]]) {layout = "3DS", quantized_type = "INT8", sym_mode = 0 : i64} : (tensor<?x?x768xi8>, tensor<f32>, tensor<f32>) -> (tensor<?x?x768xi8, #zhigh.layout<{dataLayout = "3DS", quantizedType = "INT8"}>>, tensor<f32>, tensor<f32>)
 // CHECK:           [[VAR_Out_0_:%.+]], [[VAR_RecScale_1_:%.+]], [[VAR_Offset_2_:%.+]] = "zhigh.QuantizedStick"([[PARAM_1_]], [[VAR_2_]], [[VAR_6_]]) {layout = "2D", quantized_type = "WEIGHTS", sym_mode = 0 : i64} : (tensor<768x768xi8>, tensor<f32>, tensor<f32>) -> (tensor<768x768xi8, #zhigh.layout<{dataLayout = "2D", quantizedType = "WEIGHTS"}>>, tensor<f32>, tensor<f32>)
 // CHECK:           [[VAR_Out_3_:%.+]], [[VAR_OutRecScale_:%.+]], [[VAR_OutOffset_:%.+]] = "zhigh.QuantizedMatMul"([[VAR_Out_]], [[VAR_RecScale_]], [[VAR_Offset_]], [[VAR_Out_]]_0, [[VAR_RecScale_]]_1, [[VAR_Offset_]]_2, [[VAR_0_]], [[VAR_0_]], [[VAR_0_]], [[VAR_2_]], [[VAR_1_]]) {DequantizeOutput = 0 : si64, DisableClipping = -1 : si64, PreComputedBias = 0 : si64} : (tensor<?x?x768xi8, #zhigh.layout<{dataLayout = "3DS", quantizedType = "INT8"}>>, tensor<f32>, tensor<f32>, tensor<768x768xi8, #zhigh.layout<{dataLayout = "2D", quantizedType = "WEIGHTS"}>>, tensor<f32>, tensor<f32>, none, none, none, tensor<f32>, tensor<f32>) -> (tensor<?x?x768xf16, #zhigh.layout<{dataLayout = "3DS", quantizedType = "DLFLOAT16"}>>, tensor<f32>, tensor<f32>)
 // CHECK:           [[VAR_7_:%.+]] = "zhigh.Unstick"([[VAR_Out_3_]]) : (tensor<?x?x768xf16, #zhigh.layout<{dataLayout = "3DS", quantizedType = "DLFLOAT16"}>>) -> tensor<?x?x768xf32>
-// CHECK:           [[VAR_8_:%.+]] = "onnx.Cast"([[VAR_7_]]) {saturate = 1 : si64, to = i32} : (tensor<?x?x768xf32>) -> tensor<?x?x768xi32>
+// CHECK:           [[VAR_8_:%.+]] = onnx.Cast([[VAR_7_]]) {to = i32} : (tensor<?x?x768xf32>) -> tensor<?x?x768xi32>
 // CHECK:           return [[VAR_8_]] : tensor<?x?x768xi32>
 // CHECK:         }
 }
@@ -38,16 +38,16 @@ func.func @matmulinteger_no_precompute_bias(%arg0: tensor<?x?x768xui8>, %arg1: t
 // CHECK-DAG:       [[VAR_1_:%.+]] = "onnx.NoValue"() {value} : () -> none
 // CHECK-DAG:       [[VAR_2_:%.+]] = onnx.Constant dense<0.000000e+00> : tensor<f32>
 // CHECK-DAG:       [[VAR_3_:%.+]] = onnx.Constant dense<1.000000e+00> : tensor<f32>
-// CHECK-DAG:       [[VAR_4_:%.+]] = "onnx.Cast"([[PARAM_0_]]) {saturate = 1 : si64, to = i8} : (tensor<?x?x768xui8>) -> tensor<?x?x768xi8>
-// CHECK-DAG:       [[VAR_5_:%.+]] = "onnx.Cast"([[PARAM_2_]]) {saturate = 1 : si64, to = i8} : (tensor<ui8>) -> tensor<i8>
+// CHECK-DAG:       [[VAR_4_:%.+]] = onnx.Cast([[PARAM_0_]]) {to = i8} : (tensor<?x?x768xui8>) -> tensor<?x?x768xi8>
+// CHECK-DAG:       [[VAR_5_:%.+]] = onnx.Cast([[PARAM_2_]]) {to = i8} : (tensor<ui8>) -> tensor<i8>
 // CHECK-NOT: separator of consecutive DAGs
-// CHECK-DAG:       [[VAR_6_:%.+]] = "onnx.Cast"([[VAR_5_]]) {saturate = 1 : si64, to = f32} : (tensor<i8>) -> tensor<f32>
-// CHECK-DAG:       [[VAR_7_:%.+]] = "onnx.Cast"([[VAR_0_]]) {saturate = 1 : si64, to = f32} : (tensor<i8>) -> tensor<f32>
+// CHECK-DAG:       [[VAR_6_:%.+]] = onnx.Cast([[VAR_5_]]) {to = f32} : (tensor<i8>) -> tensor<f32>
+// CHECK-DAG:       [[VAR_7_:%.+]] = onnx.Cast([[VAR_0_]]) {to = f32} : (tensor<i8>) -> tensor<f32>
 // CHECK:           [[VAR_Out_:%.+]], [[VAR_RecScale_:%.+]], [[VAR_Offset_:%.+]] = "zhigh.QuantizedStick"([[VAR_4_]], [[VAR_3_]], [[VAR_6_]]) {layout = "3DS", quantized_type = "INT8", sym_mode = 0 : i64} : (tensor<?x?x768xi8>, tensor<f32>, tensor<f32>) -> (tensor<?x?x768xi8, #zhigh.layout<{dataLayout = "3DS", quantizedType = "INT8"}>>, tensor<f32>, tensor<f32>)
 // CHECK:           [[VAR_Out_0_:%.+]], [[VAR_RecScale_1_:%.+]], [[VAR_Offset_2_:%.+]] = "zhigh.QuantizedStick"([[PARAM_1_]], [[VAR_3_]], [[VAR_7_]]) {layout = "2D", quantized_type = "WEIGHTS", sym_mode = 0 : i64} : (tensor<768x768xi8>, tensor<f32>, tensor<f32>) -> (tensor<768x768xi8, #zhigh.layout<{dataLayout = "2D", quantizedType = "WEIGHTS"}>>, tensor<f32>, tensor<f32>)
 // CHECK:           [[VAR_Out_3_:%.+]], [[VAR_OutRecScale_:%.+]], [[VAR_OutOffset_:%.+]] = "zhigh.QuantizedMatMul"([[VAR_Out_]], [[VAR_RecScale_]], [[VAR_Offset_]], [[VAR_Out_]]_0, [[VAR_RecScale_]]_1, [[VAR_Offset_]]_2, [[VAR_1_]], [[VAR_1_]], [[VAR_1_]], [[VAR_3_]], [[VAR_2_]]) {DequantizeOutput = 0 : si64, DisableClipping = -1 : si64, PreComputedBias = 0 : si64} : (tensor<?x?x768xi8, #zhigh.layout<{dataLayout = "3DS", quantizedType = "INT8"}>>, tensor<f32>, tensor<f32>, tensor<768x768xi8, #zhigh.layout<{dataLayout = "2D", quantizedType = "WEIGHTS"}>>, tensor<f32>, tensor<f32>, none, none, none, tensor<f32>, tensor<f32>) -> (tensor<?x?x768xf16, #zhigh.layout<{dataLayout = "3DS", quantizedType = "DLFLOAT16"}>>, tensor<f32>, tensor<f32>)
 // CHECK:           [[VAR_8_:%.+]] = "zhigh.Unstick"([[VAR_Out_3_]]) : (tensor<?x?x768xf16, #zhigh.layout<{dataLayout = "3DS", quantizedType = "DLFLOAT16"}>>) -> tensor<?x?x768xf32>
-// CHECK:           [[VAR_9_:%.+]] = "onnx.Cast"([[VAR_8_]]) {saturate = 1 : si64, to = i32} : (tensor<?x?x768xf32>) -> tensor<?x?x768xi32>
+// CHECK:           [[VAR_9_:%.+]] = onnx.Cast([[VAR_8_]]) {to = i32} : (tensor<?x?x768xf32>) -> tensor<?x?x768xi32>
 // CHECK:           return [[VAR_9_]] : tensor<?x?x768xi32>
 // CHECK:         }
 }
@@ -67,14 +67,14 @@ func.func @matmulinteger_precompute_bias(%arg0: tensor<?x?x768xui8>, %arg1: tens
 // CHECK-DAG:       [[VAR_2_:%.+]] = onnx.Constant dense<0> : tensor<768x768xi8>
 // CHECK-DAG:       [[VAR_3_:%.+]] = onnx.Constant dense<0.000000e+00> : tensor<f32>
 // CHECK-DAG:       [[VAR_4_:%.+]] = onnx.Constant dense<1.000000e+00> : tensor<f32>
-// CHECK-DAG:       [[VAR_5_:%.+]] = "onnx.Cast"([[PARAM_0_]]) {saturate = 1 : si64, to = i8} : (tensor<?x?x768xui8>) -> tensor<?x?x768xi8>
-// CHECK-DAG:       [[VAR_6_:%.+]] = "onnx.Cast"([[PARAM_1_]]) {saturate = 1 : si64, to = i8} : (tensor<ui8>) -> tensor<i8>
+// CHECK-DAG:       [[VAR_5_:%.+]] = onnx.Cast([[PARAM_0_]]) {to = i8} : (tensor<?x?x768xui8>) -> tensor<?x?x768xi8>
+// CHECK-DAG:       [[VAR_6_:%.+]] = onnx.Cast([[PARAM_1_]]) {to = i8} : (tensor<ui8>) -> tensor<i8>
 // CHECK-NOT: separator of consecutive DAGs
-// CHECK-DAG:       [[VAR_7_:%.+]] = "onnx.Cast"([[VAR_6_]]) {saturate = 1 : si64, to = f32} : (tensor<i8>) -> tensor<f32>
-// CHECK-DAG:       [[VAR_8_:%.+]] = "onnx.Cast"([[VAR_1_]]) {saturate = 1 : si64, to = f32} : (tensor<i8>) -> tensor<f32>
+// CHECK-DAG:       [[VAR_7_:%.+]] = onnx.Cast([[VAR_6_]]) {to = f32} : (tensor<i8>) -> tensor<f32>
+// CHECK-DAG:       [[VAR_8_:%.+]] = onnx.Cast([[VAR_1_]]) {to = f32} : (tensor<i8>) -> tensor<f32>
 // CHECK:           [[VAR_Out_:%.+]], [[VAR_RecScale_:%.+]], [[VAR_Offset_:%.+]] = "zhigh.QuantizedStick"([[VAR_5_]], [[VAR_4_]], [[VAR_7_]]) {layout = "3DS", quantized_type = "INT8", sym_mode = 0 : i64} : (tensor<?x?x768xi8>, tensor<f32>, tensor<f32>) -> (tensor<?x?x768xi8, #zhigh.layout<{dataLayout = "3DS", quantizedType = "INT8"}>>, tensor<f32>, tensor<f32>)
 // CHECK:           [[VAR_Out_0_:%.+]], [[VAR_RecScale_1_:%.+]], [[VAR_Offset_2_:%.+]] = "zhigh.QuantizedStick"([[VAR_2_]], [[VAR_4_]], [[VAR_8_]]) {layout = "2D", quantized_type = "WEIGHTS", sym_mode = 0 : i64} : (tensor<768x768xi8>, tensor<f32>, tensor<f32>) -> (tensor<768x768xi8, #zhigh.layout<{dataLayout = "2D", quantizedType = "WEIGHTS"}>>, tensor<f32>, tensor<f32>)
-// CHECK:           [[VAR_9_:%.+]] = "onnx.Cast"([[VAR_2_]]) {saturate = 1 : si64, to = f32} : (tensor<768x768xi8>) -> tensor<768x768xf32>
+// CHECK:           [[VAR_9_:%.+]] = onnx.Cast([[VAR_2_]]) {to = f32} : (tensor<768x768xi8>) -> tensor<768x768xf32>
 // CHECK-DAG:       [[VAR_10_:%.+]] = "onnx.ReduceSum"([[VAR_9_]], [[VAR_0_]]) {keepdims = 0 : si64, noop_with_empty_axes = 0 : si64} : (tensor<768x768xf32>, tensor<i64>) -> tensor<768xf32>
 // CHECK-DAG:       [[VAR_11_:%.+]] = "onnx.Div"([[VAR_4_]], [[VAR_4_]]) : (tensor<f32>, tensor<f32>) -> tensor<f32>
 // CHECK:           [[VAR_12_:%.+]] = "onnx.Div"([[VAR_11_]], [[VAR_4_]]) : (tensor<f32>, tensor<f32>) -> tensor<f32>
@@ -84,7 +84,7 @@ func.func @matmulinteger_precompute_bias(%arg0: tensor<?x?x768xui8>, %arg1: tens
 // CHECK:           [[VAR_Out_3_:%.+]], [[VAR_RecScale_4_:%.+]], [[VAR_Offset_5_:%.+]] = "zhigh.QuantizedStick"([[VAR_15_]], [[VAR_4_]], [[VAR_3_]]) {layout = "1D", quantized_type = "DLFLOAT16", sym_mode = 0 : i64} : (tensor<768xf32>, tensor<f32>, tensor<f32>) -> (tensor<768xf16, #zhigh.layout<{dataLayout = "1D", quantizedType = "DLFLOAT16"}>>, tensor<f32>, tensor<f32>)
 // CHECK:           [[VAR_Out_6_:%.+]], [[VAR_OutRecScale_:%.+]], [[VAR_OutOffset_:%.+]] = "zhigh.QuantizedMatMul"([[VAR_Out_]], [[VAR_RecScale_]], [[VAR_Offset_]], [[VAR_Out_]]_0, [[VAR_RecScale_]]_1, [[VAR_Offset_]]_2, [[VAR_Out_]]_3, [[VAR_RecScale_]]_4, [[VAR_Offset_]]_5, [[VAR_4_]], [[VAR_3_]]) {DequantizeOutput = 0 : si64, DisableClipping = -1 : si64, PreComputedBias = -1 : si64} : (tensor<?x?x768xi8, #zhigh.layout<{dataLayout = "3DS", quantizedType = "INT8"}>>, tensor<f32>, tensor<f32>, tensor<768x768xi8, #zhigh.layout<{dataLayout = "2D", quantizedType = "WEIGHTS"}>>, tensor<f32>, tensor<f32>, tensor<768xf16, #zhigh.layout<{dataLayout = "1D", quantizedType = "DLFLOAT16"}>>, tensor<f32>, tensor<f32>, tensor<f32>, tensor<f32>) -> (tensor<?x?x768xf16, #zhigh.layout<{dataLayout = "3DS", quantizedType = "DLFLOAT16"}>>, tensor<f32>, tensor<f32>)
 // CHECK:           [[VAR_16_:%.+]] = "zhigh.Unstick"([[VAR_Out_6_]]) : (tensor<?x?x768xf16, #zhigh.layout<{dataLayout = "3DS", quantizedType = "DLFLOAT16"}>>) -> tensor<?x?x768xf32>
-// CHECK:           [[VAR_17_:%.+]] = "onnx.Cast"([[VAR_16_]]) {saturate = 1 : si64, to = i32} : (tensor<?x?x768xf32>) -> tensor<?x?x768xi32>
+// CHECK:           [[VAR_17_:%.+]] = onnx.Cast([[VAR_16_]]) {to = i32} : (tensor<?x?x768xf32>) -> tensor<?x?x768xi32>
 // CHECK:           return [[VAR_17_]] : tensor<?x?x768xi32>
 // CHECK:         }
 }
@@ -113,9 +113,9 @@ func.func @matmulinteger_rewrite_from_mul_pattern_in_bert(%arg0: tensor<?x?x768x
 // CHECK-DAG:       [[VAR_6_:%.+]] = "onnx.NoValue"() {value} : () -> none
 // CHECK:           [[VAR_Out_:%.+]], [[VAR_RecScale_:%.+]], [[VAR_Offset_:%.+]] = "zhigh.QuantizedStick"([[PARAM_0_]], [[VAR_6_]], [[VAR_6_]]) {layout = "3DS", quantized_type = "DLFLOAT16", sym_mode = 0 : i64} : (tensor<?x?x768xf32>, none, none) -> (tensor<?x?x768xf16, #zhigh.layout<{dataLayout = "3DS", quantizedType = "DLFLOAT16"}>>, tensor<f32>, tensor<f32>)
 // CHECK-DAG:       [[VAR_7_:%.+]] = "onnx.Reciprocal"([[VAR_4_]]) : (tensor<f32>) -> tensor<f32>
-// CHECK-DAG:       [[VAR_8_:%.+]] = "onnx.Cast"([[VAR_5_]]) {saturate = 1 : si64, to = f32} : (tensor<i8>) -> tensor<f32>
+// CHECK-DAG:       [[VAR_8_:%.+]] = onnx.Cast([[VAR_5_]]) {to = f32} : (tensor<i8>) -> tensor<f32>
 // CHECK:           [[VAR_Out_0_:%.+]], [[VAR_RecScale_1_:%.+]], [[VAR_Offset_2_:%.+]] = "zhigh.QuantizedStick"([[VAR_3_]], [[VAR_7_]], [[VAR_8_]]) {layout = "2D", quantized_type = "WEIGHTS", sym_mode = 0 : i64} : (tensor<768x768xi8>, tensor<f32>, tensor<f32>) -> (tensor<768x768xi8, #zhigh.layout<{dataLayout = "2D", quantizedType = "WEIGHTS"}>>, tensor<f32>, tensor<f32>)
-// CHECK:           [[VAR_9_:%.+]] = "onnx.Cast"([[VAR_3_]]) {saturate = 1 : si64, to = f32} : (tensor<768x768xi8>) -> tensor<768x768xf32>
+// CHECK:           [[VAR_9_:%.+]] = onnx.Cast([[VAR_3_]]) {to = f32} : (tensor<768x768xi8>) -> tensor<768x768xf32>
 // CHECK-DAG:       [[VAR_10_:%.+]] = "onnx.ReduceSum"([[VAR_9_]], [[VAR_0_]]) {keepdims = 0 : si64, noop_with_empty_axes = 0 : si64} : (tensor<768x768xf32>, tensor<i64>) -> tensor<768xf32>
 // CHECK-DAG:       [[VAR_11_:%.+]] = "onnx.Div"([[VAR_2_]], [[VAR_RecScale_]]) : (tensor<f32>, tensor<f32>) -> tensor<f32>
 // CHECK:           [[VAR_12_:%.+]] = "onnx.Div"([[VAR_11_]], [[VAR_7_]]) : (tensor<f32>, tensor<f32>) -> tensor<f32>
@@ -169,9 +169,9 @@ func.func @matmulinteger_fuse_add_pattern_in_bert(%arg0: tensor<?x?x768xf32>) ->
 // CHECK-FUSION-DAG:       [[VAR_7_:%.+]] = "onnx.NoValue"() {value} : () -> none
    // CHECK-FUSION:           [[VAR_Out_:%.+]], [[VAR_RecScale_:%.+]], [[VAR_Offset_:%.+]] = "zhigh.QuantizedStick"([[PARAM_0_]], [[VAR_7_]], [[VAR_7_]]) {layout = "3DS", quantized_type = "DLFLOAT16", sym_mode = 0 : i64} : (tensor<?x?x768xf32>, none, none) -> (tensor<?x?x768xf16, #zhigh.layout<{dataLayout = "3DS", quantizedType = "DLFLOAT16"}>>, tensor<f32>, tensor<f32>)
 // CHECK-FUSION-DAG:       [[VAR_8_:%.+]] = "onnx.Reciprocal"([[VAR_5_]]) : (tensor<f32>) -> tensor<f32>
-// CHECK-FUSION-DAG:       [[VAR_9_:%.+]] = "onnx.Cast"([[VAR_6_]]) {saturate = 1 : si64, to = f32} : (tensor<i8>) -> tensor<f32>
+// CHECK-FUSION-DAG:       [[VAR_9_:%.+]] = onnx.Cast([[VAR_6_]]) {saturate = 1 : si64, to = f32} : (tensor<i8>) -> tensor<f32>
    // CHECK-FUSION:           [[VAR_Out_0_:%.+]], [[VAR_RecScale_1_:%.+]], [[VAR_Offset_2_:%.+]] = "zhigh.QuantizedStick"([[VAR_4_]], [[VAR_8_]], [[VAR_9_]]) {layout = "2D", quantized_type = "WEIGHTS", sym_mode = 0 : i64} : (tensor<768x768xi8>, tensor<f32>, tensor<f32>) -> (tensor<768x768xi8, #zhigh.layout<{dataLayout = "2D", quantizedType = "WEIGHTS"}>>, tensor<f32>, tensor<f32>)
-// CHECK-FUSION:           [[VAR_10_:%.+]] = "onnx.Cast"([[VAR_4_]]) {saturate = 1 : si64, to = f32} : (tensor<768x768xi8>) -> tensor<768x768xf32>
+// CHECK-FUSION:           [[VAR_10_:%.+]] = onnx.Cast([[VAR_4_]]) {to = f32} : (tensor<768x768xi8>) -> tensor<768x768xf32>
 // CHECK-FUSION-DAG:       [[VAR_11_:%.+]] = "onnx.ReduceSum"([[VAR_10_]], [[VAR_0_]]) {keepdims = 0 : si64, noop_with_empty_axes = 0 : si64} : (tensor<768x768xf32>, tensor<i64>) -> tensor<768xf32>
 // CHECK-FUSION-DAG:       [[VAR_12_:%.+]] = "onnx.Div"([[VAR_2_]], [[VAR_RecScale_]]) : (tensor<f32>, tensor<f32>) -> tensor<f32>
 // CHECK-FUSION:           [[VAR_13_:%.+]] = "onnx.Div"([[VAR_12_]], [[VAR_8_]]) : (tensor<f32>, tensor<f32>) -> tensor<f32>

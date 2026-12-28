@@ -4,7 +4,7 @@
 
 //===---------------------------- SmallFP.hpp -----------------------------===//
 //
-// 8 and 16 bits floating point types.
+// Small floating-point formats.
 //
 //===----------------------------------------------------------------------===//
 
@@ -17,21 +17,28 @@
 
 namespace onnx_mlir {
 
-class float_16;
-class bfloat_16;
+class float_4e2m1;
+class float_6e2m3;
+class float_6e3m2;
 class float_8e4m3fn;
 class float_8e4m3fnuz;
 class float_8e5m2;
 class float_8e5m2fnuz;
+class float_8e8m0;
+class float_16;
+class bfloat_16;
 
 namespace detail {
 
-// Base class for float_16, bfloat_16, and float_8 classes.
-// FP is the derived class (float_16 etc) and UInt is uint16_t or uint8_t.
+// Shared marker and representation for small floating-point formats.
+// Semantic bit width can be smaller than the byte-sized storage.
+class SmallFPTag {};
+
 template <typename FP, unsigned BITWIDTH>
-class SmallFPBase {
+class SmallFPBase : public SmallFPTag {
 public:
-  using bitcasttype = std::conditional_t<BITWIDTH == 8, uint8_t,
+  static constexpr unsigned bitwidth = BITWIDTH;
+  using bitcasttype = std::conditional_t<BITWIDTH <= 8, uint8_t,
       std::conditional_t<BITWIDTH == 16, uint16_t, void>>;
 
   constexpr SmallFPBase() : ui() {}
@@ -40,7 +47,12 @@ public:
   // Use FP::fromFloat() in case FP overrides fromFloat().
   template <typename T, typename = std::enable_if_t<!std::is_same_v<T, FP>>>
   explicit SmallFPBase(const T &x)
-      : SmallFPBase(fromFloat(static_cast<float>(x))) {}
+      : SmallFPBase([&]() {
+          if constexpr (BITWIDTH < 8 || std::is_same_v<FP, float_8e8m0>)
+            return fromAPFloat(llvm::APFloat(static_cast<double>(x)));
+          else
+            return fromFloat(static_cast<float>(x));
+        }()) {}
 
   // Support static_cast<T>(*this) for any T that float converts to.
   template <typename T, typename = std::enable_if_t<!std::is_same_v<T, FP>>>
@@ -74,7 +86,7 @@ public:
   // Same as bitcast<FP>(u).
   static constexpr FP bitcastFromUInt(bitcasttype u) {
     FP fp;
-    fp.ui = u;
+    fp.ui = u & ((1u << BITWIDTH) - 1);
     return fp;
   }
 
@@ -88,7 +100,19 @@ public:
 protected:
   float isNaNImpl() const { return toAPFloat().isNaN(); }
 
-  float toFloatImpl() const { return toAPFloat().convertToFloat(); }
+  float toFloatImpl() const {
+    llvm::APFloat value = toAPFloat();
+    // E8M0 has no NaN payload bits. LLVM's widening conversion can turn its
+    // NaN into infinity, so construct an IEEE NaN explicitly.
+    if constexpr (std::is_same_v<FP, float_8e8m0>)
+      if (value.isNaN())
+        return llvm::APFloat::getQNaN(llvm::APFloat::IEEEsingle())
+            .convertToFloat();
+    bool losesInfo;
+    value.convert(llvm::APFloat::IEEEsingle(),
+        llvm::APFloat::rmNearestTiesToEven, &losesInfo);
+    return value.convertToFloat();
+  }
 
   static FP fromFloatImpl(float f) { return fromAPFloat(llvm::APFloat(f)); }
 
@@ -96,18 +120,26 @@ private:
   bitcasttype ui;
 };
 
-extern template class SmallFPBase<float_16, 16>;
-extern template class SmallFPBase<bfloat_16, 16>;
+extern template class SmallFPBase<float_4e2m1, 4>;
+extern template class SmallFPBase<float_6e2m3, 6>;
+extern template class SmallFPBase<float_6e3m2, 6>;
 extern template class SmallFPBase<float_8e4m3fn, 8>;
 extern template class SmallFPBase<float_8e4m3fnuz, 8>;
 extern template class SmallFPBase<float_8e5m2, 8>;
 extern template class SmallFPBase<float_8e5m2fnuz, 8>;
+extern template class SmallFPBase<float_8e8m0, 8>;
+extern template class SmallFPBase<float_16, 16>;
+extern template class SmallFPBase<bfloat_16, 16>;
 
 } // namespace detail
 
 template <class T>
-inline constexpr bool isSmallFPType =
-    std::is_base_of_v<detail::SmallFPBase<T, sizeof(T) * CHAR_BIT>, T>;
+inline constexpr bool isSmallFPType = std::is_base_of_v<detail::SmallFPTag, T>;
+
+template <class T>
+inline constexpr bool isSubByteFPType =
+    std::is_same_v<T, float_4e2m1> || std::is_same_v<T, float_6e2m3> ||
+    std::is_same_v<T, float_6e3m2>;
 
 // Represents a FLOAT16 value with the correct bitwidth and in a form that
 // is unambiguous when used as a template parameter alongside the other basic
@@ -225,15 +257,63 @@ public:
 static_assert(
     sizeof(float_8e5m2fnuz) * CHAR_BIT == 8, "float_8e5m2fnuz is 8 bits wide");
 
+class float_4e2m1 : public detail::SmallFPBase<float_4e2m1, 4> {
+  using Base = detail::SmallFPBase<float_4e2m1, 4>;
+
+public:
+  using Base::Base;
+  static const llvm::fltSemantics &semantics() {
+    return llvm::APFloat::Float4E2M1FN();
+  }
+};
+static_assert(sizeof(float_4e2m1) == 1);
+
+class float_6e2m3 : public detail::SmallFPBase<float_6e2m3, 6> {
+  using Base = detail::SmallFPBase<float_6e2m3, 6>;
+
+public:
+  using Base::Base;
+  static const llvm::fltSemantics &semantics() {
+    return llvm::APFloat::Float6E2M3FN();
+  }
+};
+static_assert(sizeof(float_6e2m3) == 1);
+
+class float_6e3m2 : public detail::SmallFPBase<float_6e3m2, 6> {
+  using Base = detail::SmallFPBase<float_6e3m2, 6>;
+
+public:
+  using Base::Base;
+  static const llvm::fltSemantics &semantics() {
+    return llvm::APFloat::Float6E3M2FN();
+  }
+};
+static_assert(sizeof(float_6e3m2) == 1);
+
+class float_8e8m0 : public detail::SmallFPBase<float_8e8m0, 8> {
+  using Base = detail::SmallFPBase<float_8e8m0, 8>;
+
+public:
+  using Base::Base;
+  static const llvm::fltSemantics &semantics() {
+    return llvm::APFloat::Float8E8M0FNU();
+  }
+};
+static_assert(sizeof(float_8e8m0) == 1);
+
 } // namespace onnx_mlir
 
-// Enable DenseElementsAttr to operate on float_16, bfloat_16, and float_8s.
+// Enable DenseElementsAttr to operate on the small floating-point types.
 template <>
-struct mlir::DenseElementsAttr::is_valid_cpp_fp_type<onnx_mlir::float_16> {
+struct mlir::DenseElementsAttr::is_valid_cpp_fp_type<onnx_mlir::float_4e2m1> {
   static constexpr bool value = true;
 };
 template <>
-struct mlir::DenseElementsAttr::is_valid_cpp_fp_type<onnx_mlir::bfloat_16> {
+struct mlir::DenseElementsAttr::is_valid_cpp_fp_type<onnx_mlir::float_6e2m3> {
+  static constexpr bool value = true;
+};
+template <>
+struct mlir::DenseElementsAttr::is_valid_cpp_fp_type<onnx_mlir::float_6e3m2> {
   static constexpr bool value = true;
 };
 template <>
@@ -252,6 +332,18 @@ struct mlir::DenseElementsAttr::is_valid_cpp_fp_type<onnx_mlir::float_8e5m2> {
 template <>
 struct mlir::DenseElementsAttr::is_valid_cpp_fp_type<
     onnx_mlir::float_8e5m2fnuz> {
+  static constexpr bool value = true;
+};
+template <>
+struct mlir::DenseElementsAttr::is_valid_cpp_fp_type<onnx_mlir::float_8e8m0> {
+  static constexpr bool value = true;
+};
+template <>
+struct mlir::DenseElementsAttr::is_valid_cpp_fp_type<onnx_mlir::float_16> {
+  static constexpr bool value = true;
+};
+template <>
+struct mlir::DenseElementsAttr::is_valid_cpp_fp_type<onnx_mlir::bfloat_16> {
   static constexpr bool value = true;
 };
 #endif

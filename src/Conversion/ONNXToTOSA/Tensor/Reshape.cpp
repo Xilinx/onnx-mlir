@@ -40,7 +40,7 @@ public:
     Value data = op.getData();
     Value reshapeOp = tosaBuilder.reshape(
         data, mlir::cast<RankedTensorType>(outputTy).getShape());
-    rewriter.replaceOp(op, {reshapeOp});
+    tosa::replaceOpPreservingResultNames(rewriter, op, reshapeOp);
     return success();
   }
 };

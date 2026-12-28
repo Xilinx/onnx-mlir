@@ -225,9 +225,9 @@ func.func @test_no_fusion_onnx_clip_non_relu6(
 // CHECK: "onnx.Clip"
 
 // -----
-// Test: XFEConv + QLINEARSIGMOID (quantized hard sigmoid) → activation HSIGMOID
-// CHECK-LABEL: func.func @test_xfeconv_qlinearsigmoid_fusion
-func.func @test_xfeconv_qlinearsigmoid_fusion(
+// Test: XFEConv + QLINEARSIGMOID must remain separate
+// CHECK-LABEL: func.func @test_xfeconv_qlinearsigmoid_no_fusion
+func.func @test_xfeconv_qlinearsigmoid_no_fusion(
     %arg0: tensor<1x4x4x8x!quant.uniform<u8:f32, 0.05:128>>,
     %weight: tensor<16x3x3x8x!quant.uniform<i8:f32, 0.01>>,
     %bias: tensor<16x!quant.uniform<i32:f32, 5.000000e-04>>,
@@ -250,9 +250,66 @@ func.func @test_xfeconv_qlinearsigmoid_fusion(
 
   return %act : tensor<1x4x4x16x!quant.uniform<u8:f32, 0.03:128>>
 }
-// CHECK: "onnx.XFEConv"
-// CHECK-SAME: activation = "HSIGMOID"
-// CHECK-NOT: "onnx.XCOMPILERFusedEltwise"
+// CHECK: %[[CONV:.*]] = "onnx.XFEConv"
+// CHECK-SAME: activation = "NONE"
+// CHECK: %[[ACT:.*]] = "onnx.XCOMPILERFusedEltwise"(%[[CONV]],
+// CHECK-SAME: type = "QLINEARSIGMOID"
+// CHECK: return %[[ACT]]
+
+// -----
+// CHECK-LABEL: func.func @test_xfeconv_sigmoid_no_fusion
+func.func @test_xfeconv_sigmoid_no_fusion(
+    %input: tensor<1x2x2x4x!quant.uniform<i8:f32, 0.125:-7>>,
+    %weight: tensor<4x1x1x4x!quant.uniform<i8:f32, 0.125>>,
+    %none: none) -> tensor<1x2x2x4x!quant.uniform<i8:f32, 0.125:-7>> {
+  %conv = "onnx.XFEConv"(%input, %weight, %none)
+      {ResultNames = ["sigmoid_conv"], activation = "NONE",
+       auto_pad = "NOTSET", dilations = [1, 1], pads = [0, 0, 0, 0],
+       strides = [1, 1], group = 1 : si64}
+      : (tensor<1x2x2x4x!quant.uniform<i8:f32, 0.125:-7>>,
+         tensor<4x1x1x4x!quant.uniform<i8:f32, 0.125>>, none)
+      -> tensor<1x2x2x4x!quant.uniform<i8:f32, 0.125:-7>>
+  %act = "onnx.XCOMPILERFusedEltwise"(%conv, %none)
+      {ResultNames = ["sigmoid_act"], enable_lut_sigmoid = false,
+       nonlinear = "NONE", type = "SIGMOID"}
+      : (tensor<1x2x2x4x!quant.uniform<i8:f32, 0.125:-7>>, none)
+      -> tensor<1x2x2x4x!quant.uniform<i8:f32, 0.125:-7>>
+  return %act : tensor<1x2x2x4x!quant.uniform<i8:f32, 0.125:-7>>
+}
+// CHECK: %[[CONV:.*]] = "onnx.XFEConv"
+// CHECK-SAME: ResultNames = ["sigmoid_conv"]
+// CHECK-SAME: activation = "NONE"
+// CHECK-SAME: -> tensor<1x2x2x4x!quant.uniform<i8:f32, 1.250000e-01:-7>>
+// CHECK: %[[ACT:.*]] = "onnx.XCOMPILERFusedEltwise"(%[[CONV]],
+// CHECK-SAME: ResultNames = ["sigmoid_act"]
+// CHECK-SAME: type = "SIGMOID"
+// CHECK-SAME: -> tensor<1x2x2x4x!quant.uniform<i8:f32, 1.250000e-01:-7>>
+// CHECK: return %[[ACT]]
+
+// -----
+// CHECK-LABEL: func.func @test_xfeconv_hardsigmoid_no_fusion
+func.func @test_xfeconv_hardsigmoid_no_fusion(
+    %input: tensor<1x2x2x4xf32>, %weight: tensor<4x1x1x4xf32>,
+    %none: none) -> tensor<1x2x2x4xf32> {
+  %conv = "onnx.XFEConv"(%input, %weight, %none)
+      {ResultNames = ["hardsigmoid_conv"], activation = "NONE",
+       auto_pad = "NOTSET", dilations = [1, 1], pads = [0, 0, 0, 0],
+       strides = [1, 1], group = 1 : si64}
+      : (tensor<1x2x2x4xf32>, tensor<4x1x1x4xf32>, none)
+      -> tensor<1x2x2x4xf32>
+  %act = "onnx.HardSigmoid"(%conv)
+      {ResultNames = ["hardsigmoid_act"], alpha = 0.2 : f32, beta = 0.5 : f32}
+      : (tensor<1x2x2x4xf32>) -> tensor<1x2x2x4xf32>
+  return %act : tensor<1x2x2x4xf32>
+}
+// CHECK: %[[CONV:.*]] = "onnx.XFEConv"
+// CHECK-SAME: ResultNames = ["hardsigmoid_conv"]
+// CHECK-SAME: activation = "NONE"
+// CHECK: %[[ACT:.*]] = "onnx.HardSigmoid"(%[[CONV]])
+// CHECK-SAME: ResultNames = ["hardsigmoid_act"]
+// CHECK-SAME: alpha = 2.000000e-01 : f32
+// CHECK-SAME: beta = 5.000000e-01 : f32
+// CHECK: return %[[ACT]]
 
 // -----
 // Test: No fusion when conv has multiple users

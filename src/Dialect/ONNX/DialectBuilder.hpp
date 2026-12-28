@@ -122,10 +122,12 @@ struct OnnxBuilder : DialectBuilder {
       mlir::Value bScale, mlir::Value bZeroPoint, mlir::Value yScale,
       mlir::Value yZeroPoint) const;
 
-  // ONNXRMSLayerNormalizationOp, version with one output only (Y).
-  mlir::Value RMSLayerNorm(mlir::Type outputType, mlir::Value input,
-      mlir::Value scale, mlir::Value bias, int64_t axis,
-      mlir::FloatAttr epsilon) const;
+  // ONNXRMSNormalizationOp
+  mlir::Value rmsNorm(mlir::Type outputType, mlir::Value input,
+      mlir::Value scale, int64_t axis, mlir::FloatAttr epsilon) const;
+
+  mlir::Value rms(
+      mlir::Value input, int64_t axis, mlir::FloatAttr epsilon) const;
 
   // ONNXMatMulOp or ONNXGemmOp
   mlir::Value matmul(

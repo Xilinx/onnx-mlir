@@ -1,4 +1,4 @@
-// Copyright (C) 2022 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2022-2026 Advanced Micro Devices, Inc. All rights reserved.
 
 #include <deque>
 #include <iterator>
@@ -13,6 +13,7 @@
 #include <mlir/Pass/Pass.h>
 #include <mlir/Support/LLVM.h>
 #include <mlir/Transforms/GreedyPatternRewriteDriver.h>
+#include <mlir/Transforms/Passes.h>
 
 #include "src/Dialect/ONNX/TensorName.hpp"
 #include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
@@ -28,6 +29,28 @@ struct std::hash<Value> {
 namespace onnx_mlir {
 
 namespace {
+
+// Install one listener in the greedy driver. Update ResultNames before
+// forwarding replacements to the caller-provided listener.
+class NamePreservingListener : public RewriterBase::ForwardingListener {
+public:
+  explicit NamePreservingListener(RewriterBase::Listener *listener)
+      : RewriterBase::ForwardingListener(listener) {}
+
+  void notifyOperationReplaced(Operation *op, Operation *replacement) override {
+    updater.notifyOperationReplaced(op, replacement);
+    ForwardingListener::notifyOperationReplaced(op, replacement);
+  }
+
+  void notifyOperationReplaced(
+      Operation *op, ValueRange replacements) override {
+    updater.notifyOperationReplaced(op, replacements);
+    ForwardingListener::notifyOperationReplaced(op, replacements);
+  }
+
+private:
+  ResultNamesUpdater updater;
+};
 
 void inferTensorNames(ValueRange replOperands) {
   // Collect the values that don't have TensorNames
@@ -83,6 +106,31 @@ bool hasConflictMarker(Value value) {
 
 } // namespace
 
+LogicalResult applyPatternsGreedilyWithResultNames(Operation *op,
+    const FrozenRewritePatternSet &patterns, GreedyRewriteConfig config,
+    bool *changed) {
+  NamePreservingListener listener(config.getListener());
+  config.setListener(&listener);
+  return mlir::applyPatternsGreedily(op, patterns, config, changed);
+}
+
+LogicalResult applyPatternsGreedilyWithResultNames(Region &region,
+    const FrozenRewritePatternSet &patterns, GreedyRewriteConfig config,
+    bool *changed) {
+  NamePreservingListener listener(config.getListener());
+  config.setListener(&listener);
+  return mlir::applyPatternsGreedily(region, patterns, config, changed);
+}
+
+LogicalResult applyOpPatternsGreedilyWithResultNames(ArrayRef<Operation *> ops,
+    const FrozenRewritePatternSet &patterns, GreedyRewriteConfig config,
+    bool *changed, bool *allErased) {
+  NamePreservingListener listener(config.getListener());
+  config.setListener(&listener);
+  return mlir::applyOpPatternsGreedily(
+      ops, patterns, config, changed, allErased);
+}
+
 void ResultNamesUpdater::notifyOperationReplaced(
     Operation *op, Operation *replacement) {
   if (!op->hasAttrOfType<ArrayAttr>("ResultNames"))
@@ -125,15 +173,15 @@ void ResultNamesUpdater::notifyOperationReplaced(
   // First, copy the ResultNames attribute for the last value
   auto resultNamesArray = op->getAttrOfType<ArrayAttr>("ResultNames");
   MLIRContext *ctx = op->getContext();
-  for (auto [name, value] : llvm::zip_equal(resultNamesArray, replacement)) {
+  // Missing entries carry no name to transfer.
+  for (auto [name, value] : llvm::zip(resultNamesArray, replacement)) {
     if (OpResult replResult = dyn_cast<OpResult>(value)) {
       Operation *replOp = replResult.getOwner();
 
-      // Get new or existing ResultNames
-      SmallVector<Attribute> replResultNames(
-          replOp->getNumResults(), StringAttr::get(ctx));
+      SmallVector<Attribute> replResultNames;
       if (auto existing = replOp->getAttrOfType<ArrayAttr>("ResultNames"))
-        replResultNames = SmallVector<Attribute>(existing.getValue());
+        llvm::append_range(replResultNames, existing);
+      replResultNames.resize(replOp->getNumResults(), StringAttr::get(ctx));
 
       // Replace the ResultName of current result
       replResultNames[replResult.getResultNumber()] = name;
@@ -169,6 +217,17 @@ std::unique_ptr<mlir::Pass> createInferTensorNames() {
   return std::make_unique<InferTensorNamesPass>();
 }
 
+std::unique_ptr<Pass> createCanonicalizerPassWithResultNames() {
+  // The canonicalizer retains this stateless listener across pass clones.
+  static ResultNamesUpdater listener;
+  GreedyRewriteConfig config;
+  // Preserve the stock canonicalizer defaults when supplying a config.
+  config.setUseTopDownTraversal(true)
+      .setRegionSimplificationLevel(GreedySimplifyRegionLevel::Normal)
+      .setListener(&listener);
+  return mlir::createCanonicalizerPass(config);
+}
+
 // Canonicalizer that attaches a ResultNamesUpdater listener so that
 // ResultNames attributes survive op replacements during canonicalization.
 struct CanonicalizeWithResultNamesPass
@@ -195,11 +254,8 @@ struct CanonicalizeWithResultNamesPass
     if (isPositiveAxisCanonicalizationEnabled())
       populateONNXPositiveAxisCanonicalizationPatterns(patterns);
 
-    GreedyRewriteConfig config;
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-    if (failed(
-            applyPatternsGreedily(getOperation(), std::move(patterns), config)))
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns))))
       return signalPassFailure();
   }
 };

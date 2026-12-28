@@ -726,6 +726,10 @@ struct SpaceToDepthToChannelLastPattern
 
   LogicalResult matchAndRewrite(
       ONNXSpaceToDepthOp s2dOp, PatternRewriter &rewriter) const override {
+    if (s2dOp.getMode() != "DCR")
+      return rewriter.notifyMatchFailure(
+          s2dOp, "XFESpaceToDepth requires DCR mode");
+
     Location loc = s2dOp.getLoc();
     Value input = s2dOp.getInput();
 
@@ -1199,10 +1203,8 @@ struct ConvertToChannelLastPass
         return signalPassFailure();
       }
 
-    GreedyRewriteConfig config;
-    onnx_mlir::ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-    if (failed(applyPatternsGreedily(function, std::move(patterns), config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            function, std::move(patterns)))) {
       signalPassFailure();
     }
   }

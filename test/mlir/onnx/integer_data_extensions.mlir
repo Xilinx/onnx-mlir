@@ -329,86 +329,86 @@ func.func @reduce_l2_ui32(%input: tensor<2x3xui32>) -> (tensor<2xui32>, tensor<2
 
 func.func @reduce_log_sum_i8(%input: tensor<2x3xi8>) -> (tensor<2xi8>, tensor<2x1xi8>) {
   %axes = onnx.Constant dense<[1]> : tensor<1xi64>
-  %current = "onnx.ReduceLogSum"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xi8>, tensor<1xi64>) -> tensor<2xi8>
-  %legacy = "onnx.ReduceLogSumV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xi8>) -> tensor<2x1xi8>
-  return %current, %legacy : tensor<2xi8>, tensor<2x1xi8>
+  %v18 = "onnx.ReduceLogSumV18"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xi8>, tensor<1xi64>) -> tensor<2xi8>
+  %v13 = "onnx.ReduceLogSumV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xi8>) -> tensor<2x1xi8>
+  return %v18, %v13 : tensor<2xi8>, tensor<2x1xi8>
 }
 
 func.func @reduce_log_sum_ui8(%input: tensor<2x3xui8>) -> (tensor<2xui8>, tensor<2x1xui8>) {
   %axes = onnx.Constant dense<[1]> : tensor<1xi64>
-  %current = "onnx.ReduceLogSum"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xui8>, tensor<1xi64>) -> tensor<2xui8>
-  %legacy = "onnx.ReduceLogSumV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xui8>) -> tensor<2x1xui8>
-  return %current, %legacy : tensor<2xui8>, tensor<2x1xui8>
+  %v18 = "onnx.ReduceLogSumV18"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xui8>, tensor<1xi64>) -> tensor<2xui8>
+  %v13 = "onnx.ReduceLogSumV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xui8>) -> tensor<2x1xui8>
+  return %v18, %v13 : tensor<2xui8>, tensor<2x1xui8>
 }
 
 func.func @reduce_log_sum_i16(%input: tensor<2x3xi16>) -> (tensor<2xi16>, tensor<2x1xi16>) {
   %axes = onnx.Constant dense<[1]> : tensor<1xi64>
-  %current = "onnx.ReduceLogSum"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xi16>, tensor<1xi64>) -> tensor<2xi16>
-  %legacy = "onnx.ReduceLogSumV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xi16>) -> tensor<2x1xi16>
-  return %current, %legacy : tensor<2xi16>, tensor<2x1xi16>
+  %v18 = "onnx.ReduceLogSumV18"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xi16>, tensor<1xi64>) -> tensor<2xi16>
+  %v13 = "onnx.ReduceLogSumV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xi16>) -> tensor<2x1xi16>
+  return %v18, %v13 : tensor<2xi16>, tensor<2x1xi16>
 }
 
 func.func @reduce_log_sum_ui16(%input: tensor<2x3xui16>) -> (tensor<2xui16>, tensor<2x1xui16>) {
   %axes = onnx.Constant dense<[1]> : tensor<1xi64>
-  %current = "onnx.ReduceLogSum"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xui16>, tensor<1xi64>) -> tensor<2xui16>
-  %legacy = "onnx.ReduceLogSumV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xui16>) -> tensor<2x1xui16>
-  return %current, %legacy : tensor<2xui16>, tensor<2x1xui16>
+  %v18 = "onnx.ReduceLogSumV18"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xui16>, tensor<1xi64>) -> tensor<2xui16>
+  %v13 = "onnx.ReduceLogSumV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xui16>) -> tensor<2x1xui16>
+  return %v18, %v13 : tensor<2xui16>, tensor<2x1xui16>
 }
 
 func.func @reduce_log_sum_i32(%input: tensor<2x3xi32>) -> (tensor<2xi32>, tensor<2x1xi32>) {
   %axes = onnx.Constant dense<[1]> : tensor<1xi64>
-  %current = "onnx.ReduceLogSum"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xi32>, tensor<1xi64>) -> tensor<2xi32>
-  %legacy = "onnx.ReduceLogSumV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xi32>) -> tensor<2x1xi32>
-  return %current, %legacy : tensor<2xi32>, tensor<2x1xi32>
+  %v18 = "onnx.ReduceLogSumV18"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xi32>, tensor<1xi64>) -> tensor<2xi32>
+  %v13 = "onnx.ReduceLogSumV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xi32>) -> tensor<2x1xi32>
+  return %v18, %v13 : tensor<2xi32>, tensor<2x1xi32>
 }
 
 func.func @reduce_log_sum_ui32(%input: tensor<2x3xui32>) -> (tensor<2xui32>, tensor<2x1xui32>) {
   %axes = onnx.Constant dense<[1]> : tensor<1xi64>
-  %current = "onnx.ReduceLogSum"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xui32>, tensor<1xi64>) -> tensor<2xui32>
-  %legacy = "onnx.ReduceLogSumV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xui32>) -> tensor<2x1xui32>
-  return %current, %legacy : tensor<2xui32>, tensor<2x1xui32>
+  %v18 = "onnx.ReduceLogSumV18"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xui32>, tensor<1xi64>) -> tensor<2xui32>
+  %v13 = "onnx.ReduceLogSumV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xui32>) -> tensor<2x1xui32>
+  return %v18, %v13 : tensor<2xui32>, tensor<2x1xui32>
 }
 
 func.func @reduce_log_sum_exp_i8(%input: tensor<2x3xi8>) -> (tensor<2xi8>, tensor<2x1xi8>) {
   %axes = onnx.Constant dense<[1]> : tensor<1xi64>
-  %current = "onnx.ReduceLogSumExp"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xi8>, tensor<1xi64>) -> tensor<2xi8>
-  %legacy = "onnx.ReduceLogSumExpV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xi8>) -> tensor<2x1xi8>
-  return %current, %legacy : tensor<2xi8>, tensor<2x1xi8>
+  %v18 = "onnx.ReduceLogSumExpV18"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xi8>, tensor<1xi64>) -> tensor<2xi8>
+  %v13 = "onnx.ReduceLogSumExpV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xi8>) -> tensor<2x1xi8>
+  return %v18, %v13 : tensor<2xi8>, tensor<2x1xi8>
 }
 
 func.func @reduce_log_sum_exp_ui8(%input: tensor<2x3xui8>) -> (tensor<2xui8>, tensor<2x1xui8>) {
   %axes = onnx.Constant dense<[1]> : tensor<1xi64>
-  %current = "onnx.ReduceLogSumExp"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xui8>, tensor<1xi64>) -> tensor<2xui8>
-  %legacy = "onnx.ReduceLogSumExpV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xui8>) -> tensor<2x1xui8>
-  return %current, %legacy : tensor<2xui8>, tensor<2x1xui8>
+  %v18 = "onnx.ReduceLogSumExpV18"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xui8>, tensor<1xi64>) -> tensor<2xui8>
+  %v13 = "onnx.ReduceLogSumExpV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xui8>) -> tensor<2x1xui8>
+  return %v18, %v13 : tensor<2xui8>, tensor<2x1xui8>
 }
 
 func.func @reduce_log_sum_exp_i16(%input: tensor<2x3xi16>) -> (tensor<2xi16>, tensor<2x1xi16>) {
   %axes = onnx.Constant dense<[1]> : tensor<1xi64>
-  %current = "onnx.ReduceLogSumExp"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xi16>, tensor<1xi64>) -> tensor<2xi16>
-  %legacy = "onnx.ReduceLogSumExpV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xi16>) -> tensor<2x1xi16>
-  return %current, %legacy : tensor<2xi16>, tensor<2x1xi16>
+  %v18 = "onnx.ReduceLogSumExpV18"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xi16>, tensor<1xi64>) -> tensor<2xi16>
+  %v13 = "onnx.ReduceLogSumExpV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xi16>) -> tensor<2x1xi16>
+  return %v18, %v13 : tensor<2xi16>, tensor<2x1xi16>
 }
 
 func.func @reduce_log_sum_exp_ui16(%input: tensor<2x3xui16>) -> (tensor<2xui16>, tensor<2x1xui16>) {
   %axes = onnx.Constant dense<[1]> : tensor<1xi64>
-  %current = "onnx.ReduceLogSumExp"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xui16>, tensor<1xi64>) -> tensor<2xui16>
-  %legacy = "onnx.ReduceLogSumExpV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xui16>) -> tensor<2x1xui16>
-  return %current, %legacy : tensor<2xui16>, tensor<2x1xui16>
+  %v18 = "onnx.ReduceLogSumExpV18"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xui16>, tensor<1xi64>) -> tensor<2xui16>
+  %v13 = "onnx.ReduceLogSumExpV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xui16>) -> tensor<2x1xui16>
+  return %v18, %v13 : tensor<2xui16>, tensor<2x1xui16>
 }
 
 func.func @reduce_log_sum_exp_i32(%input: tensor<2x3xi32>) -> (tensor<2xi32>, tensor<2x1xi32>) {
   %axes = onnx.Constant dense<[1]> : tensor<1xi64>
-  %current = "onnx.ReduceLogSumExp"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xi32>, tensor<1xi64>) -> tensor<2xi32>
-  %legacy = "onnx.ReduceLogSumExpV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xi32>) -> tensor<2x1xi32>
-  return %current, %legacy : tensor<2xi32>, tensor<2x1xi32>
+  %v18 = "onnx.ReduceLogSumExpV18"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xi32>, tensor<1xi64>) -> tensor<2xi32>
+  %v13 = "onnx.ReduceLogSumExpV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xi32>) -> tensor<2x1xi32>
+  return %v18, %v13 : tensor<2xi32>, tensor<2x1xi32>
 }
 
 func.func @reduce_log_sum_exp_ui32(%input: tensor<2x3xui32>) -> (tensor<2xui32>, tensor<2x1xui32>) {
   %axes = onnx.Constant dense<[1]> : tensor<1xi64>
-  %current = "onnx.ReduceLogSumExp"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xui32>, tensor<1xi64>) -> tensor<2xui32>
-  %legacy = "onnx.ReduceLogSumExpV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xui32>) -> tensor<2x1xui32>
-  return %current, %legacy : tensor<2xui32>, tensor<2x1xui32>
+  %v18 = "onnx.ReduceLogSumExpV18"(%input, %axes) {keepdims = 0 : si64} : (tensor<2x3xui32>, tensor<1xi64>) -> tensor<2xui32>
+  %v13 = "onnx.ReduceLogSumExpV13"(%input) {axes = [1], keepdims = 1 : si64} : (tensor<2x3xui32>) -> tensor<2x1xui32>
+  return %v18, %v13 : tensor<2xui32>, tensor<2x1xui32>
 }
 
 func.func @reduce_mean_i8(%input: tensor<2x3xi8>) -> (tensor<2xi8>, tensor<2x1xi8>) {

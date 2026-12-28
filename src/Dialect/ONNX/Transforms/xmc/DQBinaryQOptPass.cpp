@@ -1,7 +1,7 @@
 //===- DQBinaryQOptPass.cpp - XMC pass for DQ-Binary-Q folding ---*- C++
 //-*-===//
 //
-// (c) Copyright 2022 - 2025 Advanced Micro Devices, Inc. All Rights Reserved.
+// (c) Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
 //
 // Standalone XMC pass that folds scalar binary operations (Add, Sub, Mul, Div)
 // sandwiched between DequantizeLinear and QuantizeLinear into the quantization
@@ -1143,12 +1143,8 @@ struct DQBinaryQOptPass
     patterns.add<FoldBinaryIntoDQ<ONNXMulOp>>(context);
     // patterns.add<FoldBinaryIntoDQ<ONNXDivOp>>(context);
 
-    GreedyRewriteConfig config;
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-
-    if (failed(
-            applyPatternsGreedily(getOperation(), std::move(patterns), config)))
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns))))
       signalPassFailure();
   }
 };

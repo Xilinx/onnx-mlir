@@ -139,7 +139,10 @@ LogicalResult reduceLatestVersionLowering(ONNXOp_t op,
   }
 
   // Shape inference is handled by the helper functions
-  rewriter.replaceOp(op, {*val});
+  if (*val == adaptor.getData())
+    rewriter.replaceOp(op, *val);
+  else
+    tosa::replaceOpPreservingResultNames(rewriter, op, *val);
   return success();
 }
 
@@ -156,7 +159,10 @@ LogicalResult reduceLegacyVersionsLowering(ONNXOp_t op,
   }
 
   // Shape inference is handled by the helper functions
-  rewriter.replaceOp(op, {*val});
+  if (*val == adaptor.getData())
+    rewriter.replaceOp(op, *val);
+  else
+    tosa::replaceOpPreservingResultNames(rewriter, op, *val);
   return success();
 }
 
@@ -198,7 +204,7 @@ LogicalResult reduceMeanLowering(ONNXReduceMeanOp op,
     return rewriter.notifyMatchFailure(op, "could not be converted");
   }
   // Shape inference is handled by the helper functions
-  rewriter.replaceOp(op, {output});
+  tosa::replaceOpPreservingResultNames(rewriter, op, output);
   return success();
 }
 
@@ -217,7 +223,7 @@ LogicalResult reduceMeanV13Lowering(ONNXReduceMeanV13Op op,
     return rewriter.notifyMatchFailure(op, "Could not be converted");
   }
   // Shape inference is handled by the helper functions
-  rewriter.replaceOp(op, {output.value()});
+  tosa::replaceOpPreservingResultNames(rewriter, op, output.value());
   return success();
 }
 

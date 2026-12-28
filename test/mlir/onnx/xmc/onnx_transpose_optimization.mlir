@@ -1648,8 +1648,8 @@ func.func @test_multiuse_transpose_double_chain(%arg0: tensor<1x3x8x8xf32> {onnx
   // CHECK: "onnx.Identity"
   // CHECK-SAME: ResultNames = [
   // CHECK-SAME: ["base", ["MultiUseConflict"]]]
-  // CHECK: "onnx.Cast"
-  // CHECK: "onnx.Cast"
+  // CHECK: onnx.Cast(
+  // CHECK: onnx.Cast(
   // CHECK: "onnx.Transpose"
   %0 = "onnx.Identity"(%arg0) {ResultNames = ["base"]} : (tensor<1x3x8x8xf32>) -> tensor<1x3x8x8xf32>
   %1 = "onnx.Cast"(%0) {to = i64} : (tensor<1x3x8x8xf32>) -> tensor<1x3x8x8xi64>

@@ -14,6 +14,8 @@
 
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 
+#include <limits>
+
 using namespace mlir;
 using namespace mlir::OpTrait::util;
 using namespace onnx_mlir;
@@ -69,6 +71,16 @@ LogicalResult ONNXSpaceToDepthOpShapeHelper::computeShape() {
 LogicalResult ONNXSpaceToDepthOp::verify() {
   ONNXSpaceToDepthOpAdaptor operandAdaptor(*this);
 
+  StringRef mode = operandAdaptor.getMode();
+  if (mode != "DCR" && mode != "CRD")
+    return emitOpError("Mode must be DCR or CRD");
+
+  int64_t blocksize = operandAdaptor.getBlocksize();
+  if (blocksize <= 0)
+    return emitOpError("Blocksize must be positive");
+  if (blocksize > std::numeric_limits<int64_t>::max() / blocksize)
+    return emitOpError("Block area exceeds the supported dimension range");
+
   // Check input.
   Value input = operandAdaptor.getInput();
   if (!hasShapeAndRank(input)) {
@@ -79,11 +91,6 @@ LogicalResult ONNXSpaceToDepthOp::verify() {
   auto inputShape = inputType.getShape();
   if (inputShape.size() != 4)
     return emitOpError("Input should have a rank of four");
-
-  // Check blocksize.
-  int64_t blocksize = operandAdaptor.getBlocksize();
-  if (blocksize < 0)
-    return emitOpError("Blocksize should be non negative");
 
   int64_t H = inputShape[2];
   int64_t W = inputShape[3];

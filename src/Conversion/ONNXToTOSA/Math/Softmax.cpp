@@ -116,7 +116,7 @@ public:
         rewriter, loc, op2ReducesumOp1.getType(), op2ReducesumOp1);
 
     Value mulOp = onnxBuilder.mul(op1ExpIn, op3ReciprocalOp2);
-    rewriter.replaceOp(op, {mulOp});
+    tosa::replaceOpPreservingResultNames(rewriter, op, mulOp);
 
     return success();
   }

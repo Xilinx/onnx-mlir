@@ -135,7 +135,11 @@ struct ONNXHybridTransformPass
           /*disableGenericDecompositions=*/false, enableGatherToSlice,
           enableHardSwishDecompose, enableDepthToSpaceDecompose,
           enableGQAUint16CacheSlotRewrite, enableConvTransposeToResize,
-          enableLstmDecompose, /*lstmDecompositionPredicate=*/{});
+          enableLstmDecompose, /*lstmDecompositionPredicate=*/{},
+          enableSeluDecompose);
+
+      if (enableSpaceToDepthDecompose)
+        populateDecomposeSpaceToDepthPattern(cumulativePatterns);
 
 #ifdef ONNX_MLIR_ENABLE_STABLEHLO
       if (target == "stablehlo") {
@@ -168,8 +172,6 @@ struct ONNXHybridTransformPass
         this->enableConvTransposeToResize.getValue();
 
     GreedyRewriteConfig config;
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
     config.setUseTopDownTraversal(true);
     if (maxNumRewritesOffset == -1) {
       config.setMaxNumRewrites(GreedyRewriteConfig::kNoLimit);
@@ -183,7 +185,8 @@ struct ONNXHybridTransformPass
       config.setMaxNumRewrites(
           maxNumRewritesOffset + maxNumRewritesMultiplier * numOps);
     }
-    if (failed(applyPatternsGreedily(body, patterns, config))) {
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            body, patterns, config))) {
       llvm::errs() << "\nWarning: onnx-hybrid-transform didn't converge with "
                    << "max-num-rewrites-offset="
                    << maxNumRewritesOffset.getValue() << ", "

@@ -16,8 +16,8 @@ struct InitializerSourceCache;
 // May add parsed source models to `cache`.
 // Returns an attribute that retains its backing storage.
 //
-// Note: callers that specialize compiled code using these contents must use
-// `materializeInitializerSource` instead, which replaces `op` with a constant.
+// Note: if a transformation uses these contents to specialize compiled code,
+// call `materializeLoadedInitializerSource` to replace `op` with a constant.
 mlir::FailureOr<mlir::ElementsAttr> loadInitializerSource(
     mlir::ONNXInitializerSourceOp op, InitializerSourceCache &cache);
 
@@ -28,6 +28,12 @@ mlir::FailureOr<mlir::ElementsAttr> loadInitializerSource(
 mlir::FailureOr<mlir::ONNXConstantOp> materializeInitializerSource(
     mlir::ONNXInitializerSourceOp op, mlir::RewriterBase &rewriter,
     InitializerSourceCache &cache);
+
+// Replace `op` with a constant built from the `contents` returned by
+// `loadInitializerSource` for that source. Preserves discardable metadata.
+mlir::ONNXConstantOp materializeLoadedInitializerSource(
+    mlir::ONNXInitializerSourceOp op, mlir::RewriterBase &rewriter,
+    mlir::ElementsAttr contents);
 
 // Reuse a cache across materializations to parse each source model only once.
 // The returned handle owns the cache without exposing its implementation.

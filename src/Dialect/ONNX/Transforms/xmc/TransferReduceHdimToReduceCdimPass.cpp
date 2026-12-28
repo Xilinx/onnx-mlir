@@ -1,4 +1,4 @@
-// Copyright (C) 2022 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2022-2026 Advanced Micro Devices, Inc. All rights reserved.
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Quant/IR/QuantTypes.h"
@@ -505,7 +505,8 @@ struct MoveReductionToLastAxisPattern : public mlir::OpRewritePattern<ONNX_OP> {
       auto newCastType =
           mlir::RankedTensorType::get(swappedShape, inputType.getElementType());
       newReduceInput = mlir::ONNXCastOp::create(rewriter, loc, newCastType,
-          reshaped, upCast.getSaturateAttr(), upCast.getToAttr());
+          reshaped, upCast.getRoundModeAttr(), upCast.getSaturateAttr(),
+          upCast.getToAttr());
     }
 
     // Step 3: re-emit ReduceSum/ReduceMean with axis = [last]
@@ -561,9 +562,7 @@ struct TransferReduceHdimToReduceCdimPass
 
     mlir::GreedyRewriteConfig config;
     config.setStrictness(mlir::GreedyRewriteStrictness::ExistingAndNewOps);
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-    if (mlir::failed(mlir::applyPatternsGreedily(
+    if (mlir::failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
             getOperation(), std::move(patterns), config))) {
       signalPassFailure();
     }

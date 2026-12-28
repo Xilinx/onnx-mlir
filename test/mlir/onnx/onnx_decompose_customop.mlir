@@ -281,8 +281,8 @@ func.func @fusedconv_clip(%x: tensor<1x3x8x8xf32>, %w: tensor<4x3x3x3xf32>) -> t
 // CHECK-DAG:       [[VAR_0_:%.+]] = onnx.Constant dense<1.000000e+00> : tensor<f32>
 // CHECK-DAG:       [[VAR_1_:%.+]] = onnx.Constant dense<0.000000e+00> : tensor<f32>
 // CHECK-DAG:       [[VAR_3_:%.+]] = "onnx.Conv"
-// CHECK-DAG:       [[VAR_4_:%.+]] = "onnx.Cast"([[VAR_1_]]) {saturate = 1 : si64, to = f32} : (tensor<f32>) -> tensor<f32>
-// CHECK-DAG:       [[VAR_5_:%.+]] = "onnx.Cast"([[VAR_0_]]) {saturate = 1 : si64, to = f32} : (tensor<f32>) -> tensor<f32>
+// CHECK-DAG:       [[VAR_4_:%.+]] = onnx.Cast([[VAR_1_]]) {to = f32} : (tensor<f32>) -> tensor<f32>
+// CHECK-DAG:       [[VAR_5_:%.+]] = onnx.Cast([[VAR_0_]]) {to = f32} : (tensor<f32>) -> tensor<f32>
 // CHECK:           [[VAR_6_:%.+]] = "onnx.Clip"([[VAR_3_]], [[VAR_4_]], [[VAR_5_]]) : (tensor<1x4x8x8xf32>, tensor<f32>, tensor<f32>) -> tensor<1x4x8x8xf32>
 // CHECK:           onnx.Return [[VAR_6_]] : tensor<1x4x8x8xf32>
 // CHECK:         }
@@ -302,8 +302,8 @@ func.func @fusedconv_clip_not_f32(%x: tensor<1x3x8x8xf16>, %w: tensor<4x3x3x3xf1
 // CHECK-DAG:       [[VAR_0_:%.+]] = onnx.Constant dense<1.000000e+00> : tensor<f32>
 // CHECK-DAG:       [[VAR_1_:%.+]] = onnx.Constant dense<0.000000e+00> : tensor<f32>
 // CHECK-DAG:       [[VAR_3_:%.+]] = "onnx.Conv"
-// CHECK-DAG:       [[VAR_4_:%.+]] = "onnx.Cast"([[VAR_1_]]) {saturate = 1 : si64, to = f16} : (tensor<f32>) -> tensor<f16>
-// CHECK-DAG:       [[VAR_5_:%.+]] = "onnx.Cast"([[VAR_0_]]) {saturate = 1 : si64, to = f16} : (tensor<f32>) -> tensor<f16>
+// CHECK-DAG:       [[VAR_4_:%.+]] = onnx.Cast([[VAR_1_]]) {to = f16} : (tensor<f32>) -> tensor<f16>
+// CHECK-DAG:       [[VAR_5_:%.+]] = onnx.Cast([[VAR_0_]]) {to = f16} : (tensor<f32>) -> tensor<f16>
 // CHECK:           [[VAR_6_:%.+]] = "onnx.Clip"([[VAR_3_]], [[VAR_4_]], [[VAR_5_]]) : (tensor<1x4x8x8xf16>, tensor<f16>, tensor<f16>) -> tensor<1x4x8x8xf16>
 // CHECK:           onnx.Return [[VAR_6_]] : tensor<1x4x8x8xf16>
 // CHECK:         }
@@ -460,8 +460,7 @@ func.func @simplified_layernorm_basic(%input: tensor<2x4x8xf32>, %scale: tensor<
   onnx.Return %r : tensor<2x4x8xf32>
 // CHECK-LABEL:  func.func @simplified_layernorm_basic
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<8xf32>) -> tensor<2x4x8xf32> {
-// CHECK:           [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[PARAM_0_]], [[PARAM_1_]], [[VAR_0_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, none) -> (tensor<2x4x8xf32>, none)
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.RMSNormalization"([[PARAM_0_]], [[PARAM_1_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
 // CHECK:           onnx.Return [[VAR_Y_]] : tensor<2x4x8xf32>
 }
 
@@ -472,8 +471,7 @@ func.func @simplified_layernorm_no_attrs(%input: tensor<2x4x8xf32>, %scale: tens
   onnx.Return %r : tensor<2x4x8xf32>
 // CHECK-LABEL:  func.func @simplified_layernorm_no_attrs
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<8xf32>) -> tensor<2x4x8xf32> {
-// CHECK:           [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[PARAM_0_]], [[PARAM_1_]], [[VAR_0_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, none) -> (tensor<2x4x8xf32>, none)
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.RMSNormalization"([[PARAM_0_]], [[PARAM_1_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
 // CHECK:           onnx.Return [[VAR_Y_]] : tensor<2x4x8xf32>
 }
 
@@ -487,9 +485,33 @@ func.func @simplified_layernorm_bias(%input: tensor<2x4x8xf32>, %scale: tensor<8
   onnx.Return %r : tensor<2x4x8xf32>
 // CHECK-LABEL:  func.func @simplified_layernorm_bias
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<8xf32>, [[PARAM_2_:%.+]]: tensor<8xf32>) -> tensor<2x4x8xf32> {
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[PARAM_0_]], [[PARAM_1_]], [[PARAM_2_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, tensor<8xf32>) -> (tensor<2x4x8xf32>, none)
-// CHECK:           onnx.Return [[VAR_Y_]] : tensor<2x4x8xf32>
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.RMSNormalization"([[PARAM_0_]], [[PARAM_1_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
+// CHECK:           [[BIASED:%.+]] = "onnx.Add"([[VAR_Y_]], [[PARAM_2_]])
+// CHECK:           onnx.Return [[BIASED]] : tensor<2x4x8xf32>
 }
+
+
+// -----
+
+func.func @simplified_layernorm_bias_expands_rank(%input: tensor<2x4x8xf32>, %scale: tensor<8xf32>, %bias: tensor<1x2x4x8xf32>) -> tensor<2x4x8xf32> {
+  %r = "onnx.Custom"(%input, %scale, %bias) {domain_name = "", function_name = "SimplifiedLayerNormalization"} : (tensor<2x4x8xf32>, tensor<8xf32>, tensor<1x2x4x8xf32>) -> tensor<2x4x8xf32>
+  onnx.Return %r : tensor<2x4x8xf32>
+}
+// CHECK-LABEL: func.func @simplified_layernorm_bias_expands_rank
+// CHECK-NOT: "onnx.Add"
+// CHECK: [[RESULT:%.+]] = "onnx.Custom"
+// CHECK-NEXT: onnx.Return [[RESULT]]
+
+// -----
+
+func.func @simplified_layernorm_bias_expands_dimension(%input: tensor<2x1x8xf32>, %scale: tensor<8xf32>, %bias: tensor<4x8xf32>) -> tensor<2x1x8xf32> {
+  %r = "onnx.Custom"(%input, %scale, %bias) {domain_name = "", function_name = "SimplifiedLayerNormalization"} : (tensor<2x1x8xf32>, tensor<8xf32>, tensor<4x8xf32>) -> tensor<2x1x8xf32>
+  onnx.Return %r : tensor<2x1x8xf32>
+}
+// CHECK-LABEL: func.func @simplified_layernorm_bias_expands_dimension
+// CHECK-NOT: "onnx.Add"
+// CHECK: [[RESULT:%.+]] = "onnx.Custom"
+// CHECK-NEXT: onnx.Return [[RESULT]]
 
 
 // -----
@@ -512,10 +534,17 @@ func.func @simplified_layernorm_three_outputs_mean_unused(%input: tensor<2x4x8xf
   %r0, %r1, %r2 = "onnx.Custom"(%input, %scale) {domain_name = "", function_name = "SimplifiedLayerNormalization", epsilon = 1.000000e-05 : f32, axis = -1 : si64, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>) -> (tensor<2x4x8xf32>, none, tensor<2x4x1xf32>)
   onnx.Return %r0, %r2 : tensor<2x4x8xf32>, tensor<2x4x1xf32>
 // CHECK-LABEL:  func.func @simplified_layernorm_three_outputs_mean_unused
-// CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<8xf32>) -> (tensor<2x4x8xf32>, tensor<2x4x1xf32>) {
-// CHECK:           [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[PARAM_0_]], [[PARAM_1_]], [[VAR_0_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, none) -> (tensor<2x4x8xf32>, tensor<2x4x1xf32>)
-// CHECK:           onnx.Return [[VAR_Y_]], [[VAR_InvStdDev_]] : tensor<2x4x8xf32>, tensor<2x4x1xf32>
+// CHECK-SAME:   ([[INPUT:%.+]]: tensor<2x4x8xf32>, [[SCALE:%.+]]: tensor<8xf32>) -> (tensor<2x4x8xf32>, tensor<2x4x1xf32>) {
+// CHECK-DAG:       [[EPSILON:%.+]] = onnx.Constant dense<9.99999974E-6> : tensor<f32>
+// CHECK-DAG:       [[AXES:%.+]] = onnx.Constant dense<2> : tensor<1xi64>
+// CHECK:           [[SQUARED:%.+]] = "onnx.Mul"([[INPUT]], [[INPUT]])
+// CHECK:           [[MEAN_SQUARE:%.+]] = "onnx.ReduceMean"([[SQUARED]], [[AXES]]) {keepdims = 1 : si64
+// CHECK:           [[ADJUSTED:%.+]] = "onnx.Add"([[MEAN_SQUARE]], [[EPSILON]])
+// CHECK:           [[RMS:%.+]] = "onnx.Sqrt"([[ADJUSTED]])
+// CHECK:           [[NORMALIZED:%.+]] = "onnx.Div"([[INPUT]], [[RMS]])
+// CHECK:           [[OUTPUT:%.+]] = "onnx.Mul"([[NORMALIZED]], [[SCALE]])
+// CHECK:           [[INVERSE_RMS:%.+]] = "onnx.Reciprocal"([[RMS]])
+// CHECK:           onnx.Return [[OUTPUT]], [[INVERSE_RMS]] : tensor<2x4x8xf32>, tensor<2x4x1xf32>
 }
 
 
@@ -539,9 +568,8 @@ func.func @skip_simplified_layernorm_basic_no_attr(%input: tensor<2x4x8xf32>, %s
   onnx.Return %r : tensor<2x4x8xf32>
 // CHECK-LABEL:  func.func @skip_simplified_layernorm_basic_no_attr
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<2x4x8xf32>, [[PARAM_2_:%.+]]: tensor<8xf32>) -> tensor<2x4x8xf32> {
-// CHECK-DAG:       [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
 // CHECK-DAG:       [[VAR_1_:%.+]] = "onnx.Add"([[PARAM_0_]], [[PARAM_1_]]) : (tensor<2x4x8xf32>, tensor<2x4x8xf32>) -> tensor<2x4x8xf32>
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[VAR_1_]], [[PARAM_2_]], [[VAR_0_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, none) -> (tensor<2x4x8xf32>, none)
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.RMSNormalization"([[VAR_1_]], [[PARAM_2_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
 // CHECK:           onnx.Return [[VAR_Y_]] : tensor<2x4x8xf32>
 }
 
@@ -556,7 +584,7 @@ func.func @skip_simplified_layernorm_bias(%input: tensor<2x4x8xf32>, %skip: tens
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<2x4x8xf32>, [[PARAM_2_:%.+]]: tensor<8xf32>, [[PARAM_3_:%.+]]: tensor<8xf32>) -> tensor<2x4x8xf32> {
 // CHECK-DAG:       [[VAR_1_:%.+]] = "onnx.Add"([[PARAM_0_]], [[PARAM_1_]]) : (tensor<2x4x8xf32>, tensor<2x4x8xf32>) -> tensor<2x4x8xf32>
 // CHECK:           [[VAR_2_:%.+]] = "onnx.Add"([[VAR_1_]], [[PARAM_3_]]) : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[VAR_2_]], [[PARAM_2_]], [[VAR_0_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, none) -> (tensor<2x4x8xf32>, none)
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.RMSNormalization"([[VAR_2_]], [[PARAM_2_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
 // CHECK:           onnx.Return [[VAR_Y_]] : tensor<2x4x8xf32>
 }
 
@@ -616,10 +644,17 @@ func.func @skip_simplified_layernorm_four_outputs_mean_unused(%input: tensor<2x4
   onnx.Return %r0, %r2, %r3 : tensor<2x4x8xf32>, tensor<2x4x1xf32>, tensor<2x4x8xf32>
 // CHECK-LABEL:  func.func @skip_simplified_layernorm_four_outputs_mean_unused
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<2x4x8xf32>, [[PARAM_1_:%.+]]: tensor<2x4x8xf32>, [[PARAM_2_:%.+]]: tensor<8xf32>, [[PARAM_3_:%.+]]: tensor<8xf32>) -> (tensor<2x4x8xf32>, tensor<2x4x1xf32>, tensor<2x4x8xf32>) {
-// CHECK-DAG:       [[VAR_0_:%.+]] = "onnx.NoValue"() {value} : () -> none
-// CHECK-DAG:       [[VAR_1_:%.+]] = "onnx.Add"([[PARAM_0_]], [[PARAM_1_]]) : (tensor<2x4x8xf32>, tensor<2x4x8xf32>) -> tensor<2x4x8xf32>
+// CHECK-DAG:       [[EPSILON:%.+]] = onnx.Constant dense<9.99999974E-6> : tensor<f32>
+// CHECK-DAG:       [[AXES:%.+]] = onnx.Constant dense<2> : tensor<1xi64>
+// CHECK:           [[VAR_1_:%.+]] = "onnx.Add"([[PARAM_0_]], [[PARAM_1_]]) : (tensor<2x4x8xf32>, tensor<2x4x8xf32>) -> tensor<2x4x8xf32>
 // CHECK:           [[VAR_2_:%.+]] = "onnx.Add"([[VAR_1_]], [[PARAM_3_]]) : (tensor<2x4x8xf32>, tensor<8xf32>) -> tensor<2x4x8xf32>
-// CHECK:           [[VAR_Y_:%.+]], [[VAR_InvStdDev_:%.+]] = "onnx.RMSLayerNormalization"([[VAR_2_]], [[PARAM_2_]], [[VAR_0_]]) {axis = -1 : si64, epsilon = 9.99999974E-6 : f32, stash_type = 1 : si64} : (tensor<2x4x8xf32>, tensor<8xf32>, none) -> (tensor<2x4x8xf32>, tensor<2x4x1xf32>)
+// CHECK:           [[SQUARED:%.+]] = "onnx.Mul"([[VAR_2_]], [[VAR_2_]])
+// CHECK:           [[MEAN_SQUARE:%.+]] = "onnx.ReduceMean"([[SQUARED]], [[AXES]]) {keepdims = 1 : si64
+// CHECK:           [[ADJUSTED:%.+]] = "onnx.Add"([[MEAN_SQUARE]], [[EPSILON]])
+// CHECK:           [[RMS:%.+]] = "onnx.Sqrt"([[ADJUSTED]])
+// CHECK:           [[NORMALIZED:%.+]] = "onnx.Div"([[VAR_2_]], [[RMS]])
+// CHECK:           [[VAR_Y_:%.+]] = "onnx.Mul"([[NORMALIZED]], [[PARAM_2_]])
+// CHECK:           [[VAR_InvStdDev_:%.+]] = "onnx.Reciprocal"([[RMS]])
 // CHECK:           onnx.Return [[VAR_Y_]], [[VAR_InvStdDev_]], [[VAR_2_]] : tensor<2x4x8xf32>, tensor<2x4x1xf32>, tensor<2x4x8xf32>
 }
 
@@ -645,8 +680,8 @@ func.func @minimal_gqa(%q: tensor<1x128x3072xf32>, %k: tensor<1x128x1536xf32>, %
 // CHECK-SAME:  (%[[Q:.*]]: tensor<1x128x3072xf32>, %[[K:.*]]: tensor<1x128x1536xf32>, %[[V:.*]]: tensor<1x128x1536xf32>) -> tensor<1x128x3072xf32>
 // CHECK:       %[[NONE:.*]] = "onnx.NoValue"() {value} : () -> none
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<1x1x128x128xi1>, tensor<f32>, tensor<f32>) -> tensor<1x1x128x128xf32>
-// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[MASK]], %[[NONE]], %[[NONE]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, softcap = 0.000000e+00 : f32}
-// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x128xf32>, none, none) -> (tensor<1x128x3072xf32>, none, none, none)
+// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[MASK]], %[[NONE]], %[[NONE]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, right_window_size = -1 : si64, softcap = 0.000000e+00 : f32}
+// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x128xf32>, none, none, none) -> (tensor<1x128x3072xf32>, none, none, none)
 // CHECK:       return %[[Y]] : tensor<1x128x3072xf32>
 
 // -----
@@ -656,8 +691,8 @@ func.func @gqa_3d_inputs_present_kv(
   %k: tensor<1x128x1536xf32>,
   %v: tensor<1x128x1536xf32>,
   %past_k: tensor<1x16x256x96xf32>,
-  %past_v: tensor<1x16x256x48xf32>
-) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x48xf32>) {
+  %past_v: tensor<1x16x256x96xf32>
+) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>) {
   %none = "onnx.NoValue"() {value} : () -> none
   %total_seqlen = "onnx.Constant"() {value = dense<256> : tensor<i32>} : () -> tensor<i32>
   %seqlens = "onnx.Constant"() {value = dense<255> : tensor<1x1xi32>} : () -> tensor<1x1xi32>
@@ -666,16 +701,16 @@ func.func @gqa_3d_inputs_present_kv(
     function_name = "GroupQueryAttention",
     kv_num_heads = 16 : si64,
     num_heads = 32 : si64
-  }: (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>, tensor<1x1xi32>, tensor<i32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x48xf32>)
-  return %out, %present_k, %present_v : tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x48xf32>
+  }: (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>, tensor<1x1xi32>, tensor<i32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>)
+  return %out, %present_k, %present_v : tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>
 }
 
 // CHECK-LABEL: func.func @gqa_3d_inputs_present_kv
-// CHECK-SAME:  (%[[Q:.*]]: tensor<1x128x3072xf32>, %[[K:.*]]: tensor<1x128x1536xf32>, %[[V:.*]]: tensor<1x128x1536xf32>, %[[PAST_K:.*]]: tensor<1x16x256x96xf32>, %[[PAST_V:.*]]: tensor<1x16x256x48xf32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x48xf32>)
+// CHECK-SAME:  (%[[Q:.*]]: tensor<1x128x3072xf32>, %[[K:.*]]: tensor<1x128x1536xf32>, %[[V:.*]]: tensor<1x128x1536xf32>, %[[PAST_K:.*]]: tensor<1x16x256x96xf32>, %[[PAST_V:.*]]: tensor<1x16x256x96xf32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>)
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<1x1x128x384xi1>, tensor<f32>, tensor<f32>) -> tensor<1x1x128x384xf32>
-// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, softcap = 0.000000e+00 : f32}
-// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x48xf32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x48xf32>, none)
-// CHECK:       return %[[Y]], %[[PK]], %[[PV]] : tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x48xf32>
+// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, right_window_size = -1 : si64, softcap = 0.000000e+00 : f32}
+// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>, none) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, none)
+// CHECK:       return %[[Y]], %[[PK]], %[[PV]] : tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>
 
 // -----
 
@@ -700,8 +735,8 @@ func.func @gqa_packed_inputs_3d(
 // CHECK-SAME:  (%[[QKV:.*]]: tensor<1x128x6144xf32>, %[[PAST_K:.*]]: tensor<1x16x256x96xf32>, %[[PAST_V:.*]]: tensor<1x16x256x96xf32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>)
 // CHECK:       %[[SPLIT:.*]]:3 = "onnx.Split"(%[[QKV]], {{.*}}) {axis = 2 : si64} : (tensor<1x128x6144xf32>, tensor<3xi64>) -> (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>)
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<1x1x128x384xi1>, tensor<f32>, tensor<f32>) -> tensor<1x1x128x384xf32>
-// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[SPLIT]]#0, %[[SPLIT]]#1, %[[SPLIT]]#2, %[[MASK]], %[[PAST_K]], %[[PAST_V]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, softcap = 0.000000e+00 : f32}
-// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, none)
+// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[SPLIT]]#0, %[[SPLIT]]#1, %[[SPLIT]]#2, %[[MASK]], %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, right_window_size = -1 : si64, softcap = 0.000000e+00 : f32}
+// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>, none) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, none)
 // CHECK:       return %[[Y]], %[[PK]], %[[PV]] : tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>
 
 // -----
@@ -733,8 +768,8 @@ func.func @gqa_packed_inputs_3d_rotary_embedding_no_position_ids(
 // CHECK:       %[[RQ:.*]] = "onnx.RotaryEmbedding"(%[[SPLIT]]#0, %[[COS]], %[[SIN]], %[[POS]]) {interleaved = 0 : si64, num_heads = 32 : si64, rotary_embedding_dim = 0 : si64} : (tensor<1x128x3072xf32>, tensor<4096x48xf32>, tensor<4096x48xf32>, tensor<1x128xi64>) -> tensor<1x128x3072xf32>
 // CHECK:       %[[RK:.*]] = "onnx.RotaryEmbedding"(%[[SPLIT]]#1, %[[COS]], %[[SIN]], %[[POS]]) {interleaved = 0 : si64, num_heads = 16 : si64, rotary_embedding_dim = 0 : si64} : (tensor<1x128x1536xf32>, tensor<4096x48xf32>, tensor<4096x48xf32>, tensor<1x128xi64>) -> tensor<1x128x1536xf32>
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<1x1x128x384xi1>, tensor<f32>, tensor<f32>) -> tensor<1x1x128x384xf32>
-// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[RQ]], %[[RK]], %[[SPLIT]]#2, %[[MASK]], %[[PAST_K]], %[[PAST_V]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, softcap = 0.000000e+00 : f32}
-// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, none)
+// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[RQ]], %[[RK]], %[[SPLIT]]#2, %[[MASK]], %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, right_window_size = -1 : si64, softcap = 0.000000e+00 : f32}
+// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>, none) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, none)
 // CHECK:       return %[[Y]], %[[PK]], %[[PV]] : tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>
 
 // -----
@@ -769,8 +804,8 @@ func.func @gqa_rotary_embedding_with_position_ids(
 // CHECK:       %[[RQ:.*]] = "onnx.RotaryEmbedding"(%[[Q]], %[[COS]], %[[SIN]], %[[POS]]) {interleaved = 1 : si64, num_heads = 32 : si64, rotary_embedding_dim = 0 : si64} : (tensor<1x128x3072xf32>, tensor<4096x48xf32>, tensor<4096x48xf32>, tensor<1x128xi64>) -> tensor<1x128x3072xf32>
 // CHECK:       %[[RK:.*]] = "onnx.RotaryEmbedding"(%[[K]], %[[COS]], %[[SIN]], %[[POS]]) {interleaved = 1 : si64, num_heads = 16 : si64, rotary_embedding_dim = 0 : si64} : (tensor<1x128x1536xf32>, tensor<4096x48xf32>, tensor<4096x48xf32>, tensor<1x128xi64>) -> tensor<1x128x1536xf32>
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<1x1x128x384xi1>, tensor<f32>, tensor<f32>) -> tensor<1x1x128x384xf32>
-// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[RQ]], %[[RK]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, softcap = 0.000000e+00 : f32}
-// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, none)
+// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[RQ]], %[[RK]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, right_window_size = -1 : si64, softcap = 0.000000e+00 : f32}
+// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>, none) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, none)
 // CHECK:       return %[[Y]], %[[PK]], %[[PV]] : tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>
 
 // -----
@@ -808,7 +843,7 @@ func.func @gqa_rotary_embedding_partial_rotation(
 // CHECK-SAME:  (%[[Q:.*]]: tensor<1x128x3072xf32>, %[[K:.*]]: tensor<1x128x1536xf32>, %[[V:.*]]: tensor<1x128x1536xf32>, %[[PAST_K:.*]]: tensor<1x16x256x96xf32>, %[[PAST_V:.*]]: tensor<1x16x256x96xf32>, %[[COS:.*]]: tensor<4096x36xf32>, %[[SIN:.*]]: tensor<4096x36xf32>, %[[POS:.*]]: tensor<1x128xi64>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>)
 // CHECK:       %[[RQ:.*]] = "onnx.RotaryEmbedding"(%[[Q]], %[[COS]], %[[SIN]], %[[POS]]) {interleaved = 0 : si64, num_heads = 32 : si64, rotary_embedding_dim = 72 : si64} : (tensor<1x128x3072xf32>, tensor<4096x36xf32>, tensor<4096x36xf32>, tensor<1x128xi64>) -> tensor<1x128x3072xf32>
 // CHECK:       %[[RK:.*]] = "onnx.RotaryEmbedding"(%[[K]], %[[COS]], %[[SIN]], %[[POS]]) {interleaved = 0 : si64, num_heads = 16 : si64, rotary_embedding_dim = 72 : si64} : (tensor<1x128x1536xf32>, tensor<4096x36xf32>, tensor<4096x36xf32>, tensor<1x128xi64>) -> tensor<1x128x1536xf32>
-// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[RQ]], %[[RK]], %[[V]], {{.*}}, %[[PAST_K]], %[[PAST_V]])
+// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[RQ]], %[[RK]], %[[V]], {{.*}}, %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}})
 // CHECK:       return %[[Y]], %[[PK]], %[[PV]] : tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>
 
 // -----
@@ -839,8 +874,8 @@ func.func @gqa_with_attention_bias_and_qk_output(
 // CHECK-SAME:  (%[[Q:.*]]: tensor<1x128x3072xf32>, %[[K:.*]]: tensor<1x128x1536xf32>, %[[V:.*]]: tensor<1x128x1536xf32>, %[[PAST_K:.*]]: tensor<1x16x256x96xf32>, %[[PAST_V:.*]]: tensor<1x16x256x96xf32>, %[[BIAS:.*]]: tensor<1x1x128x384xf32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, tensor<1x32x128x256xf32>)
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<1x1x128x384xi1>, tensor<f32>, tensor<f32>) -> tensor<1x1x128x384xf32>
 // CHECK:       %[[BIAS_MASK:.*]] = "onnx.Add"(%[[BIAS]], %[[MASK]]) : (tensor<1x1x128x384xf32>, tensor<1x1x128x384xf32>) -> tensor<1x1x128x384xf32>
-// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[BIAS_MASK]], %[[PAST_K]], %[[PAST_V]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, softcap = 0.000000e+00 : f32}
-// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, tensor<1x32x128x256xf32>)
+// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[BIAS_MASK]], %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, right_window_size = -1 : si64, softcap = 0.000000e+00 : f32}
+// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>, none) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, tensor<1x32x128x256xf32>)
 // CHECK:       return %[[Y]], %[[PK]], %[[PV]], %[[QK]] : tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, tensor<1x32x128x256xf32>
 
 // -----
@@ -872,8 +907,8 @@ func.func @gqa_with_attention_bias_per_head(
 // CHECK-SAME:  (%[[Q:.*]]: tensor<1x128x3072xf32>, %[[K:.*]]: tensor<1x128x1536xf32>, %[[V:.*]]: tensor<1x128x1536xf32>, %[[PAST_K:.*]]: tensor<1x16x256x96xf32>, %[[PAST_V:.*]]: tensor<1x16x256x96xf32>, %[[BIAS:.*]]: tensor<1x32x128x384xf32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, tensor<1x32x128x256xf32>)
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<1x1x128x384xi1>, tensor<f32>, tensor<f32>) -> tensor<1x1x128x384xf32>
 // CHECK:       %[[BIAS_MASK:.*]] = "onnx.Add"(%[[BIAS]], %[[MASK]]) : (tensor<1x32x128x384xf32>, tensor<1x1x128x384xf32>) -> tensor<1x32x128x384xf32>
-// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[BIAS_MASK]], %[[PAST_K]], %[[PAST_V]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, softcap = 0.000000e+00 : f32}
-// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x32x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, tensor<1x32x128x256xf32>)
+// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[BIAS_MASK]], %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, right_window_size = -1 : si64, softcap = 0.000000e+00 : f32}
+// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x32x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>, none) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, tensor<1x32x128x256xf32>)
 // CHECK:       return %[[Y]], %[[PK]], %[[PV]], %[[QK]] : tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, tensor<1x32x128x256xf32>
 
 // -----
@@ -904,8 +939,8 @@ func.func @gqa_with_scale_softcap_and_qk_output_2(
 // CHECK-LABEL: func.func @gqa_with_scale_softcap_and_qk_output_2
 // CHECK-SAME:  (%[[Q:.*]]: tensor<1x128x3072xf32>, %[[K:.*]]: tensor<1x128x1536xf32>, %[[V:.*]]: tensor<1x128x1536xf32>, %[[PAST_K:.*]]: tensor<1x16x256x96xf32>, %[[PAST_V:.*]]: tensor<1x16x256x96xf32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, tensor<1x32x128x256xf32>)
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<1x1x128x384xi1>, tensor<f32>, tensor<f32>) -> tensor<1x1x128x384xf32>
-// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 3 : si64, scale = 2.000000e+00 : f32, softcap = 1.000000e+01 : f32}
-// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, tensor<1x32x128x256xf32>)
+// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 3 : si64, right_window_size = -1 : si64, scale = 2.000000e+00 : f32, softcap = 1.000000e+01 : f32}
+// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x384xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>, none) -> (tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, tensor<1x32x128x256xf32>)
 // CHECK:       return %[[Y]], %[[PK]], %[[PV]], %[[QK]] : tensor<1x128x3072xf32>, tensor<1x16x384x96xf32>, tensor<1x16x384x96xf32>, tensor<1x32x128x256xf32>
 
 // -----
@@ -915,10 +950,10 @@ func.func @gqa_batch4_do_rotary_no_position_ids(
   %k: tensor<4x128x1536xf32>,
   %v: tensor<4x128x1536xf32>,
   %past_k: tensor<4x16x256x96xf32>,
-  %past_v: tensor<4x16x256x48xf32>,
+  %past_v: tensor<4x16x256x96xf32>,
   %cos_cache: tensor<4096x48xf32>,
   %sin_cache: tensor<4096x48xf32>
-) -> (tensor<4x128x3072xf32>, tensor<4x16x384x96xf32>, tensor<4x16x384x48xf32>) {
+) -> (tensor<4x128x3072xf32>, tensor<4x16x384x96xf32>, tensor<4x16x384x96xf32>) {
   %none = "onnx.NoValue"() {value} : () -> none
   %total_seqlen = "onnx.Constant"() {value = dense<256> : tensor<i32>} : () -> tensor<i32>
   %seqlens = "onnx.Constant"() {value = dense<255> : tensor<4x1xi32>} : () -> tensor<4x1xi32>
@@ -928,19 +963,19 @@ func.func @gqa_batch4_do_rotary_no_position_ids(
     do_rotary = 1 : si64,
     kv_num_heads = 16 : si64,
     num_heads = 32 : si64
-  }: (tensor<4x128x3072xf32>, tensor<4x128x1536xf32>, tensor<4x128x1536xf32>, tensor<4x16x256x96xf32>, tensor<4x16x256x48xf32>, tensor<4x1xi32>, tensor<i32>, tensor<4096x48xf32>, tensor<4096x48xf32>) -> (tensor<4x128x3072xf32>, tensor<4x16x384x96xf32>, tensor<4x16x384x48xf32>)
-  return %out, %present_k, %present_v : tensor<4x128x3072xf32>, tensor<4x16x384x96xf32>, tensor<4x16x384x48xf32>
+  }: (tensor<4x128x3072xf32>, tensor<4x128x1536xf32>, tensor<4x128x1536xf32>, tensor<4x16x256x96xf32>, tensor<4x16x256x96xf32>, tensor<4x1xi32>, tensor<i32>, tensor<4096x48xf32>, tensor<4096x48xf32>) -> (tensor<4x128x3072xf32>, tensor<4x16x384x96xf32>, tensor<4x16x384x96xf32>)
+  return %out, %present_k, %present_v : tensor<4x128x3072xf32>, tensor<4x16x384x96xf32>, tensor<4x16x384x96xf32>
 }
 
 // CHECK-LABEL: func.func @gqa_batch4_do_rotary_no_position_ids
-// CHECK-SAME:  (%[[Q:.*]]: tensor<4x128x3072xf32>, %[[K:.*]]: tensor<4x128x1536xf32>, %[[V:.*]]: tensor<4x128x1536xf32>, %[[PAST_K:.*]]: tensor<4x16x256x96xf32>, %[[PAST_V:.*]]: tensor<4x16x256x48xf32>, %[[COS:.*]]: tensor<4096x48xf32>, %[[SIN:.*]]: tensor<4096x48xf32>) -> (tensor<4x128x3072xf32>, tensor<4x16x384x96xf32>, tensor<4x16x384x48xf32>)
+// CHECK-SAME:  (%[[Q:.*]]: tensor<4x128x3072xf32>, %[[K:.*]]: tensor<4x128x1536xf32>, %[[V:.*]]: tensor<4x128x1536xf32>, %[[PAST_K:.*]]: tensor<4x16x256x96xf32>, %[[PAST_V:.*]]: tensor<4x16x256x96xf32>, %[[COS:.*]]: tensor<4096x48xf32>, %[[SIN:.*]]: tensor<4096x48xf32>) -> (tensor<4x128x3072xf32>, tensor<4x16x384x96xf32>, tensor<4x16x384x96xf32>)
 // CHECK:       %[[POS:.*]] = "onnx.Add"({{.*}}) : (tensor<4x1xi64>, tensor<1x128xi64>) -> tensor<4x128xi64>
 // CHECK:       %[[RQ:.*]] = "onnx.RotaryEmbedding"(%[[Q]], %[[COS]], %[[SIN]], %[[POS]]) {interleaved = 0 : si64, num_heads = 32 : si64, rotary_embedding_dim = 0 : si64} : (tensor<4x128x3072xf32>, tensor<4096x48xf32>, tensor<4096x48xf32>, tensor<4x128xi64>) -> tensor<4x128x3072xf32>
 // CHECK:       %[[RK:.*]] = "onnx.RotaryEmbedding"(%[[K]], %[[COS]], %[[SIN]], %[[POS]]) {interleaved = 0 : si64, num_heads = 16 : si64, rotary_embedding_dim = 0 : si64} : (tensor<4x128x1536xf32>, tensor<4096x48xf32>, tensor<4096x48xf32>, tensor<4x128xi64>) -> tensor<4x128x1536xf32>
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<4x1x128x384xi1>, tensor<f32>, tensor<f32>) -> tensor<4x1x128x384xf32>
-// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[RQ]], %[[RK]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, softcap = 0.000000e+00 : f32}
-// CHECK-SAME:      (tensor<4x128x3072xf32>, tensor<4x128x1536xf32>, tensor<4x128x1536xf32>, tensor<4x1x128x384xf32>, tensor<4x16x256x96xf32>, tensor<4x16x256x48xf32>) -> (tensor<4x128x3072xf32>, tensor<4x16x384x96xf32>, tensor<4x16x384x48xf32>, none)
-// CHECK:       return %[[Y]], %[[PK]], %[[PV]] : tensor<4x128x3072xf32>, tensor<4x16x384x96xf32>, tensor<4x16x384x48xf32>
+// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[RQ]], %[[RK]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, right_window_size = -1 : si64, softcap = 0.000000e+00 : f32}
+// CHECK-SAME:      (tensor<4x128x3072xf32>, tensor<4x128x1536xf32>, tensor<4x128x1536xf32>, tensor<4x1x128x384xf32>, tensor<4x16x256x96xf32>, tensor<4x16x256x96xf32>, none) -> (tensor<4x128x3072xf32>, tensor<4x16x384x96xf32>, tensor<4x16x384x96xf32>, none)
+// CHECK:       return %[[Y]], %[[PK]], %[[PV]] : tensor<4x128x3072xf32>, tensor<4x16x384x96xf32>, tensor<4x16x384x96xf32>
 
 // -----
 
@@ -972,8 +1007,8 @@ func.func @gqa_rotary_no_position_ids_no_past_key(
 // CHECK:       %[[RQ:.*]] = "onnx.RotaryEmbedding"(%[[Q]], %[[COS]], %[[SIN]], %[[POS]]) {interleaved = 0 : si64, num_heads = 32 : si64, rotary_embedding_dim = 0 : si64} : (tensor<1x128x3072xf32>, tensor<4096x48xf32>, tensor<4096x48xf32>, tensor<1x128xi64>) -> tensor<1x128x3072xf32>
 // CHECK:       %[[RK:.*]] = "onnx.RotaryEmbedding"(%[[K]], %[[COS]], %[[SIN]], %[[POS]]) {interleaved = 0 : si64, num_heads = 16 : si64, rotary_embedding_dim = 0 : si64} : (tensor<1x128x1536xf32>, tensor<4096x48xf32>, tensor<4096x48xf32>, tensor<1x128xi64>) -> tensor<1x128x1536xf32>
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<1x1x128x128xi1>, tensor<f32>, tensor<f32>) -> tensor<1x1x128x128xf32>
-// CHECK:       %[[Y:.*]], %[[PK_NONE:.*]], %[[PV_NONE:.*]], %[[QK:.*]] = "onnx.Attention"(%[[RQ]], %[[RK]], %[[V]], %[[MASK]], %[[NONE]], %[[NONE]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, softcap = 0.000000e+00 : f32}
-// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x128xf32>, none, none) -> (tensor<1x128x3072xf32>, none, none, none)
+// CHECK:       %[[Y:.*]], %[[PK_NONE:.*]], %[[PV_NONE:.*]], %[[QK:.*]] = "onnx.Attention"(%[[RQ]], %[[RK]], %[[V]], %[[MASK]], %[[NONE]], %[[NONE]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, right_window_size = -1 : si64, softcap = 0.000000e+00 : f32}
+// CHECK-SAME:      (tensor<1x128x3072xf32>, tensor<1x128x1536xf32>, tensor<1x128x1536xf32>, tensor<1x1x128x128xf32>, none, none, none) -> (tensor<1x128x3072xf32>, none, none, none)
 // CHECK:       return %[[Y]], {{.*}} : tensor<1x128x3072xf32>, tensor<?x16x?x96xf32>, tensor<?x16x?x48xf32>
 
 // -----
@@ -1031,8 +1066,8 @@ func.func @gqa_padded_prefill_mask(
 // CHECK-SAME:  (%[[Q:.*]]: tensor<2x4x3072xf32>, %[[K:.*]]: tensor<2x4x1536xf32>, %[[V:.*]]: tensor<2x4x1536xf32>) -> (tensor<2x4x3072xf32>, tensor<2x16x4x96xf32>, tensor<2x16x4x96xf32>)
 // CHECK:       %[[NONE:.*]] = "onnx.NoValue"() {value} : () -> none
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<2x1x4x4xi1>, tensor<f32>, tensor<f32>) -> tensor<2x1x4x4xf32>
-// CHECK:       %[[Y:.*]], %[[PK_NONE:.*]], %[[PV_NONE:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[MASK]], %[[NONE]], %[[NONE]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, softcap = 0.000000e+00 : f32}
-// CHECK-SAME:      (tensor<2x4x3072xf32>, tensor<2x4x1536xf32>, tensor<2x4x1536xf32>, tensor<2x1x4x4xf32>, none, none) -> (tensor<2x4x3072xf32>, none, none, none)
+// CHECK:       %[[Y:.*]], %[[PK_NONE:.*]], %[[PV_NONE:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[MASK]], %[[NONE]], %[[NONE]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, right_window_size = -1 : si64, softcap = 0.000000e+00 : f32}
+// CHECK-SAME:      (tensor<2x4x3072xf32>, tensor<2x4x1536xf32>, tensor<2x4x1536xf32>, tensor<2x1x4x4xf32>, none, none, none) -> (tensor<2x4x3072xf32>, none, none, none)
 // CHECK:       return %[[Y]], {{.*}} : tensor<2x4x3072xf32>, tensor<2x16x4x96xf32>, tensor<2x16x4x96xf32>
 
 // -----
@@ -1059,11 +1094,11 @@ func.func @gqa_preallocated_cache_slot_write(
 // CHECK-SAME:  (%[[Q:.*]]: tensor<1x1x3072xf32>, %[[K:.*]]: tensor<1x1x1536xf32>, %[[V:.*]]: tensor<1x1x1536xf32>, %[[PAST_K:.*]]: tensor<1x16x512x96xf32>, %[[PAST_V:.*]]: tensor<1x16x512x96xf32>) -> (tensor<1x1x3072xf32>, tensor<1x16x512x96xf32>, tensor<1x16x512x96xf32>)
 // CHECK:       %[[POSITIONS:.*]] = onnx.Constant {{.*}} : tensor<1x1x512x1xui16>
 // CHECK:       %[[NONE:.*]] = "onnx.NoValue"() {value} : () -> none
-// CHECK:       %[[SEQLENS_UI16:.*]] = "onnx.Cast"({{.*}}) {saturate = 1 : si64, to = ui16} : (tensor<1x1xi32>) -> tensor<1x1xui16>
+// CHECK:       %[[SEQLENS_UI16:.*]] = onnx.Cast({{.*}}) {to = ui16} : (tensor<1x1xi32>) -> tensor<1x1xui16>
 // CHECK:       %[[SEQLENS_4D:.*]] = "onnx.Reshape"(%[[SEQLENS_UI16]], {{.*}}) {allowzero = 0 : si64} : (tensor<1x1xui16>, tensor<4xi64>) -> tensor<1x1x1x1xui16>
 // CHECK-NOT:   "onnx.Expand"
 // CHECK:       %[[SELECTED_SLOT:.*]] = "onnx.Equal"(%[[SEQLENS_4D]], %[[POSITIONS]]) : (tensor<1x1x1x1xui16>, tensor<1x1x512x1xui16>) -> tensor<1x1x512x1xi1>
-// CHECK:       %[[SLOT_SELECTOR:.*]] = "onnx.Cast"(%[[SELECTED_SLOT]]) {saturate = 1 : si64, to = f32} : (tensor<1x1x512x1xi1>) -> tensor<1x1x512x1xf32>
+// CHECK:       %[[SLOT_SELECTOR:.*]] = onnx.Cast(%[[SELECTED_SLOT]]) {to = f32} : (tensor<1x1x512x1xi1>) -> tensor<1x1x512x1xf32>
 // CHECK:       %[[CURRENT_K:.*]] = "onnx.Transpose"({{.*}}) {perm = [0, 2, 1, 3]} : (tensor<1x1x16x96xf32>) -> tensor<1x16x1x96xf32>
 // CHECK:       %[[K_DELTA:.*]] = "onnx.Sub"(%[[CURRENT_K]], %[[PAST_K]]) : (tensor<1x16x1x96xf32>, tensor<1x16x512x96xf32>) -> tensor<1x16x512x96xf32>
 // CHECK:       %[[SELECTED_K_DELTA:.*]] = "onnx.Mul"(%[[K_DELTA]], %[[SLOT_SELECTOR]]) : (tensor<1x16x512x96xf32>, tensor<1x1x512x1xf32>) -> tensor<1x16x512x96xf32>
@@ -1074,8 +1109,8 @@ func.func @gqa_preallocated_cache_slot_write(
 // CHECK:       %[[PRESENT_V:.*]] = "onnx.Add"(%[[PAST_V]], %[[SELECTED_V_DELTA]]) : (tensor<1x16x512x96xf32>, tensor<1x16x512x96xf32>) -> tensor<1x16x512x96xf32>
 // CHECK-NOT:   "onnx.ScatterElements"
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<1x1x1x512xi1>, tensor<f32>, tensor<f32>) -> tensor<1x1x1x512xf32>
-// CHECK:       %[[Y:.*]], %[[PK_NONE:.*]], %[[PV_NONE:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[PRESENT_K]], %[[PRESENT_V]], %[[MASK]], %[[NONE]], %[[NONE]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, softcap = 0.000000e+00 : f32}
-// CHECK-SAME:      (tensor<1x1x3072xf32>, tensor<1x16x512x96xf32>, tensor<1x16x512x96xf32>, tensor<1x1x1x512xf32>, none, none) -> (tensor<1x1x3072xf32>, none, none, none)
+// CHECK:       %[[Y:.*]], %[[PK_NONE:.*]], %[[PV_NONE:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[PRESENT_K]], %[[PRESENT_V]], %[[MASK]], %[[NONE]], %[[NONE]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, right_window_size = -1 : si64, softcap = 0.000000e+00 : f32}
+// CHECK-SAME:      (tensor<1x1x3072xf32>, tensor<1x16x512x96xf32>, tensor<1x16x512x96xf32>, tensor<1x1x1x512xf32>, none, none, none) -> (tensor<1x1x3072xf32>, none, none, none)
 // CHECK:       return %[[Y]], %[[PRESENT_K]], %[[PRESENT_V]] : tensor<1x1x3072xf32>, tensor<1x16x512x96xf32>, tensor<1x16x512x96xf32>
 
 // SCATTER-LABEL: func.func @gqa_preallocated_cache_slot_write
@@ -1141,11 +1176,11 @@ func.func @gqa_preallocated_cache_slot_write_with_attention_bias(
 // CHECK-SAME:  (%[[Q:.*]]: tensor<1x1x3072xf32>, %[[K:.*]]: tensor<1x1x1536xf32>, %[[V:.*]]: tensor<1x1x1536xf32>, %[[PAST_K:.*]]: tensor<1x16x512x96xf32>, %[[PAST_V:.*]]: tensor<1x16x512x96xf32>, %[[BIAS:.*]]: tensor<1x32x1x512xf32>) -> (tensor<1x1x3072xf32>, tensor<1x16x512x96xf32>, tensor<1x16x512x96xf32>)
 // CHECK:       %[[POSITIONS:.*]] = onnx.Constant {{.*}} : tensor<1x1x512x1xui16>
 // CHECK:       %[[NONE:.*]] = "onnx.NoValue"() {value} : () -> none
-// CHECK:       %[[SEQLENS_UI16:.*]] = "onnx.Cast"({{.*}}) {saturate = 1 : si64, to = ui16} : (tensor<1x1xi32>) -> tensor<1x1xui16>
+// CHECK:       %[[SEQLENS_UI16:.*]] = onnx.Cast({{.*}}) {to = ui16} : (tensor<1x1xi32>) -> tensor<1x1xui16>
 // CHECK:       %[[SEQLENS_4D:.*]] = "onnx.Reshape"(%[[SEQLENS_UI16]], {{.*}}) {allowzero = 0 : si64} : (tensor<1x1xui16>, tensor<4xi64>) -> tensor<1x1x1x1xui16>
 // CHECK-NOT:   "onnx.Expand"
 // CHECK:       %[[SELECTED_SLOT:.*]] = "onnx.Equal"(%[[SEQLENS_4D]], %[[POSITIONS]]) : (tensor<1x1x1x1xui16>, tensor<1x1x512x1xui16>) -> tensor<1x1x512x1xi1>
-// CHECK:       %[[SLOT_SELECTOR:.*]] = "onnx.Cast"(%[[SELECTED_SLOT]]) {saturate = 1 : si64, to = f32} : (tensor<1x1x512x1xi1>) -> tensor<1x1x512x1xf32>
+// CHECK:       %[[SLOT_SELECTOR:.*]] = onnx.Cast(%[[SELECTED_SLOT]]) {to = f32} : (tensor<1x1x512x1xi1>) -> tensor<1x1x512x1xf32>
 // CHECK:       %[[CURRENT_K:.*]] = "onnx.Transpose"({{.*}}) {perm = [0, 2, 1, 3]} : (tensor<1x1x16x96xf32>) -> tensor<1x16x1x96xf32>
 // CHECK:       %[[K_DELTA:.*]] = "onnx.Sub"(%[[CURRENT_K]], %[[PAST_K]]) : (tensor<1x16x1x96xf32>, tensor<1x16x512x96xf32>) -> tensor<1x16x512x96xf32>
 // CHECK:       %[[SELECTED_K_DELTA:.*]] = "onnx.Mul"(%[[K_DELTA]], %[[SLOT_SELECTOR]]) : (tensor<1x16x512x96xf32>, tensor<1x1x512x1xf32>) -> tensor<1x16x512x96xf32>
@@ -1157,8 +1192,8 @@ func.func @gqa_preallocated_cache_slot_write_with_attention_bias(
 // CHECK-NOT:   "onnx.ScatterElements"
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<1x1x1x512xi1>, tensor<f32>, tensor<f32>) -> tensor<1x1x1x512xf32>
 // CHECK:       %[[BIAS_MASK:.*]] = "onnx.Add"(%[[BIAS]], %[[MASK]]) : (tensor<1x32x1x512xf32>, tensor<1x1x1x512xf32>) -> tensor<1x32x1x512xf32>
-// CHECK:       %[[Y:.*]], %[[PK_NONE:.*]], %[[PV_NONE:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[PRESENT_K]], %[[PRESENT_V]], %[[BIAS_MASK]], %[[NONE]], %[[NONE]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, softcap = 0.000000e+00 : f32}
-// CHECK-SAME:      (tensor<1x1x3072xf32>, tensor<1x16x512x96xf32>, tensor<1x16x512x96xf32>, tensor<1x32x1x512xf32>, none, none) -> (tensor<1x1x3072xf32>, none, none, none)
+// CHECK:       %[[Y:.*]], %[[PK_NONE:.*]], %[[PV_NONE:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[PRESENT_K]], %[[PRESENT_V]], %[[BIAS_MASK]], %[[NONE]], %[[NONE]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, right_window_size = -1 : si64, softcap = 0.000000e+00 : f32}
+// CHECK-SAME:      (tensor<1x1x3072xf32>, tensor<1x16x512x96xf32>, tensor<1x16x512x96xf32>, tensor<1x32x1x512xf32>, none, none, none) -> (tensor<1x1x3072xf32>, none, none, none)
 // CHECK:       return %[[Y]], %[[PRESENT_K]], %[[PRESENT_V]] : tensor<1x1x3072xf32>, tensor<1x16x512x96xf32>, tensor<1x16x512x96xf32>
 
 // -----
@@ -1185,7 +1220,7 @@ func.func @gqa_local_window_size_minus_one_decomposes(
 
 // CHECK-LABEL: func.func @gqa_local_window_size_minus_one_decomposes
 // CHECK-SAME:  (%[[Q:.*]]: tensor<1x1x3072xf32>, %[[K:.*]]: tensor<1x1x1536xf32>, %[[V:.*]]: tensor<1x1x1536xf32>, %[[PAST_K:.*]]: tensor<1x16x256x96xf32>, %[[PAST_V:.*]]: tensor<1x16x256x96xf32>) -> (tensor<1x1x3072xf32>, tensor<1x16x257x96xf32>, tensor<1x16x257x96xf32>)
-// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], {{.*}}, %[[PAST_K]], %[[PAST_V]])
+// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], {{.*}}, %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}})
 // CHECK:       return %[[Y]], %[[PK]], %[[PV]] : tensor<1x1x3072xf32>, tensor<1x16x257x96xf32>, tensor<1x16x257x96xf32>
 
 // -----
@@ -1242,7 +1277,7 @@ func.func @gqa_local_window_size_unreachable_decomposes(
 
 // CHECK-LABEL: func.func @gqa_local_window_size_unreachable_decomposes
 // CHECK-SAME:  (%[[Q:.*]]: tensor<1x1x3072xf32>, %[[K:.*]]: tensor<1x1x1536xf32>, %[[V:.*]]: tensor<1x1x1536xf32>, %[[PAST_K:.*]]: tensor<1x16x256x96xf32>, %[[PAST_V:.*]]: tensor<1x16x256x96xf32>) -> (tensor<1x1x3072xf32>, tensor<1x16x257x96xf32>, tensor<1x16x257x96xf32>)
-// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], {{.*}}, %[[PAST_K]], %[[PAST_V]])
+// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], {{.*}}, %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}})
 // CHECK:       return %[[Y]], %[[PK]], %[[PV]] : tensor<1x1x3072xf32>, tensor<1x16x257x96xf32>, tensor<1x16x257x96xf32>
 
 // -----
@@ -1408,11 +1443,11 @@ func.func @gqa_local_window_size_unreachable_preallocated_decode(
 
 // CHECK-LABEL: func.func @gqa_local_window_size_unreachable_preallocated_decode
 // CHECK-SAME:  (%[[Q:.*]]: tensor<1x1x3072xf32>, %[[K:.*]]: tensor<1x1x1536xf32>, %[[V:.*]]: tensor<1x1x1536xf32>, %[[PAST_K:.*]]: tensor<1x16x256x96xf32>, %[[PAST_V:.*]]: tensor<1x16x256x96xf32>, %[[SEQLENS:.*]]: tensor<1x1xi32>, %[[TOTAL_SEQLEN:.*]]: tensor<i32>)
-// CHECK:       "onnx.Cast"(%[[SEQLENS]]) {saturate = 1 : si64, to = i64} : (tensor<1x1xi32>) -> tensor<1x1xi64>
+// CHECK:       onnx.Cast(%[[SEQLENS]]) {to = i64} : (tensor<1x1xi32>) -> tensor<1x1xi64>
 // CHECK:       %[[VALID_LEN:.*]] = "onnx.Add"({{.*}}) : (tensor<1x1x1x1xi64>, tensor<1xi64>) -> tensor<1x1x1x1xi64>
 // CHECK:       %[[KEY_VALID:.*]] = "onnx.Less"({{.*}}, %[[VALID_LEN]]) : (tensor<1x1x1x256xi64>, tensor<1x1x1x1xi64>) -> tensor<1x1x1x256xi1>
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<1x1x1x256xi1>, tensor<f32>, tensor<f32>) -> tensor<1x1x1x256xf32>
-// CHECK:       %[[Y:.*]], %[[PK_NONE:.*]], %[[PV_NONE:.*]], %[[QK:.*]] = "onnx.Attention"({{.*}}, %[[MASK]], {{.*}})
+// CHECK:       %[[Y:.*]], %[[PK_NONE:.*]], %[[PV_NONE:.*]], %[[QK:.*]] = "onnx.Attention"({{.*}}, %[[MASK]], {{%[^,)]+}}, {{%[^,)]+}}, {{%[^,)]+}})
 // CHECK:       return %[[Y]], {{.*}} : tensor<1x1x3072xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>
 
 // -----
@@ -1495,8 +1530,8 @@ func.func @gqa_quant_type_none_decomposes(
 // CHECK-LABEL: func.func @gqa_quant_type_none_decomposes
 // CHECK-SAME:  (%[[Q:.*]]: tensor<1x1x3072xf32>, %[[K:.*]]: tensor<1x1x1536xf32>, %[[V:.*]]: tensor<1x1x1536xf32>, %[[PAST_K:.*]]: tensor<1x16x256x96xf32>, %[[PAST_V:.*]]: tensor<1x16x256x96xf32>) -> (tensor<1x1x3072xf32>, tensor<1x16x257x96xf32>, tensor<1x16x257x96xf32>)
 // CHECK:       %[[MASK:.*]] = "onnx.Where"({{.*}}) : (tensor<1x1x1x257xi1>, tensor<f32>, tensor<f32>) -> tensor<1x1x1x257xf32>
-// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]]) {is_causal = 0 : si64, kv_num_heads = 16 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, softcap = 0.000000e+00 : f32}
-// CHECK-SAME:      (tensor<1x1x3072xf32>, tensor<1x1x1536xf32>, tensor<1x1x1536xf32>, tensor<1x1x1x257xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>) -> (tensor<1x1x3072xf32>, tensor<1x16x257x96xf32>, tensor<1x16x257x96xf32>, none)
+// CHECK:       %[[Y:.*]], %[[PK:.*]], %[[PV:.*]], %[[QK:.*]] = "onnx.Attention"(%[[Q]], %[[K]], %[[V]], %[[MASK]], %[[PAST_K]], %[[PAST_V]], {{%[^,)]+}}) {is_causal = 0 : si64, kv_num_heads = 16 : si64, left_window_size = -1 : si64, q_num_heads = 32 : si64, qk_matmul_output_mode = 0 : si64, right_window_size = -1 : si64, softcap = 0.000000e+00 : f32}
+// CHECK-SAME:      (tensor<1x1x3072xf32>, tensor<1x1x1536xf32>, tensor<1x1x1536xf32>, tensor<1x1x1x257xf32>, tensor<1x16x256x96xf32>, tensor<1x16x256x96xf32>, none) -> (tensor<1x1x3072xf32>, tensor<1x16x257x96xf32>, tensor<1x16x257x96xf32>, none)
 // CHECK:       return %[[Y]], %[[PK]], %[[PV]] : tensor<1x1x3072xf32>, tensor<1x16x257x96xf32>, tensor<1x16x257x96xf32>
 
 // -----

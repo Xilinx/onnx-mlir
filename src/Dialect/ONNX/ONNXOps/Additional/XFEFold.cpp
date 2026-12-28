@@ -135,6 +135,10 @@ OpFoldResult mlir::XFECastOpFold(Operation *op, ArrayRef<Attribute> operands) {
   StringRef nanMode = castOp.getNanMode();
   Type inputElementType = inputType.getElementType();
   Type outputElementType = outputType.getElementType();
+  // TODO: Enable FP6 Cast folding when ONNX Constant supports FP6 literals.
+  if (isa<Float6E2M3FNType, Float6E3M2FNType>(inputElementType) ||
+      isa<Float6E2M3FNType, Float6E3M2FNType>(outputElementType))
+    return {};
   ShapedType outputAttrType =
       cast<ShapedType>(input.getType()).clone(outputElementType);
   onnx_mlir::OnnxElementsAttrBuilder elementsBuilder(op->getContext());

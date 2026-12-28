@@ -71,6 +71,8 @@ void configureBatchNormCanonicalization(bool disableBatchNormDecompose);
 void configureUnsafeOptimizations(
     bool enableFP, bool enableQuantization, bool enableLpPool);
 
+bool isUnsafeFPMathEnabled();
+
 // Return whether approximate LpPool decomposition is enabled.
 bool isApproximateLpPoolDecompositionEnabled();
 
@@ -128,6 +130,9 @@ std::unique_ptr<mlir::Pass> createQuantTypesPass();
 std::unique_ptr<mlir::Pass> createFixNegScalePass();
 
 std::unique_ptr<mlir::Pass> createInferTensorNames();
+
+/// Create the stock MLIR canonicalizer with ResultNames propagation.
+std::unique_ptr<mlir::Pass> createCanonicalizerPassWithResultNames();
 
 std::unique_ptr<mlir::Pass> createCanonicalizeWithResultNamesPass();
 

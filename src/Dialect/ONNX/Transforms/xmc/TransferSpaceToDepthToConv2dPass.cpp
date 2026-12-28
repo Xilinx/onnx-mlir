@@ -1,4 +1,4 @@
-// Copyright (C) 2022 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2022-2026 Advanced Micro Devices, Inc. All rights reserved.
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Quant/IR/QuantTypes.h"
@@ -43,10 +43,8 @@ struct TransferSpaceToDepthToConv2dPattern : public RewritePattern {
 
   LogicalResult matchAndRewrite(
       Operation *op, PatternRewriter &rewriter) const override {
-    // Match SpaceToDepth op.
-    if (op->getName().getStringRef() != "onnx.SpaceToDepth")
-      return failure();
-    if (op->getNumOperands() < 1 || op->getNumResults() < 1)
+    auto s2dOp = dyn_cast<ONNXSpaceToDepthOp>(op);
+    if (!s2dOp || s2dOp.getMode() != "DCR")
       return failure();
 
     Value spaceToDepthInput = op->getOperand(0);
@@ -247,10 +245,8 @@ struct TransferSpaceToDepthToConv2dPass
 
     GreedyRewriteConfig config;
     config.setStrictness(GreedyRewriteStrictness::ExistingAndNewOps);
-    ResultNamesUpdater rnUpdater;
-    config.setListener(&rnUpdater);
-    if (failed(
-            applyPatternsGreedily(getOperation(), std::move(patterns), config)))
+    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+            getOperation(), std::move(patterns), config)))
       signalPassFailure();
   }
 };

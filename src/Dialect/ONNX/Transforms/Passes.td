@@ -89,6 +89,10 @@ def ONNXDecomposePatternOptions {
                               /*default=*/"false",
                               "Enable decomposition of ConvTranspose.">,
 
+      Option<"enableSpaceToDepthDecompose", "enable-spacetodepth-decompose",
+          "bool", /*default=*/"false",
+          "Decompose onnx.SpaceToDepth into Reshape/Transpose/Reshape.">,
+
       Option<"enableConvTransposeDecomposeToPhasedConv",
           "enable-convtranspose-phased", "bool", /*default=*/"false",
           "Enable decomposition of ONNX ConvTranspose operator to "
@@ -151,6 +155,10 @@ def ONNXDecomposePatternOptions {
           /*default=*/"true",
           "Enable decomposition of Gather with scalar index to "
           "Slice+Reshape.">,
+
+      Option<"enableSeluDecompose", "enable-selu-decompose", "bool",
+          /*default=*/"false",
+          "Enable decomposition of Selu into Exp, arithmetic, Greater and Where.">,
 
       Option<"enableHardSwishDecompose", "enable-hardswish-decompose", "bool",
           /*default=*/"true",

@@ -62,7 +62,8 @@ func.func @dead_body_operation() -> tensor<2x2xf32> {
 
 func.func @capture_count_mismatch() -> tensor<2x2xf32> {
   %weight = "onnx.InitializerSource"() {kind = "external_data", length = 16 : i64, name = "weight", offset = 0 : i64, path = "/not/read", scope = []} : () -> tensor<2x2xf32>
-  // expected-error@+1 {{'onnx.DeferredFoldable' op region control flow edge from parent operands to Region #0: source has 1 operands, but target successor <to region #0 with 2 inputs> needs 2}}
+  // expected-error@+2 {{'onnx.DeferredFoldable' op along control flow edge from parent to Region #0: region branch point has 1 operands, but region successor needs 2 inputs}}
+  // expected-note@+1 {{region branch point}}
   %result = "onnx.DeferredFoldable"(%weight) ({
   ^bb0(%arg0: tensor<2x2xf32>, %unused: tensor<2x2xf32>):
     %0 = "onnx.Identity"(%arg0) : (tensor<2x2xf32>) -> tensor<2x2xf32>
@@ -75,7 +76,8 @@ func.func @capture_count_mismatch() -> tensor<2x2xf32> {
 
 func.func @capture_type_mismatch() -> tensor<2x2xi32> {
   %weight = "onnx.InitializerSource"() {kind = "external_data", length = 16 : i64, name = "weight", offset = 0 : i64, path = "/not/read", scope = []} : () -> tensor<2x2xf32>
-  // expected-error@+1 {{'onnx.DeferredFoldable' op along control flow edge from parent operands to Region #0: source type #0 'tensor<2x2xf32>' should match input type #0 'tensor<2x2xi32>'}}
+  // expected-error@+2 {{'onnx.DeferredFoldable' op along control flow edge from parent to Region #0: successor operand type #0 'tensor<2x2xf32>' should match successor input type #0 'tensor<2x2xi32>'}}
+  // expected-note@+1 {{region branch point}}
   %result = "onnx.DeferredFoldable"(%weight) ({
   ^bb0(%arg0: tensor<2x2xi32>):
     %0 = "onnx.Identity"(%arg0) : (tensor<2x2xi32>) -> tensor<2x2xi32>

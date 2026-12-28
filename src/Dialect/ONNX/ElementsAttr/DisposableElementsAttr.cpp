@@ -12,7 +12,7 @@
 #include "src/Dialect/ONNX/ElementsAttr/DisposableElementsAttributeStorage.hpp"
 
 #include "src/Dialect/ONNX/ElementsAttr/Strides.hpp"
-#include "src/Support/Int4.hpp"
+#include "src/Support/SmallInt.hpp"
 #include "src/Support/TypeUtilities.hpp"
 
 #include "llvm/ADT/StringExtras.h"
@@ -398,6 +398,28 @@ void DisposableElementsAttr::readRawBytes(
     readWideNums(dst);
     narrowArray(btype, dst, dstBytes);
   }
+}
+
+ArrayBuffer<char> DisposableElementsAttr::getPackedNibbleBytes() const {
+  assert((getBType() == BType::INT4 || getBType() == BType::UINT4) &&
+         "expected a 4-bit integer element type");
+  const size_t numElements = getNumElements();
+  const size_t numBytes = (numElements + 1) / 2;
+  // Packed int4 and uint4 share their bits, so a cast between them can also
+  // be read as is.
+  if (!isTransformed() && isPackedBType(getBufferBType()) && isContiguous()) {
+    ArrayRef<char> packed = getBufferBytes().take_front(numBytes);
+    if (numElements % 2 == 0)
+      return packed;
+    ArrayBuffer<char>::Vector copy(packed.begin(), packed.end());
+    copy.back() &= 0x0F;
+    return std::move(copy);
+  }
+  ArrayBuffer<char> bytes = getRawBytes();
+  ArrayBuffer<char>::Vector packed;
+  packed.resize_for_overwrite(numBytes);
+  packInt4Nibbles(bytes.get().data(), numElements, packed.data());
+  return std::move(packed);
 }
 
 ArrayBuffer<char> DisposableElementsAttr::getRawBytes() const {

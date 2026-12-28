@@ -1,0 +1,12 @@
+// RUN: onnx-mlir --EmitONNXBasic --printIR %s | FileCheck %s
+
+<ir_version: 12, opset_import: ["" : 27]>
+graph (float16 start, float16 limit, float16 delta,
+       bfloat16 bf_start, bfloat16 bf_limit, bfloat16 bf_delta) =>
+      (float16[?] Y, bfloat16[?] Z) {
+  Y = Range(start, limit, delta)
+  Z = Range<stash_type = 11>(bf_start, bf_limit, bf_delta)
+}
+// CHECK-LABEL: func.func @main_graph
+// CHECK: "onnx.Range"(%arg0, %arg1, %arg2) {stash_type = 1 : si64} : (tensor<f16>, tensor<f16>, tensor<f16>) -> tensor<?xf16>
+// CHECK: "onnx.Range"(%arg3, %arg4, %arg5) {stash_type = 11 : si64} : (tensor<bf16>, tensor<bf16>, tensor<bf16>) -> tensor<?xbf16>

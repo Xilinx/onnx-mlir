@@ -19,6 +19,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "mlir/IR/Diagnostics.h"
 #include "mlir/IR/DialectResourceBlobManager.h"
 #include "mlir/IR/IRMapping.h"
 #include "mlir/IR/TypeUtilities.h"
@@ -97,6 +98,7 @@ bool canElideIntermediateCast(Type src, Type mid, Type dst) {
 
 //===----------------------------------------------------------------------===//
 // ONNX Tensor support.
+//===----------------------------------------------------------------------===//
 
 /// Get a ONNX Tensor data layout by StringRef. If layout string is a standard
 /// layout, or any other unrecognized string, just return false.
@@ -216,13 +218,13 @@ Type convertTensorTypeToTensorTypeWithEncoding(
   return resType;
 }
 
-//===----------------------------------------------------------------------===//
-
 AffineMap getIdentityDimMap(Builder &builder) {
   return AffineMap::get(1, 0, {builder.getAffineDimExpr(0)});
 }
+
 //===----------------------------------------------------------------------===//
 // ONNX Pool Conv Support.
+//===----------------------------------------------------------------------===//
 
 // Pool/conv affine
 // dim =
@@ -957,7 +959,7 @@ static std::optional<ONNXAxisFieldConfig> getAxisAttrConfig(Operation *op) {
       name == "onnx.DequantizeLinear" || name == "onnx.Gather" ||
       name == "onnx.GatherElements" || name == "onnx.Hardmax" ||
       name == "onnx.LayerNormalization" || name == "onnx.LogSoftmax" ||
-      name == "onnx.LpNormalization" || name == "onnx.RMSLayerNormalization" ||
+      name == "onnx.LpNormalization" || name == "onnx.RMSNormalization" ||
       name == "onnx.QuantizeLinear" || name == "onnx.Scatter" ||
       name == "onnx.ScatterElements" || name == "onnx.Softmax" ||
       name == "onnx.Split" || name == "onnx.SplitV11" ||
@@ -1245,6 +1247,7 @@ SmallVector<int64_t> offsetToIndex(
 
 //===----------------------------------------------------------------------===//
 // Support for BatchNorm
+//===----------------------------------------------------------------------===//
 
 ONNXConstantOp createConstantOp(
     PatternRewriter &rewriter, Location loc, ArrayAttr values) {
@@ -1784,6 +1787,14 @@ int64_t mlirTypeToOnnxType(Type elemType) {
   TypeSwitch<Type>(elemType)
       .Case<ONNXStringType>(
           [&](ONNXStringType) { onnxType = onnx::TensorProto::STRING; })
+      .Case<Float4E2M1FNType>(
+          [&](Float4E2M1FNType) { onnxType = onnx::TensorProto::FLOAT4E2M1; })
+      .Case<Float6E2M3FNType>(
+          [&](Float6E2M3FNType) { onnxType = onnx::TensorProto::FLOAT6E2M3; })
+      .Case<Float6E3M2FNType>(
+          [&](Float6E3M2FNType) { onnxType = onnx::TensorProto::FLOAT6E3M2; })
+      .Case<Float8E8M0FNUType>(
+          [&](Float8E8M0FNUType) { onnxType = onnx::TensorProto::FLOAT8E8M0; })
       .Case<Float8E4M3FNType>(
           [&](Float8E4M3FNType) { onnxType = onnx::TensorProto::FLOAT8E4M3FN; })
       .Case<Float8E4M3FNUZType>([&](Float8E4M3FNUZType) {
@@ -1815,6 +1826,10 @@ int64_t mlirTypeToOnnxType(Type elemType) {
           onnxType = (type.isSigned() || type.isUnsigned())
                          ? onnx::TensorProto::UNDEFINED
                          : onnx::TensorProto::BOOL;
+          break;
+        case 2:
+          onnxType = type.isUnsigned() ? onnx::TensorProto::UINT2
+                                       : onnx::TensorProto::INT2;
           break;
         case 4:
           onnxType = type.isUnsigned() ? onnx::TensorProto::UINT4
@@ -2143,14 +2158,89 @@ bool isDequantQuantSame(mlir::ONNXDequantizeLinearOp dqOp,
   return true;
 }
 
-bool hasQuantizedElementType(mlir::Type type) {
-  return mlir::isa<mlir::quant::QuantizedType>(getElementTypeOrSelf(type));
+bool hasBoolElementType(Type type) {
+  return type && getElementTypeOrSelf(type).isSignlessInteger(1);
 }
 
-bool hasQuantizedElementType(mlir::Value value) {
-  if (isNoneValue(value))
+bool hasBoolElementType(Value value) {
+  return value && hasBoolElementType(value.getType());
+}
+
+bool hasIntegerElementType(Type type) {
+  return type && isa<IntegerType>(getElementTypeOrSelf(type));
+}
+
+bool hasIntegerElementType(Value value) {
+  return value && hasIntegerElementType(value.getType());
+}
+
+bool hasNonBoolIntegerElementType(Type type) {
+  if (!type)
+    return false;
+  auto integerType = dyn_cast<IntegerType>(getElementTypeOrSelf(type));
+  return integerType && integerType.getWidth() > 1;
+}
+
+bool hasNonBoolIntegerElementType(Value value) {
+  return value && hasNonBoolIntegerElementType(value.getType());
+}
+
+bool hasSignedOrSignlessIntegerElementType(Type type) {
+  if (!type)
+    return false;
+  auto integerType = dyn_cast<IntegerType>(getElementTypeOrSelf(type));
+  return integerType && !integerType.isUnsigned() && integerType.getWidth() > 1;
+}
+
+bool hasSignedOrSignlessIntegerElementType(Value value) {
+  return value && hasSignedOrSignlessIntegerElementType(value.getType());
+}
+
+bool hasFloatElementType(Type type) {
+  return type && isa<FloatType>(getElementTypeOrSelf(type));
+}
+
+bool hasFloatElementType(Value value) {
+  return value && hasFloatElementType(value.getType());
+}
+
+bool hasFloatOrIntegerElementType(Type type) {
+  return hasFloatElementType(type) || hasIntegerElementType(type);
+}
+
+bool hasFloatOrIntegerElementType(Value value) {
+  return value && hasFloatOrIntegerElementType(value.getType());
+}
+
+bool hasFloatOrSignedOrSignlessIntegerElementType(Type type) {
+  return hasFloatElementType(type) ||
+         hasSignedOrSignlessIntegerElementType(type);
+}
+
+bool hasFloatOrSignedOrSignlessIntegerElementType(Value value) {
+  return value && hasFloatOrSignedOrSignlessIntegerElementType(value.getType());
+}
+
+bool hasQuantizedElementType(Type type) {
+  return type && isa<quant::QuantizedType>(getElementTypeOrSelf(type));
+}
+
+bool hasQuantizedElementType(Value value) {
+  if (!value || isNoneValue(value))
     return false;
   return hasQuantizedElementType(value.getType());
+}
+
+bool hasQuantizedOperandsOrResults(Operation *op) {
+  if (!op)
+    return false;
+  for (Value operand : op->getOperands())
+    if (hasQuantizedElementType(operand))
+      return true;
+  for (Value result : op->getResults())
+    if (hasQuantizedElementType(result))
+      return true;
+  return false;
 }
 
 //===----------------------------------------------------------------------===//
@@ -2223,4 +2313,20 @@ bool isElementAttrUninitializedDenseResource(ElementsAttr elementsAttr) {
   return denseResourceElementsAttr &&
          !denseResourceElementsAttr.getRawHandle().getBlob();
 }
+
+bool isUnidirectionallyBroadcastable(
+    ArrayRef<int64_t> sourceShape, ArrayRef<int64_t> targetShape) {
+  if (sourceShape.size() > targetShape.size())
+    return false;
+
+  for (auto [sourceDim, targetDim] :
+      llvm::zip_equal(sourceShape, targetShape.take_back(sourceShape.size()))) {
+    if (!ShapedType::isDynamic(sourceDim) &&
+        !ShapedType::isDynamic(targetDim) && sourceDim != 1 &&
+        sourceDim != targetDim)
+      return false;
+  }
+  return true;
+}
+
 } // namespace onnx_mlir

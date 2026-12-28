@@ -48,8 +48,8 @@ public:
     lhs = newValues[1];
     rhs = newValues[2];
 
-    rewriter.replaceOpWithNewOp<mlir::tosa::SelectOp>(
-        op, op.getType(), pred, lhs, rhs);
+    tosa::replaceOpWithNewOpPreservingResultNames<mlir::tosa::SelectOp>(
+        rewriter, op, op.getType(), pred, lhs, rhs);
     return success();
   }
 };
