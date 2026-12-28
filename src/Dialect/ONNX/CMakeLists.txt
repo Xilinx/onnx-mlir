@@ -18,6 +18,7 @@ add_onnx_mlir_dialect_doc(onnx ONNX.td)
 add_onnx_mlir_library(
   OMONNXOps
   # Top files for ONNX dialect
+  BackwardIntRangeAnalysis.cpp
   BackwardIntRangeInterface.cpp
   DialectBuilder.cpp
   IntRangeInterface.cpp
