@@ -32,9 +32,11 @@
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/LogicalResult.h"
 
+#include "src/Builder/InitializerSource.hpp"
 #include "src/Dialect/ONNX/DialectBuilder.hpp"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
@@ -1328,9 +1330,75 @@ struct RecomposeHardSigmoidFromClipMulPattern
   }
 };
 
-/// Recomposes Mul(x, HardSigmoid(x)) {alpha=1/6, beta=0.5} back into HardSwish
+/// Recomposes either HardSigmoid or its shifted Clip and Div expansion.
 struct RecomposeHardSwishFromMulPattern : public OpRewritePattern<ONNXMulOp> {
   using OpRewritePattern<ONNXMulOp>::OpRewritePattern;
+
+  using Coefficients = llvm::SmallMapVector<Operation *, ElementsAttr, 4>;
+
+  static bool matchCoefficient(Value value, Value x, double expected,
+      onnx_mlir::InitializerSourceCache &cache, Coefficients &loaded) {
+    using namespace onnx_mlir;
+    auto type = dyn_cast<RankedTensorType>(value.getType());
+    if (!type || !type.hasStaticShape() || type.getNumElements() != 1 ||
+        !isa<FloatType>(type.getElementType()) ||
+        !isShapePreservingBroadcast(value, x))
+      return false;
+    double constant;
+    if (matchScalarConstant(value, constant))
+      return constant == expected;
+    auto source = value.getDefiningOp<ONNXInitializerSourceOp>();
+    if (!source || source.getIsInput())
+      return false;
+    auto contents = loadInitializerSource(source, cache);
+    if (failed(contents) ||
+        getScalarValue<double>(*contents, type.getElementType()) != expected)
+      return false;
+    loaded.try_emplace(source.getOperation(), *contents);
+    return true;
+  }
+
+  // Match x * (Clip(x + 3, 0, 6) / 6) when the coefficients are deferred.
+  static LogicalResult matchAndRecomposeScaledClip(
+      ONNXMulOp mul, unsigned inputIndex, PatternRewriter &rewriter) {
+    Value x = mul.getOperand(inputIndex);
+    auto div = mul.getOperand(1 - inputIndex).getDefiningOp<ONNXDivOp>();
+    if (!div || !div->hasOneUse())
+      return failure();
+    auto clip = div.getA().getDefiningOp<ONNXClipOp>();
+    if (!clip || !clip->hasOneUse())
+      return failure();
+    auto add = clip.getInput().getDefiningOp<ONNXAddOp>();
+    if (!add || !add->hasOneUse())
+      return failure();
+    Value offset;
+    if (add.getA() == x)
+      offset = add.getB();
+    else if (add.getB() == x)
+      offset = add.getA();
+    else
+      return failure();
+
+    auto cache = onnx_mlir::createInitializerSourceCache();
+    Coefficients loaded;
+    if (!matchCoefficient(offset, x, 3.0, *cache, loaded) ||
+        !matchCoefficient(clip.getMin(), x, 0.0, *cache, loaded) ||
+        !matchCoefficient(clip.getMax(), x, 6.0, *cache, loaded) ||
+        !matchCoefficient(div.getB(), x, 6.0, *cache, loaded) || loaded.empty())
+      return failure();
+
+    // Freeze the coefficients only after proving the complete match.
+    for (auto [source, contents] : loaded)
+      onnx_mlir::materializeLoadedInitializerSource(
+          cast<ONNXInitializerSourceOp>(source), rewriter, contents);
+    auto loc = mlir::FusedLoc::get(rewriter.getContext(),
+        {mul.getLoc(), div.getLoc(), clip.getLoc(), add.getLoc()});
+    // Freezing a shared coefficient may have replaced this operand.
+    auto hardSwish = ONNXHardSwishOp::create(
+        rewriter, loc, mul.getType(), mul.getOperand(inputIndex));
+    rewriter.replaceOp(mul, hardSwish.getResult());
+    return success();
+  }
 
   LogicalResult matchAndRewrite(
       ONNXMulOp mulOp, PatternRewriter &rewriter) const final {
@@ -1354,8 +1422,12 @@ struct RecomposeHardSwishFromMulPattern : public OpRewritePattern<ONNXMulOp> {
       x = rhs;
       hardSigmoidOp = hs;
     } else {
-      return rewriter.notifyMatchFailure(mulOp,
-          "Mul operand and HardSigmoid input are not the same SSA value");
+      // Moving the division across the clip changes floating-point rounding.
+      if (!isUnsafeFPMathEnabled() || !hasFloatElementType(mulOp.getResult()))
+        return failure();
+      if (succeeded(matchAndRecomposeScaledClip(mulOp, 0, rewriter)))
+        return success();
+      return matchAndRecomposeScaledClip(mulOp, 1, rewriter);
     }
     FloatAttr alphaAttr = hardSigmoidOp.getAlphaAttr();
     FloatAttr betaAttr = hardSigmoidOp.getBetaAttr();

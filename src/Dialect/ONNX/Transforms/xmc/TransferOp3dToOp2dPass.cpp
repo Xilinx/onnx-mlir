@@ -243,8 +243,8 @@ struct Conv3dToConv2dPattern : public OpRewritePattern<ONNXConvOp> {
     llvm::SmallVector<int64_t, 4> conv2dOutputShape = {
         inShape.N, OC * inShape.D, inShape.H, inShape.W};
 
-    auto conv2dOutputType =
-        RankedTensorType::get(conv2dOutputShape, inputType.getElementType());
+    auto conv2dOutputType = RankedTensorType::get(conv2dOutputShape,
+        cast<RankedTensorType>(convOp.getResult().getType()).getElementType());
 
     // Create Conv2d
     auto conv2dOp = ONNXConvOp::create(rewriter, loc, conv2dOutputType,
@@ -260,8 +260,11 @@ struct Conv3dToConv2dPattern : public OpRewritePattern<ONNXConvOp> {
     // Apply Relu if needed
     Value finalOutput = conv2dOp.getResult();
     if (reluOp) {
-      auto reluOutput = ONNXReluOp::create(
-          rewriter, loc, conv2dOp.getResult().getType(), finalOutput);
+      auto reluOutputType = RankedTensorType::get(conv2dOutputShape,
+          cast<RankedTensorType>(reluOp.getResult().getType())
+              .getElementType());
+      auto reluOutput =
+          ONNXReluOp::create(rewriter, loc, reluOutputType, finalOutput);
       finalOutput = reluOutput.getResult();
     }
 
@@ -402,10 +405,14 @@ Value transformAdd5Dto4D(
   Value a = broadcastOperandTo5D(addOp.getA(), resShape, rewriter, loc);
   Value b = broadcastOperandTo5D(addOp.getB(), resShape, rewriter, loc);
 
-  auto reshape1 =
-      ONNXReshapeOp::create(rewriter, loc, new4dType, a, shapeConst);
-  auto reshape2 =
-      ONNXReshapeOp::create(rewriter, loc, new4dType, b, shapeConst);
+  // A quantized operand keeps its own scale and zero point.
+  auto reshapeTo4D = [&](Value v) -> Value {
+    auto type = RankedTensorType::get(
+        new4dShape, cast<RankedTensorType>(v.getType()).getElementType());
+    return ONNXReshapeOp::create(rewriter, loc, type, v, shapeConst);
+  };
+  Value reshape1 = reshapeTo4D(a);
+  Value reshape2 = reshapeTo4D(b);
   return ONNXAddOp::create(rewriter, loc, new4dType, reshape1, reshape2);
 }
 
@@ -471,7 +478,10 @@ struct Eltwise3dReluToEltwise2dPattern : public OpRewritePattern<ONNXReluOp> {
     auto add4d = transformAdd5Dto4D(addOp, rewriter, loc);
 
     // Create ReLU on 4D
-    auto relu4d = ONNXReluOp::create(rewriter, loc, add4d.getType(), add4d);
+    auto relu4dType = RankedTensorType::get(
+        cast<RankedTensorType>(add4d.getType()).getShape(),
+        cast<RankedTensorType>(reluOp.getResult().getType()).getElementType());
+    auto relu4d = ONNXReluOp::create(rewriter, loc, relu4dType, add4d);
 
     // Reshape back to 5D
     Shape5D shape(addOutputType.getShape());

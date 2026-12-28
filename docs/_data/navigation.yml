@@ -56,6 +56,8 @@ toc:
         url:  InitializerSources.html
       - page: Tensor Names
         url:  ResultNames.html
+      - page: Integer Range Inference
+        url:  IntegerRangeInference.html
       - page: Add an Accelerator
         url:  AddCustomAccelerators.html
   - title: Tools

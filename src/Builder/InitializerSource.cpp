@@ -147,6 +147,14 @@ bool collectStructuralInitializerSources(Value value,
     knownConstant[value] = true;
     return true;
   }
+  // A statically shaped operand determines Shape without reading its values.
+  if (auto shape = dyn_cast<ONNXShapeOp>(op)) {
+    auto dataType = dyn_cast<RankedTensorType>(shape.getData().getType());
+    if (dataType && dataType.hasStaticShape()) {
+      knownConstant[value] = true;
+      return true;
+    }
+  }
   if (!canBeInStructuralConstantExpression(op))
     return false;
   for (Value operand : op->getOperands())
@@ -601,9 +609,14 @@ FailureOr<ONNXConstantOp> materializeInitializerSource(
   auto value = loadInitializerSource(op, cache);
   if (failed(value))
     return failure();
+  return materializeLoadedInitializerSource(op, rewriter, *value);
+}
+
+ONNXConstantOp materializeLoadedInitializerSource(
+    ONNXInitializerSourceOp op, RewriterBase &rewriter, ElementsAttr contents) {
   OpBuilder::InsertionGuard guard(rewriter);
   rewriter.setInsertionPoint(op);
-  Value constantValue = OnnxBuilder(rewriter, op.getLoc()).constant(*value);
+  Value constantValue = OnnxBuilder(rewriter, op.getLoc()).constant(contents);
   auto constant = cast<ONNXConstantOp>(constantValue.getDefiningOp());
   for (auto attr : op->getDiscardableAttrs())
     constant->setAttr(attr.getName(), attr.getValue());

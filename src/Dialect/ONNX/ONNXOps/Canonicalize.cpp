@@ -6889,6 +6889,8 @@ void onnx_mlir::configureUnsafeOptimizations(
   enableApproximateLpPool = enableLpPool;
 }
 
+bool onnx_mlir::isUnsafeFPMathEnabled() { return enableUnsafeFPMath; }
+
 bool onnx_mlir::isApproximateLpPoolDecompositionEnabled() {
   return enableApproximateLpPool;
 }
