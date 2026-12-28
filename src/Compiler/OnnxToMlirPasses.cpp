@@ -88,7 +88,9 @@ void addONNXToMLIRPasses(mlir::PassManager &pm, bool targetCPU,
         .enableReduceL2Recompositions =
             opts.hybrid.enableReduceL2Recompositions,
         .enableReluHardSigmoidRecomposition =
-            opts.enableReluHardSigmoidRecomposition};
+            opts.enableReluHardSigmoidRecomposition,
+        .enableInitializerBackedHardSwish =
+            opts.hybrid.enableInitializerBackedHardSwish};
     pm.addNestedPass<func::FuncOp>(
         onnx_mlir::createRecomposeONNXToONNXPass(recomposeOpts));
   }
@@ -143,7 +145,8 @@ void addONNXToMLIRPasses(mlir::PassManager &pm, bool targetCPU,
           opts.onnxOpTransformThreshold, opts.onnxOpTransformReport, targetCPU,
           opts.enableSimdDataLayout && !opts.disableSimdOption,
           opts.enableConvOptPass, opts.hybrid.recomposition,
-          opts.enableReluHardSigmoidRecomposition));
+          opts.enableReluHardSigmoidRecomposition,
+          opts.hybrid.enableInitializerBackedHardSwish));
     } else {
       // Statically add extra passes
       for (int i = 0; i < opts.repeatOnnxTransform; i++) {

@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 
 // RUN: %python -c "import pathlib,struct,sys; p=pathlib.Path(sys.argv[2]); p.write_bytes(struct.pack('<4f',3,0,6,5)); print(pathlib.Path(sys.argv[1]).read_text().replace('@DATA@',p.resolve().as_posix()))" %s %t.bin > %t.mlir
-// RUN: onnx-mlir-opt --recompose-onnx %t.mlir | FileCheck %s
+// RUN: onnx-mlir-opt --recompose-onnx %t.mlir | FileCheck %s --check-prefixes=CHECK,EAGER
 // RUN: onnx-mlir-opt --unsafe-fp-math-optimizations=false --recompose-onnx %t.mlir | FileCheck %s --check-prefix=STRICT
+// RUN: onnx-mlir-opt --recompose-onnx="enable-initializer-backed-hardswish=false" %t.mlir | FileCheck %s --check-prefixes=STRICT,EAGER
 
 func.func @hardswish_with_initializer_coefficients(%x: tensor<8xf32>) -> tensor<8xf32> {
   %three = "onnx.InitializerSource"() {kind = "external_data", name = "three", length = 4 : i64, offset = 0 : i64, path = "@DATA@", scope = []} : () -> tensor<f32>
@@ -22,7 +23,7 @@ func.func @hardswish_with_initializer_coefficients(%x: tensor<8xf32>) -> tensor<
 // CHECK: return %[[RESULT]]
 
 // STRICT-LABEL: func.func @hardswish_with_initializer_coefficients
-// STRICT: "onnx.InitializerSource"
+// STRICT-COUNT-3: "onnx.InitializerSource"
 // STRICT: "onnx.Div"
 // STRICT: "onnx.Mul"
 // STRICT-NEXT: return
@@ -78,3 +79,13 @@ func.func @clip_with_different_divisor(%x: tensor<8xf32>) -> tensor<8xf32> {
 // CHECK: "onnx.Div"
 // CHECK: "onnx.Mul"
 // CHECK-NOT: "onnx.HardSwish"
+
+func.func @hardswish_with_hardsigmoid(%x: tensor<8xf32>) -> tensor<8xf32> {
+  %sigmoid = "onnx.HardSigmoid"(%x) {alpha = 0.16666667 : f32, beta = 0.5 : f32} : (tensor<8xf32>) -> tensor<8xf32>
+  %result = "onnx.Mul"(%x, %sigmoid) : (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>
+  return %result : tensor<8xf32>
+}
+
+// EAGER-LABEL: func.func @hardswish_with_hardsigmoid
+// EAGER: %[[RESULT:.*]] = "onnx.HardSwish"(%arg0)
+// EAGER: return %[[RESULT]]

@@ -223,7 +223,10 @@ def ONNXRecomposePatternOptions {
     Option<"enableReluHardSigmoidRecomposition", "enable-relu-hardsigmoid-recomposition",
            "bool", /*default=*/"true",
            "Recompose Relu with a quantization-implied upper clamp into HardSigmoid. "
-           "Does not affect explicit Min or Clip patterns.">
+           "Does not affect explicit Min or Clip patterns.">,
+    Option<"enableInitializerBackedHardSwish", "enable-initializer-backed-hardswish",
+           "bool", /*default=*/"true",
+           "Allow HardSwish recomposition to load and freeze initializer coefficients.">
   ];
 }
 

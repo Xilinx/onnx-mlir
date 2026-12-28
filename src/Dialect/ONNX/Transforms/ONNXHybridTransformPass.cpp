@@ -154,7 +154,8 @@ struct ONNXHybridTransformPass
           enableRotaryEmbeddingRecompose,
           enableReduceL2Recompositions &&
               !(decomposition && enableReduceL2Decompose),
-          enableDepthToSpaceDecompose, enableReluHardSigmoidRecomposition);
+          enableDepthToSpaceDecompose, enableReluHardSigmoidRecomposition,
+          enableInitializerBackedHardSwish);
     }
 
     patterns = FrozenRewritePatternSet(std::move(cumulativePatterns));
