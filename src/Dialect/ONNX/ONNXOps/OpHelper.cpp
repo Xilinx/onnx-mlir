@@ -38,6 +38,7 @@
 #include "src/Dialect/ONNX/ONNXLayoutHelper.hpp"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
+#include "src/Dialect/ONNX/ONNXOps/ShapeHelper.hpp"
 #include "src/Dialect/ONNX/TensorName.hpp"
 #include "src/Support/TypeUtilities.hpp"
 
@@ -454,6 +455,29 @@ FailureOr<ConvGeometry> getConvGeometry(ONNXConvOp convOp) {
     geometry.pads[i] = padBegin;
     geometry.pads[spatialRank + i] = sumOfPad - padBegin;
   }
+  return geometry;
+}
+
+FailureOr<ConvTransposeGeometry> getConvTransposeGeometry(
+    ONNXConvTransposeOp convOp) {
+  if (!hasShapeAndRank(convOp.getX()) || !hasShapeAndRank(convOp.getW()))
+    return failure();
+
+  ONNXConvTransposeOpShapeHelper shapeHelper(convOp, {});
+  if (failed(shapeHelper.computeShape()) ||
+      !IndexExpr::isLiteral(shapeHelper.kernelShape) ||
+      !IndexExpr::isLiteral(shapeHelper.pads))
+    return failure();
+
+  ConvTransposeGeometry geometry;
+  IndexExpr::getLiteral(shapeHelper.kernelShape, geometry.kernelShape);
+  IndexExpr::getLiteral(shapeHelper.pads, geometry.pads);
+  geometry.strides.assign(
+      shapeHelper.strides.begin(), shapeHelper.strides.end());
+  geometry.dilations.assign(
+      shapeHelper.dilations.begin(), shapeHelper.dilations.end());
+  geometry.outputPadding.assign(
+      shapeHelper.outputPadding.begin(), shapeHelper.outputPadding.end());
   return geometry;
 }
 
