@@ -51,7 +51,8 @@ std::unique_ptr<mlir::Pass> createONNXOpTransformPass();
 std::unique_ptr<mlir::Pass> createONNXOpTransformPass(int threshold,
     bool report, bool targetCPU, bool enableSimdDataLayoutOpt,
     bool enableConvOptPass, bool enableRecomposeOptPass,
-    bool enableReluHardSigmoidRecomposition = true);
+    bool enableReluHardSigmoidRecomposition = true,
+    bool enableInitializerBackedHardSwish = true);
 
 std::unique_ptr<mlir::Pass> createConvOptONNXToONNXPass(
     bool enableSimdDataLayoutOpt = false);

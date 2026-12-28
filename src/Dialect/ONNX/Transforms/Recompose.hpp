@@ -47,7 +47,8 @@ void getRecomposeONNXToONNXPatterns(mlir::RewritePatternSet &patterns,
     bool enableRotaryEmbeddingRecompose = false,
     bool enableReduceL2Recompositions = false,
     bool enableDepthToSpaceDecompose = false,
-    bool enableReluHardSigmoidRecomposition = true);
+    bool enableReluHardSigmoidRecomposition = true,
+    bool enableInitializerBackedHardSwish = true);
 
 } // namespace onnx_mlir
 #endif

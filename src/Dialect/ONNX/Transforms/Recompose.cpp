@@ -1332,7 +1332,13 @@ struct RecomposeHardSigmoidFromClipMulPattern
 
 /// Recomposes either HardSigmoid or its shifted Clip and Div expansion.
 struct RecomposeHardSwishFromMulPattern : public OpRewritePattern<ONNXMulOp> {
-  using OpRewritePattern<ONNXMulOp>::OpRewritePattern;
+  RecomposeHardSwishFromMulPattern(
+      MLIRContext *context, bool enableInitializerBackedHardSwish)
+      : OpRewritePattern(context),
+        enableInitializerBackedHardSwish(enableInitializerBackedHardSwish) {}
+
+private:
+  bool enableInitializerBackedHardSwish;
 
   using Coefficients = llvm::SmallMapVector<Operation *, ElementsAttr, 4>;
 
@@ -1388,9 +1394,15 @@ struct RecomposeHardSwishFromMulPattern : public OpRewritePattern<ONNXMulOp> {
       return failure();
 
     // Freeze the coefficients only after proving the complete match.
-    for (auto [source, contents] : loaded)
+    for (auto [source, contents] : loaded) {
+      auto initializer = cast<ONNXInitializerSourceOp>(source);
+      initializer.emitRemark() << "Initializer '" << initializer.getName()
+                               << "' was compiled as a constant by HardSwish "
+                                  "recomposition. Updating its value requires "
+                                  "a full recompilation.";
       onnx_mlir::materializeLoadedInitializerSource(
-          cast<ONNXInitializerSourceOp>(source), rewriter, contents);
+          initializer, rewriter, contents);
+    }
     auto loc = mlir::FusedLoc::get(rewriter.getContext(),
         {mul.getLoc(), div.getLoc(), clip.getLoc(), add.getLoc()});
     // Freezing a shared coefficient may have replaced this operand.
@@ -1423,7 +1435,8 @@ struct RecomposeHardSwishFromMulPattern : public OpRewritePattern<ONNXMulOp> {
       hardSigmoidOp = hs;
     } else {
       // Moving the division across the clip changes floating-point rounding.
-      if (!isUnsafeFPMathEnabled() || !hasFloatElementType(mulOp.getResult()))
+      if (!enableInitializerBackedHardSwish || !isUnsafeFPMathEnabled() ||
+          !hasFloatElementType(mulOp.getResult()))
         return failure();
       if (succeeded(matchAndRecomposeScaledClip(mulOp, 0, rewriter)))
         return success();
@@ -2919,7 +2932,8 @@ void RecomposeONNXToONNXPass::runOnOperation() {
   RewritePatternSet patterns(context);
   onnx_mlir::getRecomposeONNXToONNXPatterns(patterns,
       enableRotaryEmbeddingRecompose, enableReduceL2Recompositions,
-      enableDepthToSpaceDecompose, enableReluHardSigmoidRecomposition);
+      enableDepthToSpaceDecompose, enableReluHardSigmoidRecomposition,
+      enableInitializerBackedHardSwish);
 
   if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
           function, std::move(patterns))))
@@ -2931,10 +2945,12 @@ void RecomposeONNXToONNXPass::runOnOperation() {
 void onnx_mlir::getRecomposeONNXToONNXPatterns(
     mlir::RewritePatternSet &patterns, bool enableRotaryEmbeddingRecompose,
     bool enableReduceL2Recompositions, bool enableDepthToSpaceDecompose,
-    bool enableReluHardSigmoidRecomposition) {
+    bool enableReluHardSigmoidRecomposition,
+    bool enableInitializerBackedHardSwish) {
   MLIRContext *context = patterns.getContext();
   patterns.insert<RecomposeTfHalfPixelForNnResize>(context);
-  patterns.insert<RecomposeHardSwishFromMulPattern>(context);
+  patterns.insert<RecomposeHardSwishFromMulPattern>(
+      context, enableInitializerBackedHardSwish);
   patterns.insert<RecomposeMishFromMulPattern>(context);
   patterns.insert<RecomposeHardSigmoidFromMulClipPattern>(context);
   patterns.insert<RecomposeHardSigmoidFromReluPattern>(

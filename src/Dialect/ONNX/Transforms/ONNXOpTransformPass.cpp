@@ -11,6 +11,9 @@
 // This file implements a combined pass that dynamically invoke several
 // transformation on ONNX ops.
 //
+// Modifications (c) Copyright 2026 Advanced Micro Devices, Inc. or its
+// affiliates
+//
 //===----------------------------------------------------------------------===//
 
 #include "mlir/IR/OperationSupport.h"
@@ -61,13 +64,20 @@ struct ONNXOpTransformPass : public mlir::PassWrapper<ONNXOpTransformPass,
           "into HardSigmoid. Does not affect explicit Min or Clip patterns."),
       llvm::cl::init(true)};
 
+  Option<bool> enableInitializerBackedHardSwish{*this,
+      "enable-initializer-backed-hardswish",
+      llvm::cl::desc("Allow HardSwish recomposition to load and freeze "
+                     "initializer coefficients."),
+      llvm::cl::init(true)};
+
   ONNXOpTransformPass() = default;
   ONNXOpTransformPass(const ONNXOpTransformPass &pass)
       : mlir::PassWrapper<ONNXOpTransformPass,
             OperationPass<mlir::ModuleOp>>() {}
   ONNXOpTransformPass(int threshold, bool report, bool targetCPU,
       bool enableSimdDataLayoutOpt, bool enableConvOptPass,
-      bool enableRecomposeOptPass, bool enableReluHardSigmoidRecomposition) {
+      bool enableRecomposeOptPass, bool enableReluHardSigmoidRecomposition,
+      bool enableInitializerBackedHardSwish) {
     this->onnxOpTransformThreshold = threshold;
     this->onnxOpTransformReport = report;
     this->onnxOpTransformTargetCPU = targetCPU;
@@ -76,6 +86,7 @@ struct ONNXOpTransformPass : public mlir::PassWrapper<ONNXOpTransformPass,
     this->enableRecomposeOptPass = enableRecomposeOptPass;
     this->enableReluHardSigmoidRecomposition =
         enableReluHardSigmoidRecomposition;
+    this->enableInitializerBackedHardSwish = enableInitializerBackedHardSwish;
   }
 
   void runOnOperation() final;
@@ -97,7 +108,9 @@ void ONNXOpTransformPass::runOnOperation() {
       dynamicPM.addNestedPass<func::FuncOp>(
           onnx_mlir::createRecomposeONNXToONNXPass(
               {.enableReluHardSigmoidRecomposition =
-                      enableReluHardSigmoidRecomposition}));
+                      enableReluHardSigmoidRecomposition,
+                  .enableInitializerBackedHardSwish =
+                      enableInitializerBackedHardSwish}));
     dynamicPM.addNestedPass<func::FuncOp>(
         onnx_mlir::createShapeInferencePass());
     dynamicPM.addPass(onnx_mlir::createCanonicalizerPassWithResultNames());
@@ -144,8 +157,9 @@ std::unique_ptr<mlir::Pass> onnx_mlir::createONNXOpTransformPass() {
 std::unique_ptr<mlir::Pass> onnx_mlir::createONNXOpTransformPass(int threshold,
     bool report, bool targetCPU, bool enableSimdDataLayoutOpt,
     bool enableConvOptPass, bool enableRecomposeOptPass,
-    bool enableReluHardSigmoidRecomposition) {
+    bool enableReluHardSigmoidRecomposition,
+    bool enableInitializerBackedHardSwish) {
   return std::make_unique<ONNXOpTransformPass>(threshold, report, targetCPU,
       enableSimdDataLayoutOpt, enableConvOptPass, enableRecomposeOptPass,
-      enableReluHardSigmoidRecomposition);
+      enableReluHardSigmoidRecomposition, enableInitializerBackedHardSwish);
 }
