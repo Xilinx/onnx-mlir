@@ -102,5 +102,40 @@ queries, optional operands, tensor constants, arithmetic overflow,
 multi-result operations, reductions, and propagation through the MLIR
 dataflow solver.
 
+## Forward dataflow driver (`ForwardIntRangeAnalysis`)
+
+[ForwardIntRangeAnalysis](../src/Dialect/ONNX/ForwardIntRangeAnalysis.hpp)
+wraps MLIR's `SparseForwardDataFlowAnalysis` on plain
+`ForwardIntRangeLattice` (`Lattice<IntegerValueRange>`) states at each value's
+element bitwidth. Use `runForwardIntRangeAnalysis(root, options)` to run a
+local `DataFlowSolver` (with `DeadCodeAnalysis` loaded automatically) and
+`lookupForwardIntRange(solver, value)` to read inferred ranges.
+
+Compared with upstream `mlir::dataflow::IntegerRangeAnalysis`:
+
+- Plain `Lattice<IntegerValueRange>` avoids `IntegerValueRangeLattice::onUpdate`
+  synthesizing `SplatElementsAttr` constants, which asserts static shapes and
+  crashes on singleton bounds of dynamically shaped ONNX tensors.
+- `options.lazyConstants` (enabled by default) skips `onnx.Constant` operations
+  during traversal and evaluates them lazily on operand demand through
+  `inferConstantIntRange`, optionally sharing a caller-owned
+  `ConstantIntRangeCache` across passes and direct queries.
+- `options.entryRanges` seeds element-width initial bounds on entry states
+  (such as function block arguments), and `options.refinedRanges` intersects
+  externally proven bounds (for example, from `BackwardIntRangeAnalysis`) with
+  forward bounds while preserving forward bounds on contradictory intersections.
+- `options.scopeOp`, `options.scopeBlock`, `options.skipOpsWithRegions`,
+  `options.excludedOps`, and `options.excludeOp` bound which operations are
+  analyzed and assign entry states to excluded or out-of-scope operations.
+- `options.enableQuotientRemainderRefinement` (enabled by default) recognizes
+  non-local `x - (x / c) * c` and `x - c * (x / c)` patterns for nonnegative
+  `x` and positive singleton `c`, including distinct SSA values (such as
+  per-use `onnx.Cast` constants or seeded singleton arguments).
+
+The unit test `TestForwardIntRangeAnalysis` exercises dynamic-shape singleton
+bounds, invalid seed handling, lazy/eager constant caching, scoping and
+exclusions, bidirectional refinement with `BackwardIntRangeAnalysis`, and
+non-local quotient-remainder refinement.
+
 For propagating consumer integer bounds upstream to operands, see
 [Backward integer range inference](BackwardIntegerRangeInference.md).

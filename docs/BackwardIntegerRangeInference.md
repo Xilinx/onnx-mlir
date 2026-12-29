@@ -83,7 +83,8 @@ refinements, and `getRange(value)` to query the result.
   `reachedFixedPoint()`).
 - `seedFromLookup` imports forward ranges for block arguments, operation
   results, and live-in operands used in the block from MLIR's `DataFlowSolver`
-  (`IntegerRangeAnalysis`) so forward and backward facts combine naturally.
+  (`ForwardIntRangeAnalysis` or `IntegerRangeAnalysis`) so forward and
+  backward facts combine naturally.
 
 The unit test `TestBackwardIntRangeAnalysis` exercises block propagation,
 cross-operand scheduling, `Empty` propagation and infeasibility handling,
