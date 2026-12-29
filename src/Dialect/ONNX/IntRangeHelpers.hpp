@@ -12,7 +12,9 @@
 
 #include "mlir/IR/TypeUtilities.h"
 #include "mlir/Interfaces/InferIntRangeInterface.h"
+#include "mlir/Interfaces/Utils/InferIntRangeCommon.h"
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/StringRef.h"
 
 #include <algorithm>
 #include <optional>
@@ -66,6 +68,55 @@ inline std::optional<mlir::ConstantIntRanges> intersectIntRanges(
   // Both non-negative [posLo, posHi] and negative [negLo, negHi] bit patterns
   // survive. Unsigned hull spans posLo..negHi; signed hull spans negLo..posHi.
   return ConstantIntRanges{posLo, negHi, negLo, posHi};
+}
+
+/// Fixed-width addition of two ranges. Constants fold exactly, even when the
+/// sum wraps in both signed and unsigned arithmetic.
+inline mlir::ConstantIntRanges addRanges(
+    const mlir::ConstantIntRanges &lhs, const mlir::ConstantIntRanges &rhs) {
+  auto lhsCst = lhs.getConstantValue(), rhsCst = rhs.getConstantValue();
+  if (lhsCst && rhsCst)
+    return mlir::ConstantIntRanges::constant(*lhsCst + *rhsCst);
+  return mlir::intrange::inferAdd({lhs, rhs});
+}
+
+/// Fixed-width subtraction of two ranges. Constants fold exactly, even when
+/// the difference wraps in both signed and unsigned arithmetic.
+inline mlir::ConstantIntRanges subRanges(
+    const mlir::ConstantIntRanges &lhs, const mlir::ConstantIntRanges &rhs) {
+  auto lhsCst = lhs.getConstantValue(), rhsCst = rhs.getConstantValue();
+  if (lhsCst && rhsCst)
+    return mlir::ConstantIntRanges::constant(*lhsCst - *rhsCst);
+  return mlir::intrange::inferSub({lhs, rhs});
+}
+
+/// Zero- or sign-extend an integer range to `destWidth`.
+inline mlir::ConstantIntRanges extendRange(
+    const mlir::ConstantIntRanges &range, unsigned destWidth, bool isUnsigned) {
+  return isUnsigned ? mlir::intrange::extUIRange(range, destWidth)
+                    : mlir::intrange::extSIRange(range, destWidth);
+}
+
+/// ONNX Clip forward range semantics: `min(max(input, minRange), maxRange)`.
+inline mlir::ConstantIntRanges clipRanges(mlir::ConstantIntRanges input,
+    const std::optional<mlir::ConstantIntRanges> &minRange,
+    const std::optional<mlir::ConstantIntRanges> &maxRange, bool isUnsigned) {
+  if (minRange) {
+    const mlir::ConstantIntRanges args[] = {input, *minRange};
+    input = isUnsigned ? mlir::intrange::inferMaxU(args)
+                       : mlir::intrange::inferMaxS(args);
+  }
+  if (maxRange) {
+    const mlir::ConstantIntRanges args[] = {input, *maxRange};
+    input = isUnsigned ? mlir::intrange::inferMinU(args)
+                       : mlir::intrange::inferMinS(args);
+  }
+  return input;
+}
+
+inline bool isSupportedPadMode(llvm::StringRef mode) {
+  return mode == "constant" || mode == "reflect" || mode == "edge" ||
+         mode == "wrap";
 }
 
 inline bool isUnsignedIntType(mlir::Type type) {

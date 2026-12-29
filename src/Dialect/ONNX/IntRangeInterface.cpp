@@ -167,9 +167,9 @@ struct ArithmeticModel : IntRangeModel<ArithmeticModel<OpTy>, OpTy> {
       return IntegerValueRange();
     const Range args[] = {lhs.getValue(), rhs.getValue()};
     if constexpr (std::is_same_v<OpTy, ONNXAddOp>)
-      return intrange::inferAdd(args);
+      return intrange_detail::addRanges(args[0], args[1]);
     if constexpr (std::is_same_v<OpTy, ONNXSubOp>) {
-      Range subRange = intrange::inferSub(args);
+      Range subRange = intrange_detail::subRanges(args[0], args[1]);
       if (auto range = quotientRemainderRange(cast<ONNXSubOp>(op), args[0])) {
         Range narrowed = range->intersection(subRange);
         if (narrowed.umin().ule(narrowed.umax()) &&
@@ -314,41 +314,39 @@ struct CastModel : IntRangeModel<CastModel, ONNXCastOp> {
     if (width < source.getWidth())
       return intrange::truncRange(input.getValue(), width);
     if (width > source.getWidth())
-      return isUnsigned(op->getOperand(0))
-                 ? intrange::extUIRange(input.getValue(), width)
-                 : intrange::extSIRange(input.getValue(), width);
+      return intrange_detail::extendRange(
+          input.getValue(), width, isUnsigned(op->getOperand(0)));
     return input;
   }
 };
 
 struct ClipModel : IntRangeModel<ClipModel, ONNXClipOp> {
   static IntegerValueRange infer(Operation *op, Value result, Ranges ranges) {
-    auto range = operandRange(op, ranges, 0);
-    if (range.isUninitialized())
+    auto input = operandRange(op, ranges, 0);
+    if (input.isUninitialized())
       return IntegerValueRange();
-    for (unsigned i = 1; i <= 2; ++i) {
-      if (isNoneValue(op->getOperand(i)))
-        continue;
-      auto limit = operandRange(op, ranges, i);
+    std::optional<Range> minRange, maxRange;
+    if (!isNoneValue(op->getOperand(1))) {
+      auto limit = operandRange(op, ranges, 1);
       if (limit.isUninitialized())
         return IntegerValueRange();
-      const Range args[] = {range.getValue(), limit.getValue()};
-      if (i == 1)
-        range = isUnsigned(result) ? intrange::inferMaxU(args)
-                                   : intrange::inferMaxS(args);
-      else
-        range = isUnsigned(result) ? intrange::inferMinU(args)
-                                   : intrange::inferMinS(args);
+      minRange = limit.getValue();
     }
-    return range;
+    if (!isNoneValue(op->getOperand(2))) {
+      auto limit = operandRange(op, ranges, 2);
+      if (limit.isUninitialized())
+        return IntegerValueRange();
+      maxRange = limit.getValue();
+    }
+    return intrange_detail::clipRanges(
+        input.getValue(), minRange, maxRange, isUnsigned(result));
   }
 };
 
 struct PadModel : IntRangeModel<PadModel, ONNXPadOp> {
   static IntegerValueRange infer(Operation *op, Value result, Ranges ranges) {
     StringRef mode = cast<ONNXPadOp>(op).getMode();
-    if (mode != "constant" && mode != "reflect" && mode != "edge" &&
-        mode != "wrap")
+    if (!intrange_detail::isSupportedPadMode(mode))
       return IntegerValueRange::getMaxRange(result);
     auto input = operandRange(op, ranges, 0);
     if (input.isUninitialized())

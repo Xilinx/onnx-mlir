@@ -215,9 +215,7 @@ struct BackwardConcatModel
 struct BackwardPadModel : BackwardIntRangeModel<BackwardPadModel, ONNXPadOp> {
   static void infer(ONNXPadOp op, Ranges resultRanges, Ranges,
       RefineIntRangeFn refineOperandRange) {
-    StringRef mode = op.getMode();
-    if (mode != "constant" && mode != "reflect" && mode != "edge" &&
-        mode != "wrap")
+    if (!intrange_detail::isSupportedPadMode(op.getMode()))
       return;
     if (!sameIntElementType(op.getData(), op.getOutput()))
       return;
@@ -281,41 +279,20 @@ struct BackwardAdditiveModel
         refineOperandRange(1, std::nullopt);
       return;
     }
-    auto yRange = knownRange(res, resultRanges, 0);
-    if (!yRange)
+    auto y = knownRange(res, resultRanges, 0);
+    if (!y)
       return;
 
-    if (broadcastOutputCoversOperand(lhs, res)) {
-      if (auto bRange = knownOrConstantOperandRange(op, operandRanges, 1)) {
-        const Range args[] = {*yRange, *bRange};
-        auto yCst = yRange->getConstantValue();
-        auto bCst = bRange->getConstantValue();
-        Range candidate =
-            (yCst && bCst)
-                ? Range::constant(std::is_same_v<OpTy, ONNXAddOp>
-                                      ? (*yCst - *bCst)
-                                      : (*yCst + *bCst))
-                : (std::is_same_v<OpTy, ONNXAddOp> ? intrange::inferSub(args)
-                                                   : intrange::inferAdd(args));
-        refineOperandRange(0, candidate);
-      }
-    }
+    constexpr bool isAdd = std::is_same_v<OpTy, ONNXAddOp>;
+    if (broadcastOutputCoversOperand(lhs, res))
+      if (auto b = knownOrConstantOperandRange(op, operandRanges, 1))
+        refineOperandRange(0, isAdd ? intrange_detail::subRanges(*y, *b)
+                                    : intrange_detail::addRanges(*y, *b));
 
-    if (broadcastOutputCoversOperand(rhs, res)) {
-      if (auto aRange = knownOrConstantOperandRange(op, operandRanges, 0)) {
-        auto yCst = yRange->getConstantValue();
-        auto aCst = aRange->getConstantValue();
-        if constexpr (std::is_same_v<OpTy, ONNXAddOp>) {
-          const Range args[] = {*yRange, *aRange};
-          refineOperandRange(1, (yCst && aCst) ? Range::constant(*yCst - *aCst)
-                                               : intrange::inferSub(args));
-        } else {
-          const Range args[] = {*aRange, *yRange};
-          refineOperandRange(1, (yCst && aCst) ? Range::constant(*aCst - *yCst)
-                                               : intrange::inferSub(args));
-        }
-      }
-    }
+    if (broadcastOutputCoversOperand(rhs, res))
+      if (auto a = knownOrConstantOperandRange(op, operandRanges, 0))
+        refineOperandRange(1, isAdd ? intrange_detail::subRanges(*y, *a)
+                                    : intrange_detail::subRanges(*a, *y));
   }
 };
 
@@ -601,16 +578,12 @@ struct BackwardNegModel : BackwardIntRangeModel<BackwardNegModel, ONNXNegOp> {
       refineOperandRange(0, std::nullopt);
       return;
     }
-    auto yRange = knownRange(op.getY(), resultRanges, 0);
-    if (!yRange)
+    auto y = knownRange(op.getY(), resultRanges, 0);
+    if (!y)
       return;
-    if (auto yCst = yRange->getConstantValue()) {
-      refineOperandRange(0, Range::constant(-*yCst));
-      return;
-    }
     unsigned width = Range::getStorageBitwidth(op.getX().getType());
-    const Range args[] = {Range::constant(APInt::getZero(width)), *yRange};
-    refineOperandRange(0, intrange::inferSub(args));
+    refineOperandRange(0,
+        intrange_detail::subRanges(Range::constant(APInt::getZero(width)), *y));
   }
 };
 
@@ -722,23 +695,15 @@ struct BackwardCastModel
     // Widening cast is injective: intersect yRange with the image of srcType in
     // dstW, then truncate the surviving bounds back to srcW.
     if (srcW < dstW) {
-      Range image =
-          srcUnsigned
-              ? Range::fromUnsigned(
-                    APInt::getZero(dstW), APInt::getLowBitsSet(dstW, srcW))
-              : Range::fromSigned(APInt::getSignedMinValue(srcW).sext(dstW),
-                    APInt::getSignedMaxValue(srcW).sext(dstW));
+      Range image = intrange_detail::extendRange(
+          Range::maxRange(srcW), dstW, srcUnsigned);
       auto valid = intrange_detail::intersectIntRanges(*yRange, image);
       if (!valid) {
         refineOperandRange(0, std::nullopt);
         return;
       }
-      Range candidate = srcUnsigned
-                            ? Range::fromUnsigned(valid->umin().trunc(srcW),
-                                  valid->umax().trunc(srcW))
-                            : Range::fromSigned(valid->smin().trunc(srcW),
-                                  valid->smax().trunc(srcW));
-      refineOperandRange(0, candidate);
+      // `*valid` lies inside `image`, so truncation back to `srcW` is exact.
+      refineOperandRange(0, intrange::truncRange(*valid, srcW));
       return;
     }
 
@@ -824,33 +789,22 @@ struct BackwardClipModel
         hasMax ? knownOrConstantOperandRange(op, operandRanges, 2)
                : std::nullopt;
 
-    const APInt &yLo = loOf(*yRange);
-    const APInt &yHi = hiOf(*yRange);
-
-    // ONNX Clip semantics: y = min(max(x, min), max).
-    // Therefore y <= max always holds when `max` is present.
-    if (maxRange && gt(yLo, hiOf(*maxRange))) {
+    // ONNX Clip semantics: y = min(max(x, min), max). Check whether `yRange`
+    // overlaps the forward image of an unconstrained input. A present but
+    // unknown limit becomes `full` (not absent) so an unknown `max` still
+    // accounts for the `min > max` case pulling outputs below `min`.
+    Range full = Range::maxRange(width);
+    Range image = intrange_detail::clipRanges(full,
+        hasMin ? std::optional(minRange.value_or(full)) : std::nullopt,
+        hasMax ? std::optional(maxRange.value_or(full)) : std::nullopt,
+        unsignedType);
+    if (!intrange_detail::intersectIntRanges(*yRange, image)) {
       refineOperandRange(0, std::nullopt);
       return;
     }
-    // When `min` is present, y >= min (if `max` is absent) or
-    // y >= min(min, max) (if both bounds are present, including min > max).
-    if (minRange) {
-      if (!hasMax) {
-        if (lt(yHi, loOf(*minRange))) {
-          refineOperandRange(0, std::nullopt);
-          return;
-        }
-      } else if (maxRange) {
-        const APInt &effLo = lt(loOf(*minRange), loOf(*maxRange))
-                                 ? loOf(*minRange)
-                                 : loOf(*maxRange);
-        if (lt(yHi, effLo)) {
-          refineOperandRange(0, std::nullopt);
-          return;
-        }
-      }
-    }
+
+    const APInt &yLo = loOf(*yRange);
+    const APInt &yHi = hiOf(*yRange);
 
     APInt xLo = unsignedType ? APInt::getMinValue(width)
                              : APInt::getSignedMinValue(width);
