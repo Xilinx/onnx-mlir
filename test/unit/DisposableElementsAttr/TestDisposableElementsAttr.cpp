@@ -253,6 +253,24 @@ public:
     assert(t.getValues<uint8_t>()[28] == 14);
     assert(t.getValues<uint8_t>()[29] == 29);
 
+    auto splat =
+        DenseElementsAttr::get(type, builder.getIntegerAttr(getUInt(8), 7));
+    auto transposedType = RankedTensorType::get({3, 5, 2}, getUInt(8));
+    for (ElementsAttr input : {ElementsAttr(splat),
+             ElementsAttr(elmsBuilder.toDisposableElementsAttr(splat))}) {
+      auto transposed = elmsBuilder.transpose(input, {1, 2, 0});
+      if (mlir::isa<DisposableElementsAttr>(input)) {
+        assert(mlir::isa<DisposableElementsAttr>(transposed));
+      } else {
+        assert(mlir::isa<DenseElementsAttr>(transposed));
+      }
+      auto dense = ElementsAttrBuilder::toDenseElementsAttr(transposed);
+      assert(dense.getType() == transposedType);
+      assert(dense.isSplat());
+      assert(dense.getSplatValue<uint8_t>() == 7);
+      assert(elmsBuilder.transpose(input, {0, 1, 2}) == input);
+    }
+
     return 0;
   }
 

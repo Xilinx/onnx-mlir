@@ -805,11 +805,15 @@ ElementsAttr ElementsAttrBuilder::transpose(
   if (isIdentityPermutation(perm))
     return elms;
 
-  ElementsProperties props = getElementsProperties(elms);
-
   ShapedType type = elms.getShapedType();
   auto transposedShape = transposeDims(type.getShape(), perm);
   ShapedType transposedType = type.clone(transposedShape);
+  // Every element of a splat is identical, so only its type changes.
+  if (auto dense = mlir::dyn_cast<DenseElementsAttr>(elms))
+    if (dense.isSplat())
+      return dense.reshape(transposedType);
+
+  ElementsProperties props = getElementsProperties(elms);
   auto transposedStrides = transposeDims(props.strides, perm);
   return create(transposedType, props.bufferBType, transposedStrides,
       props.buffer, props.transformer);
