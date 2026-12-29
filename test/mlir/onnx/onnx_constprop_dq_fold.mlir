@@ -372,3 +372,22 @@ func.func @fold_weight_and_bias_into_matmul_add(%act: tensor<2x2xf32>) -> tensor
 
 // DISABLED-LABEL: @fold_weight_and_bias_into_matmul_add
 // DISABLED: onnx.DequantizeLinear
+
+// -----
+
+// A per-tensor result stays lazy but is rounded to f32 before later folds:
+// 3 * 0.1 rounds to the f32 0.3, so subtracting it gives exactly 0 (in f64,
+// 3 * 0.1f - 0.3f would be about -7.45e-9).
+func.func @fold_dq_per_tensor_rounds_to_f32() -> tensor<2xf32> {
+  %x = onnx.Constant dense<[3, 0]> : tensor<2xui8>
+  %scale = onnx.Constant dense<1.000000e-01> : tensor<f32>
+  %zp = onnx.Constant dense<0> : tensor<ui8>
+  %c = onnx.Constant dense<[3.000000e-01, 0.000000e+00]> : tensor<2xf32>
+  %dq = "onnx.DequantizeLinear"(%x, %scale, %zp) {axis = 1 : si64, block_size = 0 : si64} : (tensor<2xui8>, tensor<f32>, tensor<ui8>) -> tensor<2xf32>
+  %sub = "onnx.Sub"(%dq, %c) : (tensor<2xf32>, tensor<2xf32>) -> tensor<2xf32>
+  return %sub : tensor<2xf32>
+}
+
+// CHECK-LABEL: @fold_dq_per_tensor_rounds_to_f32
+// CHECK-NOT: onnx.DequantizeLinear
+// CHECK: onnx.Constant dense<0.000000e+00> : tensor<2xf32>
