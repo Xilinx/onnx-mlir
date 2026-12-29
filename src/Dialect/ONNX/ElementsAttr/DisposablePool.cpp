@@ -6,6 +6,9 @@
 //
 // DisposablePool manages instances of DisposableElementsAttr.
 //
+// Modifications (c) Copyright 2026 Advanced Micro Devices, Inc. or its
+// affiliates
+//
 //===----------------------------------------------------------------------===//
 
 #include "src/Dialect/ONNX/ElementsAttr/DisposablePool.hpp"
@@ -179,6 +182,11 @@ void DisposablePool::close() {
 
   assert(pool.empty() && "pool must be scrubbed before close");
   active = false;
+}
+
+void DisposablePool::reopen() {
+  const std::lock_guard<std::mutex> lock(mutex);
+  active = true;
 }
 
 bool DisposablePool::isActive() const {

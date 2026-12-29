@@ -23,6 +23,9 @@
 // The opsAttrs argument filters the ops and attributes traversal to inspect
 // only the specified op names and attribute names.
 //
+// Modifications (c) Copyright 2026 Advanced Micro Devices, Inc. or its
+// affiliates
+//
 //===----------------------------------------------------------------------===//
 
 #ifndef ONNX_MLIR_DISPOSABLE_POOL_H
@@ -87,10 +90,15 @@ public:
       int64_t preservePackedInt4MinElements = -1,
       const PreservePredicate &preserve = nullptr);
 
-  // Can be called when the pool is empty, namely after calling scrub(), to
-  // ensure that no more DisposableElementsAttr instances are created, i.e.
-  // will cause all future calls to insert() to fail.
+  // Close the pool when it is empty, typically after scrub(). While closed,
+  // createElementsAttr() returns a DenseElementsAttr, rounding floating-point
+  // results to the declared element type. With the pool open, successive
+  // folds can retain intermediate results in double precision.
   void close();
+
+  // Permit a later folding phase to create disposable attributes. Scrub the
+  // pool before passing the IR to a consumer that requires dense attributes.
+  void reopen();
 
   bool isActive() const;
 
