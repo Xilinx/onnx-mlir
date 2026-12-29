@@ -21,6 +21,7 @@ add_onnx_mlir_library(
   BackwardIntRangeAnalysis.cpp
   BackwardIntRangeInterface.cpp
   DialectBuilder.cpp
+  ForwardIntRangeAnalysis.cpp
   IntRangeInterface.cpp
   OnnxElementsAttrBuilder.cpp
   ONNXAttributes.cpp
@@ -154,6 +155,7 @@ add_onnx_mlir_library(
   OMTensorNameInference
   OMONNXElementsAttr
   onnx
+  MLIRAnalysis
   MLIRFuncDialect
   MLIRInferIntRangeInterface
   MLIRInferIntRangeCommon
