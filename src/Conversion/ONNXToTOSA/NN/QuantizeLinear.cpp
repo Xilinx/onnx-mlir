@@ -31,10 +31,10 @@ namespace {
 class ONNXQuantizeLinearOpLoweringToTOSA
     : public OpConversionPattern<ONNXQuantizeLinearOp> {
 public:
-  ONNXQuantizeLinearOpLoweringToTOSA(
-      TypeConverter &typeConverter, MLIRContext *ctx, bool castIsExcluded)
-      : OpConversionPattern(typeConverter, ctx),
-        castIsExcluded(castIsExcluded) {}
+  ONNXQuantizeLinearOpLoweringToTOSA(TypeConverter &typeConverter,
+      MLIRContext *ctx, bool castIsExcluded, bool clipIsExcluded)
+      : OpConversionPattern(typeConverter, ctx), castIsExcluded(castIsExcluded),
+        clipIsExcluded(clipIsExcluded) {}
 
   LogicalResult matchAndRewrite(ONNXQuantizeLinearOp op, OpAdaptor adaptor,
       ConversionPatternRewriter &rewriter) const override {
@@ -155,28 +155,8 @@ public:
     Value addOp = create.onnx.add(scaledResult, castedZp);
 
     Value clampedRes = addOp;
-    if (quantizingToInt) {
-      // If the destination type is an integer, perform saturation.
-      IntegerType resTypeInt =
-          dyn_cast<IntegerType>(resultType.getElementType());
-
-      // Compute the max/min values for the said type from the 64-bit max
-      auto width = resTypeInt.getIntOrFloatBitWidth();
-      APInt maxVal = resTypeInt.isUnsigned() ? APInt::getMaxValue(width)
-                                             : APInt::getSignedMaxValue(width);
-      APInt minVal = resTypeInt.isUnsigned() ? APInt::getZero(width)
-                                             : APInt::getSignedMinValue(width);
-
-      clampedRes = tosa::CreateOpAndInfer<mlir::tosa::ClampOp>(rewriter, loc,
-          addOp.getType(), addOp,
-          rewriter.getIntegerAttr(rewriter.getI64Type(), minVal.sext(64)),
-          rewriter.getIntegerAttr(rewriter.getI64Type(), maxVal.zext(64)),
-          // We ignore floating point values, we're clamping integers.
-          rewriter.getFloatAttr(
-              rewriter.getF32Type(), (float)(minVal.getSExtValue())),
-          rewriter.getFloatAttr(
-              rewriter.getF32Type(), (float)(maxVal.getZExtValue())));
-    }
+    if (auto integerType = dyn_cast<IntegerType>(resultType.getElementType()))
+      clampedRes = saturateIntegerResult(rewriter, loc, addOp, integerType);
 
     // Cast into the result type
     Value result = create.onnx.castToNewTensorElementType(
@@ -187,9 +167,38 @@ public:
   }
 
 private:
-  /// Whether onnx.Cast is kept out of the TOSA conversion, in which case this
-  /// pattern must not create tosa.cast operations either.
+  Value saturateIntegerResult(ConversionPatternRewriter &rewriter, Location loc,
+      Value value, IntegerType destination) const {
+    unsigned width = destination.getWidth();
+    APInt minVal = destination.isUnsigned() ? APInt::getZero(width)
+                                            : APInt::getSignedMinValue(width);
+    APInt maxVal = destination.isUnsigned() ? APInt::getMaxValue(width)
+                                            : APInt::getSignedMaxValue(width);
+    if (clipIsExcluded) {
+      auto integerType =
+          cast<IntegerType>(cast<ShapedType>(value.getType()).getElementType());
+      auto scalarType = RankedTensorType::get({}, integerType);
+      OnnxBuilder onnx(rewriter, loc);
+      Value min = onnx.constant(DenseElementsAttr::get(
+          scalarType, minVal.sextOrTrunc(integerType.getWidth())));
+      Value max = onnx.constant(DenseElementsAttr::get(
+          scalarType, maxVal.zextOrTrunc(integerType.getWidth())));
+      return ONNXClipOp::create(
+          rewriter, loc, value.getType(), value, min, max);
+    }
+    return tosa::CreateOpAndInfer<mlir::tosa::ClampOp>(rewriter, loc,
+        value.getType(), value,
+        rewriter.getIntegerAttr(rewriter.getI64Type(), minVal.sext(64)),
+        rewriter.getIntegerAttr(rewriter.getI64Type(), maxVal.zext(64)),
+        rewriter.getFloatAttr(
+            rewriter.getF32Type(), (float)minVal.getSExtValue()),
+        rewriter.getFloatAttr(
+            rewriter.getF32Type(), (float)maxVal.getZExtValue()));
+  }
+
+  /// These ONNX operations are preserved by the conversion target.
   bool castIsExcluded;
+  bool clipIsExcluded;
 };
 
 } // namespace
@@ -200,8 +209,11 @@ void populateLoweringONNXQuantizeLinearOpToTOSAPattern(ConversionTarget &target,
   const bool castIsExcluded =
       target.getOpAction(OperationName(ONNXCastOp::getOperationName(), ctx)) ==
       ConversionTarget::LegalizationAction::Legal;
+  const bool clipIsExcluded =
+      target.getOpAction(OperationName(ONNXClipOp::getOperationName(), ctx)) ==
+      ConversionTarget::LegalizationAction::Legal;
   patterns.insert<ONNXQuantizeLinearOpLoweringToTOSA>(
-      typeConverter, ctx, castIsExcluded);
+      typeConverter, ctx, castIsExcluded, clipIsExcluded);
 }
 
 } // namespace onnx_mlir
