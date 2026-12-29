@@ -1071,7 +1071,7 @@ private:
     bool parentScopeIsAmbiguous = initializerScopeIsAmbiguous_;
     initializerScopeIsAmbiguous_ =
         parentScopeIsAmbiguous || ambiguousInitializerScopes_.contains(&graph);
-    auto popInitializerScope = llvm::make_scope_exit([&] {
+    auto popInitializerScope = llvm::scope_exit([&] {
       initializerScopeIsAmbiguous_ = parentScopeIsAmbiguous;
       if (!isMainGraph)
         initializerScopes_.pop_back();
@@ -1934,7 +1934,7 @@ private:
       bool callerImportingModelLocalFunction = importingModelLocalFunction_;
       importingModelLocalFunction_ =
           callerImportingModelLocalFunction || modelLocalFunction != nullptr;
-      auto restoreFunctionImport = llvm::make_scope_exit([&] {
+      auto restoreFunctionImport = llvm::scope_exit([&] {
         importingModelLocalFunction_ = callerImportingModelLocalFunction;
       });
 
@@ -2447,8 +2447,8 @@ static std::error_code importFrontendModel(const onnx::ModelProto &model,
         // Leave the diagnostic available to any caller-installed handler.
         return failure();
       });
-  auto removeHandler = llvm::make_scope_exit(
-      [&] { context.getDiagEngine().eraseHandler(handler); });
+  auto removeHandler =
+      llvm::scope_exit([&] { context.getDiagEngine().eraseHandler(handler); });
   auto appendCapturedErrors = [&] {
     if (!capturedErrors.empty()) {
       if (!errorMessage.empty() && errorMessage.back() != '\n')
