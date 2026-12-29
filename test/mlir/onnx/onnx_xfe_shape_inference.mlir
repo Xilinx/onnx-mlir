@@ -531,3 +531,58 @@ func.func @xfe_convtranspose_explicit_kernel(%x: tensor<1x3x5x4xf32>, %w: tensor
 // CHECK-LABEL: func.func @xfe_convtranspose_explicit_kernel(
 // CHECK: "onnx.XFEConvTranspose"
 // CHECK-SAME: -> tensor<1x5x10x6xf32>
+
+// -----
+
+func.func @xfe_convtranspose_matching_kernel(%x: tensor<1x3x5x4xf32>, %w: tensor<6x4x4x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {kernel_shape = [4, 4]} : (tensor<1x3x5x4xf32>, tensor<6x4x4x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+  // CHECK-LABEL: func.func @xfe_convtranspose_matching_kernel(
+  // CHECK: "onnx.XFEConvTranspose"
+  // CHECK-SAME: -> tensor<1x6x8x6xf32>
+}
+
+// -----
+
+func.func @xfe_convtranspose_dynamic_weight_kernel(%x: tensor<1x3x5x4xf32>, %w: tensor<6x?x4x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {kernel_shape = [4, 4]} : (tensor<1x3x5x4xf32>, tensor<6x?x4x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+  // CHECK-LABEL: func.func @xfe_convtranspose_dynamic_weight_kernel(
+  // CHECK: "onnx.XFEConvTranspose"
+  // CHECK-SAME: -> tensor<1x6x8x6xf32>
+}
+
+// -----
+
+func.func @xfe_convtranspose_dynamic_spatial(%x: tensor<1x?x5x4xf32>, %w: tensor<6x4x?x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {} : (tensor<1x?x5x4xf32>, tensor<6x4x?x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+  // CHECK-LABEL: func.func @xfe_convtranspose_dynamic_spatial(
+  // CHECK: "onnx.XFEConvTranspose"
+  // CHECK-SAME: -> tensor<1x?x?x6xf32>
+}
+
+// -----
+
+func.func @xfe_convtranspose_explicit_output(%x: tensor<1x3x5x4xf32>, %w: tensor<6x4x4x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {output_shape = [10, 12]} : (tensor<1x3x5x4xf32>, tensor<6x4x4x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+  // CHECK-LABEL: func.func @xfe_convtranspose_explicit_output(
+  // CHECK: "onnx.XFEConvTranspose"
+  // CHECK-SAME: -> tensor<1x10x12x6xf32>
+}
+
+// -----
+
+func.func @xfe_convtranspose_unit_shapes(%x: tensor<1x3x4xf32>, %w: tensor<6x1x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {kernel_shape = [1], output_shape = [1]} : (tensor<1x3x4xf32>, tensor<6x1x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+  // CHECK-LABEL: func.func @xfe_convtranspose_unit_shapes(
+  // CHECK: "onnx.XFEConvTranspose"
+  // CHECK-SAME: -> tensor<1x1x6xf32>
+}

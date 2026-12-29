@@ -267,6 +267,8 @@ LogicalResult XFEConvTransposeOpShapeInference(
     int64_t outputDim = ShapedType::kDynamic;
     if (outputShapeAttr) {
       outputDim = mlir::cast<IntegerAttr>((*outputShapeAttr)[i]).getInt();
+      if (outputDim < 1)
+        return op->emitError("output_shape must be positive");
     } else {
       int64_t kernelDim =
           kernelShapeAttr
@@ -281,6 +283,9 @@ LogicalResult XFEConvTransposeOpShapeInference(
         int64_t effectiveKernel = (kernelDim - 1) * dilation + 1;
         outputDim = (inputDim - 1) * stride - padBegin - padEnd +
                     effectiveKernel + outPad;
+        if (outputDim < 0)
+          return op->emitError(
+              "computed output spatial dimension must be nonnegative");
       }
     }
     outputShape.push_back(outputDim);
