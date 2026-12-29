@@ -102,6 +102,21 @@ outlined in the comments in the class source file and are
 explained in the presentation from November 2022, linked from the
 [meeting wiki page](https://github.com/onnx/onnx-mlir/wiki/Informal-meeting-agenda-and-notes#nov-29th).
 
+### Floating-point precision across folds
+
+A `DisposableElementsAttr` can retain a floating-point result in double
+precision (`WideNum`) even when the tensor element type is `f32`. A subsequent
+fold can use that extra precision. By default, `--scrub-disposable` converts
+the remaining disposable attributes to `DenseElementsAttr`, rounding their
+values to the declared element type, and closes the pool. While the pool is
+closed, each new fold that uses the pool produces a dense result immediately.
+
+For example, consider folding `(16777216 + 1) - 16777216` with `f32` tensors.
+If the sum stays in double precision, the subtraction yields `1`. If the sum
+is stored as a dense `f32` first, it rounds to `16777216` and the subtraction
+yields `0`. Reopening the pool affects only new folds. It cannot recover
+precision lost when an earlier result was rounded.
+
 ## Write rules for constant propagation
 
 We use MLIR declarative rewriting rules (DRR) to write patterns for constant
