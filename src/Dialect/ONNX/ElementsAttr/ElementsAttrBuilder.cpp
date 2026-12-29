@@ -26,6 +26,7 @@
 #include "src/Support/TypeUtilities.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 
 using namespace mlir;
@@ -963,10 +964,50 @@ ElementsAttr ElementsAttrBuilder::concat(
   });
 }
 
+static ElementsAttr sliceDenseFloat(ElementsAttrBuilder &builder,
+    DenseFPElementsAttr dense, ShapedType outType, ArrayRef<int64_t> starts,
+    ArrayRef<int64_t> steps) {
+  ArrayRef<int64_t> shape = outType.getShape();
+  return builder.fromWideNums(outType, [&](MutableArrayRef<WideNum> dst) {
+    if (dst.empty())
+      return;
+
+    auto strides = getDefaultStrides(dense.getType().getShape());
+    int64_t startOffset = 0;
+    for (size_t axis = 0; axis < shape.size(); ++axis) {
+      startOffset += starts[axis] * strides[axis];
+      strides[axis] *= steps[axis];
+    }
+    auto copySlice = [&](auto values, auto toWideNum) {
+      auto begin = values.begin();
+      for (const auto &offset : StridesRange<1>(shape, {strides}))
+        dst[offset.flattenedIndex] = toWideNum(begin[startOffset + offset[0]]);
+    };
+    if (dense.getElementType().isF32()) {
+      copySlice(dense.getValues<float>(), [](float value) {
+        // Use the same APFloat conversion for NaNs as the generic path.
+        return std::isnan(value) ? WideNum::fromAPFloat(APFloat(value))
+                                 : WideNum::from(BType::FLOAT, value);
+      });
+    } else {
+      copySlice(dense.getValues<APFloat>(), WideNum::fromAPFloat);
+    }
+  });
+}
+
 ElementsAttr ElementsAttrBuilder::slice(ElementsAttr elms,
     ArrayRef<int64_t> shape, ArrayRef<int64_t> starts,
     ArrayRef<int64_t> steps) {
   ShapedType outType = elms.getShapedType().clone(shape);
+
+  // Widen only the selected floating-point elements when small slices share a
+  // large constant.
+  Type elementType = outType.getElementType();
+  auto dense = mlir::dyn_cast<DenseFPElementsAttr>(elms);
+  if (dense && !dense.isSplat() &&
+      (elementType.isF32() || elementType.isF16() || elementType.isBF16()) &&
+      llvm::all_of(steps, [](int64_t step) { return step > 0; }))
+    return sliceDenseFloat(*this, dense, outType, starts, steps);
 
   // Copy the selected elements straight from the buffer bytes instead of first
   // widening the whole source tensor to WideNums, which dominated
