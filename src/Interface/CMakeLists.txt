@@ -5,6 +5,7 @@
 add_onnx_mlir_interface(ShapeInferenceOpInterface)
 add_onnx_mlir_interface(ShapeHelperOpInterface)
 add_onnx_mlir_interface(DeferredConstantOpInterface)
+add_onnx_mlir_interface(InferBackwardIntRangeInterface)
 add_onnx_mlir_interface(DequantizationOpInterface)
 add_onnx_mlir_interface(StructuralOperandOpInterface)
 add_onnx_mlir_interface(ResultTypeInferenceOpInterface)
@@ -44,6 +45,18 @@ add_onnx_mlir_library(OMDeferredConstantOpInterface
 
   LINK_LIBS PUBLIC
   MLIRIR
+  )
+
+add_onnx_mlir_library(OMInferBackwardIntRangeInterface
+  InferBackwardIntRangeInterface.cpp
+
+  DEPENDS
+  OMInferBackwardIntRangeInterfaceIncGen
+
+  LINK_LIBS PUBLIC
+  MLIRIR
+  MLIRInferIntRangeInterface
+  LLVMSupport
   )
 
 add_onnx_mlir_library(OMDequantizationOpInterface

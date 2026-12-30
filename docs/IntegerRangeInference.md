@@ -101,3 +101,6 @@ The unit test `TestIntRangeInterface` exercises registration, direct
 queries, optional operands, tensor constants, arithmetic overflow,
 multi-result operations, reductions, and propagation through the MLIR
 dataflow solver.
+
+For propagating consumer integer bounds upstream to operands, see
+[Backward integer range inference](BackwardIntegerRangeInference.md).

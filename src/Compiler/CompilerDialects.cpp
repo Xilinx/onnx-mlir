@@ -12,6 +12,7 @@
 #ifdef ONNX_MLIR_ENABLE_KRNL
 #include "src/Dialect/Krnl/KrnlOps.hpp"
 #endif
+#include "src/Dialect/ONNX/BackwardIntRangeInterface.hpp"
 #include "src/Dialect/ONNX/IntRangeInterface.hpp"
 #include "src/Dialect/ONNX/ONNXDialect.hpp"
 #include "src/Dialect/ONNX/TensorName.hpp"
@@ -75,6 +76,7 @@ void registerDialects(
   // Register TensorName inference
   registerTensorNameInferenceExternalModels(registry);
   registerONNXIntRangeInterfaceExternalModels(registry);
+  registerONNXBackwardIntRangeInterfaceExternalModels(registry);
 }
 
 } // namespace onnx_mlir

@@ -279,6 +279,11 @@ void arithmetic(Test &t) {
           }
       }
   }
+  // Wrapping constant sums and differences fold exactly instead of widening.
+  t.expect(t.make("onnx.Add", {smallData, smallData}, {smallType}),
+      {interval(-128, -128, 8), interval(-128, -128, 8)}, 0, 0);
+  t.expect(t.make("onnx.Sub", {smallData, smallData}, {smallType}),
+      {interval(0, 0, 8), interval(-128, -128, 8)}, -128, -128);
 
   auto divisor = t.constant(t.tensor(64, {}), {5});
   auto div = t.make("onnx.Div", {data, divisor}, {type});
