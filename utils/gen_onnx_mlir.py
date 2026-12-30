@@ -640,6 +640,7 @@ special_type_constraints = {
         "Tind": narrow_integer_data_types,
     },
     "GatherElements": {
+        "T": view_tensor_data_types,
         "Tind": narrow_integer_data_types,
     },
     "Scatter": {
