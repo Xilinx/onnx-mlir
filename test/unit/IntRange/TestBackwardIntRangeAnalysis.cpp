@@ -382,6 +382,41 @@ void driverPropagation(Test &t) {
     t.check(
         conflictConst.isInfeasible(c2) && conflictConst.hasInfeasibleValues(),
         "conflicting seed on constant marks it infeasible");
+
+    // A full-width constant remains Unknown when cached during visits and can
+    // still be narrowed by a later explicit seed.
+    auto fullConstMod = parseSourceString<ModuleOp>(R"mlir(
+      func.func @full_const(%x: tensor<2xi8>) -> (tensor<2xi8>, tensor<2xi8>) {
+        %c = "onnx.Constant"() {value = dense<[-128, 127]> : tensor<2xi8>}
+          : () -> tensor<2xi8>
+        %s = "onnx.Add"(%x, %c) : (tensor<2xi8>, tensor<2xi8>) -> tensor<2xi8>
+        return %s, %c : tensor<2xi8>, tensor<2xi8>
+      }
+    )mlir",
+        &t.context);
+    t.check(static_cast<bool>(fullConstMod), "parse full_const module");
+    auto fullConstFn = *fullConstMod->getOps<func::FuncOp>().begin();
+    Block &fullConstBlock = fullConstFn.front();
+    auto fullConstRet = cast<func::ReturnOp>(fullConstBlock.getTerminator());
+    Value fullSum = fullConstRet.getOperand(0);
+    Value fullC = fullConstRet.getOperand(1);
+    BackwardIntRangeAnalysis fullConstAnalysis(fullConstBlock);
+    fullConstAnalysis.seed(fullSum,
+        ConstantIntRanges::fromSigned(APInt(8, 0, true), APInt(8, 10, true)));
+    t.check(fullConstAnalysis.solve() &&
+                fullConstAnalysis.getState(fullC).isUnknown() &&
+                !fullConstAnalysis.getRange(fullC).has_value(),
+        "full-width constant stays Unknown after visit");
+    t.check(fullConstAnalysis.seed(
+                fullC, ConstantIntRanges::fromSigned(
+                           APInt(8, 1, true), APInt(8, 2, true))),
+        "cached full-width constant still accepts later explicit seed");
+    t.check(fullConstAnalysis.solve(),
+        "solve succeeds after seeding cached full-width constant");
+    auto fullXRange = fullConstAnalysis.getRange(fullConstBlock.getArgument(0));
+    t.check(fullXRange && fullXRange->smin() == APInt(8, -2, true) &&
+                fullXRange->smax() == APInt(8, 9, true),
+        "later seed on cached full-width constant refines Add sibling");
   }
 }
 

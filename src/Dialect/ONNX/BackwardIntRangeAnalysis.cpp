@@ -19,6 +19,7 @@ using namespace mlir;
 namespace onnx_mlir {
 namespace {
 
+/// Returns true if `range` covers all bit patterns of its width (or width 0).
 bool isFullRange(const ConstantIntRanges &range) {
   unsigned width = range.umin().getBitWidth();
   if (width == 0)
@@ -39,6 +40,8 @@ bool isDefinitelyNonEmpty(Value value) {
   return isa<IntegerType>(value.getType());
 }
 
+/// Infers a constant range directly from `value` or via a 0-operand
+/// `InferIntRangeInterface` defining op.
 std::optional<ConstantIntRanges> inferZeroOperandConstantRange(Value value) {
   if (auto range = intrange_detail::constantIntValueRange(value))
     return range;
@@ -61,6 +64,8 @@ std::optional<ConstantIntRanges> inferZeroOperandConstantRange(Value value) {
   return result;
 }
 
+/// Intersects `candidate` into `state` (normalizing `Unknown` and marking
+/// disjoint intersections `Empty`). Returns true iff `state` changed.
 bool intersectState(
     BackwardIntRange &state, const ConstantIntRanges &candidate) {
   if (state.isEmpty())
@@ -88,6 +93,7 @@ bool intersectState(
   return true;
 }
 
+/// Transitions `state` to `Empty`. Returns true iff `state` changed.
 bool markStateEmpty(BackwardIntRange &state) {
   if (state.isEmpty())
     return false;
@@ -155,23 +161,30 @@ void BackwardIntRangeAnalysis::scheduleDependents(Value value) {
 }
 
 /// Lazily seeds `states[value]` with a normalized constant range when
-/// `foldConstants` is enabled and `value` has no state yet (skipping
-/// full-width ranges). Returns true iff a new entry was inserted, allowing
-/// `applyCandidate` to treat lazy constant initialization on an explicit
-/// `seed()` as a state change even when the seeded bound is wider than the
-/// constant.
+/// `foldConstants` is enabled and `value` has no state yet. Full-width (or
+/// unnormalizable) constants are cached as `Unknown` so they are not rescanned
+/// on subsequent visits. Returns true iff a non-`Unknown` constant range was
+/// inserted, allowing `applyCandidate` to treat lazy constant initialization on
+/// an explicit `seed()` as a state change even when the seeded bound is wider
+/// than the constant.
 bool BackwardIntRangeAnalysis::ensureConstantSeeded(Value value) {
   if (!options.foldConstants || states.count(value))
     return false;
   if (!isa<IntegerType>(getElementTypeOrSelf(value.getType())))
     return false;
   auto constantRange = inferZeroOperandConstantRange(value);
-  if (!constantRange || isFullRange(*constantRange))
+  if (!constantRange)
     return false;
+  if (isFullRange(*constantRange)) {
+    states.try_emplace(value, BackwardIntRange::unknown());
+    return false;
+  }
   auto normalized =
       intrange_detail::intersectIntRanges(*constantRange, *constantRange);
-  if (!normalized)
+  if (!normalized) {
+    states.try_emplace(value, BackwardIntRange::unknown());
     return false;
+  }
   return states.try_emplace(value, BackwardIntRange::fromRange(*normalized))
       .second;
 }
