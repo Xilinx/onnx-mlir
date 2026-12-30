@@ -19,6 +19,15 @@ func.func @float8_view_ops(%data: tensor<2xf8E4M3FN>) -> tensor<2xf8E4M3FN> {
   return %tile : tensor<2xf8E4M3FN>
 }
 
+func.func @gather_elements_float8(%data: tensor<2xf8E4M3FN>, %indices: tensor<1xi32>) -> tensor<1xf8E4M3FN> {
+  %gathered = "onnx.GatherElements"(%data, %indices) {axis = 0 : si64} : (tensor<2xf8E4M3FN>, tensor<1xi32>) -> tensor<1xf8E4M3FN>
+  return %gathered : tensor<1xf8E4M3FN>
+}
+// CHECK-LABEL: func.func @gather_elements_float8(
+// CHECK: %[[OUT:[^ ]+]] = "onnx.GatherElements"
+// CHECK-SAME: -> tensor<1xf8E4M3FN>
+// CHECK: return %[[OUT]]
+
 func.func @fold_narrow_tiles() -> (tensor<4xi4>, tensor<4xf8E4M3FN>) {
   %i4 = onnx.Constant dense<[1, -2]> : tensor<2xi4>
   %f8 = onnx.Constant dense<[1.0, 2.0]> : tensor<2xf8E4M3FN>
