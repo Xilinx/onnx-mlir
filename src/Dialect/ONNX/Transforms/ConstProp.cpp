@@ -3009,6 +3009,15 @@ void populateShapeOpThroughDequantPatterns(RewritePatternSet &patterns) {
       BypassShapeOpThroughDQ<ONNXUnsqueezeOp>>(patterns.getContext());
 }
 
+FrozenRewritePatternSet buildDeferredDequantizationPatterns(
+    MLIRContext *context) {
+  RewritePatternSet patterns(context);
+  populateShapeOpThroughDequantPatterns(patterns);
+  // Keep Tile on the stored values so callers can inspect terminal DQ.
+  patterns.add<BypassShapeOpThroughDQ<ONNXTileOp>>(context);
+  return FrozenRewritePatternSet(std::move(patterns));
+}
+
 void ConstPropONNXToONNXPass::runOnOperation() {
   auto function = getOperation();
   MLIRContext *context = &getContext();
@@ -3048,9 +3057,8 @@ LogicalResult onnx_mlir::normalizeDequantizationInDeferredBodies(
     func::FuncOp function, RewriterBase::Listener *listener) {
   if (isConstantPropagationDisabled())
     return success();
-  RewritePatternSet movementPatterns(function.getContext());
-  populateShapeOpThroughDequantPatterns(movementPatterns);
-  FrozenRewritePatternSet patterns(std::move(movementPatterns));
+  FrozenRewritePatternSet patterns =
+      buildDeferredDequantizationPatterns(function.getContext());
   GreedyRewriteConfig config;
   config.enableFolding(false).enableConstantCSE(false).setListener(listener);
   WalkResult result = function.walk([&](ONNXDeferredFoldableOp deferred) {
@@ -3108,11 +3116,9 @@ void onnx_mlir::getConstPropONNXToONNXPatterns(RewritePatternSet &patterns,
     // specific constant-propagation pattern. Pattern benefit zero makes this
     // a dialect-wide fallback rather than a competing optimization.
     std::optional<FrozenRewritePatternSet> bodyPatterns;
-    if (enableQDQ) {
-      RewritePatternSet movementPatterns(patterns.getContext());
-      populateShapeOpThroughDequantPatterns(movementPatterns);
-      bodyPatterns.emplace(std::move(movementPatterns));
-    }
+    if (enableQDQ)
+      bodyPatterns.emplace(
+          buildDeferredDequantizationPatterns(patterns.getContext()));
     populateFormDeferredFoldableExpressionPatterns(patterns, PatternBenefit(0),
         /*requireDeferredSource=*/true, std::move(bodyPatterns));
   }
