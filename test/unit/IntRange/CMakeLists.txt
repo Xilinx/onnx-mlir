@@ -16,3 +16,12 @@ add_onnx_mlir_unittest(TestBackwardIntRangeInterface
   LINK_LIBS PRIVATE
   OMONNXOps
   )
+
+add_onnx_mlir_unittest(TestBackwardIntRangeAnalysis
+  TestBackwardIntRangeAnalysis.cpp
+
+  LINK_LIBS PRIVATE
+  OMONNXOps
+  MLIRAnalysis
+  MLIRParser
+  )
