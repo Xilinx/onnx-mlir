@@ -590,6 +590,16 @@ narrow_integer_data_types = [
     "tensor(uint32)",
 ]
 
+# Use Transpose's data types for older ops that also move elements without
+# changing their type. Apply this list only to the data type parameter.
+view_tensor_data_types = next(
+    constraint.allowed_type_strs
+    for constraint in defs.get_schema(
+        "Transpose", version_dict[ONNX_DOMAIN]["Transpose"][0]
+    ).type_constraints
+    if constraint.type_param_str == "T"
+)
+
 # Extra tensor types patched into ops' ONNX type constraints after parsing.
 # A base ONNX schema name applies to every generated version. If an incompatible
 # opset needs different metadata, use its generated class stem, for example
@@ -611,12 +621,22 @@ special_type_constraints = {
         "T": ["tensor(int8)"],
     },
     "Concat": {
-        "T": ["tensor(uint4)", "tensor(int4)"],
+        "T": view_tensor_data_types,
+    },
+    "Expand": {
+        "T": view_tensor_data_types,
     },
     "Slice": {
-        "T": ["tensor(uint4)", "tensor(int4)"],
+        "T": view_tensor_data_types,
+    },
+    "Split": {
+        "T": view_tensor_data_types,
+    },
+    "Tile": {
+        "T": view_tensor_data_types,
     },
     "Gather": {
+        "T": view_tensor_data_types,
         "Tind": narrow_integer_data_types,
     },
     "GatherElements": {
