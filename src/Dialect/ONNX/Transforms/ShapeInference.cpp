@@ -88,6 +88,13 @@ LogicalResult inferShapes(
   });
 }
 
+LogicalResult verifyAndInferShapes(
+    ShapeInferenceOpInterface shapeInfOp, PatternRewriter &rewriter) {
+  if (failed(verifyOp(shapeInfOp)))
+    return shapeInfOp.emitOpError("verification failed");
+  return inferShapes(shapeInfOp, rewriter);
+}
+
 // Shape inference pattern for regular ONNX ops from the ONNX specification,
 // which all implement the ShapeInference interface.
 struct InferShapesPattern
@@ -98,6 +105,10 @@ struct InferShapesPattern
   // Returns success if shapeInfOp or its result types changed.
   LogicalResult matchAndRewrite(ShapeInferenceOpInterface shapeInfOp,
       PatternRewriter &rewriter) const override {
+    // InferDeferredShapes keeps the enclosing result types in sync.
+    if (isa<ONNXDeferredFoldableOp>(shapeInfOp->getParentOp()))
+      return failure();
+
     // TODO: Consider fixing all the things to reenable the optimization below.
     //       It is disabled because inferShapes() sometimes "canonicalizes"
     //       operations with small rewrites and some other logic depends on it,
@@ -110,13 +121,33 @@ struct InferShapesPattern
     //     !returnsDynamicOrUnknownShape(shapeInfOp))
     //   return failure();
 
-    // Verify the operation before attempting to infer the shape of the
-    // produced output(s).
-    if (failed(verifyOp(shapeInfOp)))
-      return shapeInfOp.emitOpError("verification failed");
+    return verifyAndInferShapes(shapeInfOp, rewriter);
+  }
+};
 
-    // Infer the results shapes.
-    return inferShapes(shapeInfOp, rewriter);
+// Infer the flat body in definition order, including operations with static
+// result types that still need defaults such as Transpose's permutation.
+struct InferDeferredShapes : public OpRewritePattern<ONNXDeferredFoldableOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(ONNXDeferredFoldableOp deferred,
+      PatternRewriter &rewriter) const override {
+    Block &body = deferred.getBody().front();
+    bool changed = false;
+    for (Operation &op : body.without_terminator()) {
+      auto shapeOp = dyn_cast<ShapeInferenceOpInterface>(op);
+      if (shapeOp && succeeded(verifyAndInferShapes(shapeOp, rewriter)))
+        changed = true;
+    }
+    if (!changed)
+      return failure();
+
+    rewriter.modifyOpInPlace(deferred, [&] {
+      for (auto [result, yielded] : llvm::zip_equal(
+               deferred.getResults(), body.getTerminator()->getOperands()))
+        result.setType(yielded.getType());
+    });
+    return success();
   }
 };
 
@@ -146,7 +177,8 @@ void getShapeInferencePatterns(RewritePatternSet &set) {
   // before other patterns, because most other patterns (e.g. canonicalization)
   // work best after shapes are inferred.
   PatternBenefit highPriority(10000);
-  set.insert<InferShapesPattern>(set.getContext(), highPriority);
+  set.insert<InferShapesPattern, InferDeferredShapes>(
+      set.getContext(), highPriority);
   set.insert<YieldShapesPattern>(set.getContext(), highPriority);
 }
 
