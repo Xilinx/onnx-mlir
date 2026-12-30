@@ -219,6 +219,9 @@ LogicalResult XFEConvOpVerify(Operation *op) {
   if (!convOp)
     return failure();
 
+  if (op->hasAttr("auto_pad"))
+    return op->emitError("auto_pad is not supported; use explicit pads");
+
   if (failed(verifyXFEFusedConvActivationAttrs(convOp)))
     return failure();
 
@@ -262,6 +265,9 @@ LogicalResult XFEConvTransposeOpVerify(Operation *op) {
   if (!convTransposeOp)
     return failure();
 
+  if (op->hasAttr("auto_pad"))
+    return op->emitError("auto_pad is not supported; use explicit pads");
+
   if (failed(verifyXFEFusedConvActivationAttrs(convTransposeOp)))
     return failure();
 
@@ -279,6 +285,34 @@ LogicalResult XFEConvTransposeOpVerify(Operation *op) {
     return op->emitError(
         "ConvTransposeChannelLast requires matching rank tensors with "
         "at least 3 dimensions");
+
+  int64_t numSpatialDims = xShape.size() - 2;
+  if (auto outputShape = convTransposeOp.getOutputShape();
+      outputShape &&
+      static_cast<int64_t>(outputShape->size()) != numSpatialDims)
+    return op->emitError(
+        "output_shape must match the number of spatial dimensions");
+  if (auto kernelShape = convTransposeOp.getKernelShape();
+      kernelShape &&
+      static_cast<int64_t>(kernelShape->size()) != numSpatialDims)
+    return op->emitError(
+        "kernel_shape must match the number of spatial dimensions");
+
+  auto isPositive = [](const APInt &v) { return v.getSExtValue() >= 1; };
+  if (auto outputShape = convTransposeOp.getOutputShape();
+      outputShape &&
+      !llvm::all_of(outputShape->getAsValueRange<IntegerAttr>(), isPositive))
+    return op->emitError("output_shape must be positive");
+  if (auto kernelShape = convTransposeOp.getKernelShape()) {
+    if (!llvm::all_of(kernelShape->getAsValueRange<IntegerAttr>(), isPositive))
+      return op->emitError("kernel_shape must be positive");
+    for (int64_t i = 0; i < numSpatialDims; ++i) {
+      int64_t kernelDim = mlir::cast<IntegerAttr>((*kernelShape)[i]).getInt();
+      if (!ShapedType::isDynamic(wShape[i + 1]) && kernelDim != wShape[i + 1])
+        return op->emitError(
+            "kernel_shape must match the static spatial dimensions of W");
+    }
+  }
 
   return XFEChannelWiseQuantizationVerify(op);
 }

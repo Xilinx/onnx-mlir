@@ -293,6 +293,27 @@ struct ConvTransposeToChannelLastPattern
     if (inputType.getRank() < 3 || weightType.getRank() < 3)
       return failure();
 
+    auto geometry = onnx_mlir::getConvTransposeGeometry(convTransposeOp);
+    if (failed(geometry))
+      return rewriter.notifyMatchFailure(convTransposeOp,
+          "cannot resolve transposed-convolution geometry "
+          "into explicit attributes");
+
+    ArrayAttr outputShape = convTransposeOp.getOutputShapeAttr();
+    if (!outputShape && (convTransposeOp.getAutoPad() == "SAME_UPPER" ||
+                            convTransposeOp.getAutoPad() == "SAME_LOWER")) {
+      SmallVector<int64_t> spatialShape;
+      for (int64_t i = 2; i < inputType.getRank(); ++i) {
+        int64_t inputDim = inputType.getDimSize(i);
+        if (ShapedType::isDynamic(inputDim))
+          return rewriter.notifyMatchFailure(
+              convTransposeOp, "cannot resolve SAME output shape");
+        spatialShape.push_back(inputDim * geometry->strides[i - 2]);
+      }
+      // SAME can require extra output elements even when total padding is zero.
+      outputShape = rewriter.getI64ArrayAttr(spatialShape);
+    }
+
     int64_t rank = inputType.getRank();
 
     // Transpose input to channel-last
@@ -310,12 +331,14 @@ struct ConvTransposeToChannelLastPattern
     auto convTransposeChannelLastOp = XFEConvTransposeOp::create(rewriter, loc,
         UnrankedTensorType::get(nhwcOutputElemType), inputChannelLast,
         weightChannelLast, bias, rewriter.getStringAttr("NONE"),
-        convTransposeOp.getAutoPadAttr(), convTransposeOp.getDilationsAttr(),
-        convTransposeOp.getGroupAttr(), convTransposeOp.getKernelShapeAttr(),
-        /*leakyrelu_alpha=*/FloatAttr(), convTransposeOp.getOutputPaddingAttr(),
-        convTransposeOp.getOutputShapeAttr(), convTransposeOp.getPadsAttr(),
+        rewriter.getI64ArrayAttr(geometry->dilations),
+        convTransposeOp.getGroupAttr(),
+        rewriter.getI64ArrayAttr(geometry->kernelShape),
+        /*leakyrelu_alpha=*/FloatAttr(),
+        rewriter.getI64ArrayAttr(geometry->outputPadding), outputShape,
+        rewriter.getI64ArrayAttr(geometry->pads),
         /*prelu_in=*/IntegerAttr(), /*prelu_shift=*/IntegerAttr(),
-        convTransposeOp.getStridesAttr());
+        rewriter.getI64ArrayAttr(geometry->strides));
 
     // Transfer onnx_node_name attribute from original ConvTranspose to
     // XFEConvTranspose

@@ -208,6 +208,18 @@ struct ConvGeometry {
 /// absent attributes and resolving auto_pad into explicit pads.
 mlir::FailureOr<ConvGeometry> getConvGeometry(mlir::ONNXConvOp convOp);
 
+/// Explicit transposed-convolution geometry, including the kernel dimensions
+/// and the extra output padding on each spatial axis.
+struct ConvTransposeGeometry : ConvGeometry {
+  llvm::SmallVector<int64_t> kernelShape;
+  llvm::SmallVector<int64_t> outputPadding;
+};
+
+/// Resolve ONNX transposed-convolution defaults, auto_pad, and output_shape.
+/// Fails when kernel dimensions or padding cannot be represented as constants.
+mlir::FailureOr<ConvTransposeGeometry> getConvTransposeGeometry(
+    mlir::ONNXConvTransposeOp convOp);
+
 mlir::ElementsAttr getElementAttributeFromONNXValue(mlir::Value value);
 
 // Get a ElementsAttr from a value that is defined by a ConstantLike op that

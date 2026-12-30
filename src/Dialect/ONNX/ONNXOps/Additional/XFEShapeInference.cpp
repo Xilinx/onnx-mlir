@@ -184,7 +184,7 @@ LogicalResult XFEConvTransposeOpShapeInference(
   auto wShape = wType.getShape();
 
   // X is channel-last (NHWC): [N, spatial_dims..., C_in]
-  // W is OHWI: [C_out, spatial_dims..., C_in/group]
+  // W is channel-last: [C_out/group, spatial_dims..., C_in]
   if (xShape.size() < 3 || wShape.size() < 3 || xShape.size() != wShape.size())
     return op->emitError(
         "ConvTransposeChannelLast requires matching rank tensors with "
@@ -196,13 +196,26 @@ LogicalResult XFEConvTransposeOpShapeInference(
   // For a (grouped) ConvTranspose the OHWI weight's first dim is
   // C_out/group, so the total output channels are (C_out/group) * group.
   int64_t group = convTransposeOp.getGroup();
-  int64_t C_out = wShape[0] * group; // total output channels
+  int64_t C_out = ShapedType::isDynamic(wShape[0])
+                      ? ShapedType::kDynamic
+                      : wShape[0] * group; // total output channels
 
   // Get attributes
   auto stridesAttr = convTransposeOp.getStrides();
   auto padsAttr = convTransposeOp.getPads();
   auto dilationsAttr = convTransposeOp.getDilations();
   auto outputPaddingAttr = convTransposeOp.getOutputPadding();
+  auto outputShapeAttr = convTransposeOp.getOutputShape();
+  auto kernelShapeAttr = convTransposeOp.getKernelShape();
+
+  if (outputShapeAttr &&
+      static_cast<int64_t>(outputShapeAttr->size()) != numSpatialDims)
+    return op->emitError(
+        "output_shape must match the number of spatial dimensions");
+  if (kernelShapeAttr &&
+      static_cast<int64_t>(kernelShapeAttr->size()) != numSpatialDims)
+    return op->emitError(
+        "kernel_shape must match the number of spatial dimensions");
 
   // Default values
   SmallVector<int64_t, 4> strides(numSpatialDims, 1);
@@ -235,11 +248,7 @@ LogicalResult XFEConvTransposeOpShapeInference(
     }
   }
 
-  // Check auto_pad mode
-  StringRef autoPad = convTransposeOp.getAutoPad();
-  bool isSamePad = (autoPad == "SAME_UPPER" || autoPad == "SAME_LOWER");
-
-  if (!isSamePad && padsAttr.has_value()) {
+  if (padsAttr.has_value()) {
     auto padsArray = padsAttr.value();
     for (size_t i = 0; i < std::min(padsArray.size(), pads.size()); ++i) {
       pads[i] = mlir::cast<IntegerAttr>(padsArray[i]).getInt();
@@ -256,13 +265,15 @@ LogicalResult XFEConvTransposeOpShapeInference(
     int64_t outPad = outputPadding[i];
 
     int64_t outputDim = ShapedType::kDynamic;
-    if (isSamePad) {
-      // SAME padding for ConvTranspose: output = input * stride
-      if (inputDim != ShapedType::kDynamic) {
-        outputDim = inputDim * stride + outPad;
-      }
+    if (outputShapeAttr) {
+      outputDim = mlir::cast<IntegerAttr>((*outputShapeAttr)[i]).getInt();
+      if (outputDim < 1)
+        return op->emitError("output_shape must be positive");
     } else {
-      int64_t kernelDim = wShape[i + 1];
+      int64_t kernelDim =
+          kernelShapeAttr
+              ? mlir::cast<IntegerAttr>((*kernelShapeAttr)[i]).getInt()
+              : wShape[i + 1];
       int64_t padBegin = pads[i];
       int64_t padEnd = pads[numSpatialDims + i];
       int64_t dilation = dilations[i];
@@ -272,6 +283,9 @@ LogicalResult XFEConvTransposeOpShapeInference(
         int64_t effectiveKernel = (kernelDim - 1) * dilation + 1;
         outputDim = (inputDim - 1) * stride - padBegin - padEnd +
                     effectiveKernel + outPad;
+        if (outputDim < 0)
+          return op->emitError(
+              "computed output spatial dimension must be nonnegative");
       }
     }
     outputShape.push_back(outputDim);

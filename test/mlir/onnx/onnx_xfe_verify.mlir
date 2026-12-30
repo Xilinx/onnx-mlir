@@ -1130,3 +1130,92 @@ func.func @conv_u8_peraxis_correct(%x: tensor<1x4x4x3x!quant.uniform<u8:f32:3, {
      tensor<4xi32>) -> tensor<*x!quant.uniform<i8:f32, 0.1>>
   onnx.Return %0 : tensor<*x!quant.uniform<i8:f32, 0.1>>
 }
+// -----
+
+func.func @reject_auto_pad_XFEConv(%x: tensor<1x5x5x4xf32>, %w: tensor<6x3x3x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error@+1 {{auto_pad is not supported; use explicit pads}}
+  %0 = "onnx.XFEConv"(%x, %w, %none) {auto_pad = "SAME_UPPER", dilations = [1, 1], pads = [1, 1, 1, 1], strides = [1, 1]} : (tensor<1x5x5x4xf32>, tensor<6x3x3x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+}
+
+// -----
+
+func.func @reject_auto_pad_XFEConvTranspose(%x: tensor<1x5x5x4xf32>, %w: tensor<6x3x3x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error@+1 {{auto_pad is not supported; use explicit pads}}
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {auto_pad = "SAME_UPPER", dilations = [1, 1], pads = [1, 1, 1, 1], strides = [1, 1]} : (tensor<1x5x5x4xf32>, tensor<6x3x3x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+}
+
+// -----
+
+func.func @xfe_convtranspose_invalid_output_shape(%x: tensor<1x3x5x4xf32>, %w: tensor<6x4x4x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error@+1 {{output_shape must match the number of spatial dimensions}}
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {output_shape = [6]} : (tensor<1x3x5x4xf32>, tensor<6x4x4x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+}
+
+// -----
+
+func.func @xfe_convtranspose_invalid_kernel_shape(%x: tensor<1x3x5x4xf32>, %w: tensor<6x4x4x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error@+1 {{kernel_shape must match the number of spatial dimensions}}
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {kernel_shape = [4]} : (tensor<1x3x5x4xf32>, tensor<6x4x4x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+}
+
+// -----
+
+func.func @xfe_convtranspose_negative_output_shape(%x: tensor<1x3x5x4xf32>, %w: tensor<6x4x4x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error@+1 {{output_shape must be positive}}
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {output_shape = [-1, 10]} : (tensor<1x3x5x4xf32>, tensor<6x4x4x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+}
+
+// -----
+
+func.func @xfe_convtranspose_zero_output_shape(%x: tensor<1x3x5x4xf32>, %w: tensor<6x4x4x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error@+1 {{output_shape must be positive}}
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {output_shape = [10, 0]} : (tensor<1x3x5x4xf32>, tensor<6x4x4x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+}
+
+// -----
+
+func.func @xfe_convtranspose_negative_kernel_shape(%x: tensor<1x3x5x4xf32>, %w: tensor<6x4x4x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error@+1 {{kernel_shape must be positive}}
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {kernel_shape = [-2, 3]} : (tensor<1x3x5x4xf32>, tensor<6x4x4x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+}
+
+// -----
+
+func.func @xfe_convtranspose_zero_kernel_shape(%x: tensor<1x3x5x4xf32>, %w: tensor<6x4x4x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error@+1 {{kernel_shape must be positive}}
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {kernel_shape = [4, 0]} : (tensor<1x3x5x4xf32>, tensor<6x4x4x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+}
+
+// -----
+
+func.func @xfe_convtranspose_mismatched_kernel_shape(%x: tensor<1x3x5x4xf32>, %w: tensor<6x4x4x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error@+1 {{kernel_shape must match the static spatial dimensions of W}}
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {kernel_shape = [5, 5]} : (tensor<1x3x5x4xf32>, tensor<6x4x4x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+}
+
+// -----
+
+func.func @xfe_convtranspose_mismatched_second_kernel_dim(%x: tensor<1x3x5x4xf32>, %w: tensor<6x4x4x4xf32>) -> tensor<*xf32> {
+  %none = "onnx.NoValue"() {value} : () -> none
+  // expected-error@+1 {{kernel_shape must match the static spatial dimensions of W}}
+  %0 = "onnx.XFEConvTranspose"(%x, %w, %none) {kernel_shape = [4, 5]} : (tensor<1x3x5x4xf32>, tensor<6x4x4x4xf32>, none) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+}

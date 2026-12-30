@@ -264,7 +264,7 @@ func.func @test_xfeconv_sigmoid_no_fusion(
     %none: none) -> tensor<1x2x2x4x!quant.uniform<i8:f32, 0.125:-7>> {
   %conv = "onnx.XFEConv"(%input, %weight, %none)
       {ResultNames = ["sigmoid_conv"], activation = "NONE",
-       auto_pad = "NOTSET", dilations = [1, 1], pads = [0, 0, 0, 0],
+       dilations = [1, 1], pads = [0, 0, 0, 0],
        strides = [1, 1], group = 1 : si64}
       : (tensor<1x2x2x4x!quant.uniform<i8:f32, 0.125:-7>>,
          tensor<4x1x1x4x!quant.uniform<i8:f32, 0.125>>, none)
@@ -293,7 +293,7 @@ func.func @test_xfeconv_hardsigmoid_no_fusion(
     %none: none) -> tensor<1x2x2x4xf32> {
   %conv = "onnx.XFEConv"(%input, %weight, %none)
       {ResultNames = ["hardsigmoid_conv"], activation = "NONE",
-       auto_pad = "NOTSET", dilations = [1, 1], pads = [0, 0, 0, 0],
+       dilations = [1, 1], pads = [0, 0, 0, 0],
        strides = [1, 1], group = 1 : si64}
       : (tensor<1x2x2x4xf32>, tensor<4x1x1x4xf32>, none)
       -> tensor<1x2x2x4xf32>
