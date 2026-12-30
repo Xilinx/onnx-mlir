@@ -3006,15 +3006,14 @@ void populateShapeOpThroughDequantPatterns(RewritePatternSet &patterns) {
       BypassShapeOpThroughDQ<ONNXTransposeOp>,
       BypassShapeOpThroughDQ<ONNXReshapeOp>,
       BypassShapeOpThroughDQ<ONNXSqueezeOp>,
-      BypassShapeOpThroughDQ<ONNXUnsqueezeOp>>(patterns.getContext());
+      BypassShapeOpThroughDQ<ONNXUnsqueezeOp>,
+      BypassShapeOpThroughDQ<ONNXTileOp>>(patterns.getContext());
 }
 
 FrozenRewritePatternSet buildDeferredDequantizationPatterns(
     MLIRContext *context) {
   RewritePatternSet patterns(context);
   populateShapeOpThroughDequantPatterns(patterns);
-  // Keep Tile on the stored values so callers can inspect terminal DQ.
-  patterns.add<BypassShapeOpThroughDQ<ONNXTileOp>>(context);
   return FrozenRewritePatternSet(std::move(patterns));
 }
 
