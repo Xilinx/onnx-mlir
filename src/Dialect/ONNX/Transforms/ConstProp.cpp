@@ -3129,6 +3129,9 @@ void onnx_mlir::configureConstPropONNXToONNXPass(bool roundFPToInt,
       constantPropIsDisabled;
 }
 
-void onnx_mlir::configureConstPropMaxTileFoldSize(int64_t maxTileFoldSize) {
-  ConstPropONNXToONNXPassConfiguration::maxTileFoldSize = maxTileFoldSize;
+int64_t onnx_mlir::configureConstPropMaxTileFoldSize(int64_t maxTileFoldSize) {
+  int64_t &limit = ConstPropONNXToONNXPassConfiguration::maxTileFoldSize;
+  const int64_t previous = limit;
+  limit = maxTileFoldSize;
+  return previous;
 }
