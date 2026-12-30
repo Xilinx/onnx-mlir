@@ -9,7 +9,10 @@
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 
 #include "mlir/Analysis/DataFlow/DeadCodeAnalysis.h"
+#include "mlir/IR/SymbolTable.h"
 #include "mlir/IR/TypeUtilities.h"
+#include "mlir/Interfaces/CallInterfaces.h"
+#include "mlir/Interfaces/ControlFlowInterfaces.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -66,12 +69,151 @@ ForwardIntRangeAnalysis::ForwardIntRangeAnalysis(
     DataFlowSolver &solver, ForwardIntRangeAnalysisOptions options)
     : SparseForwardDataFlowAnalysis(solver), options(std::move(options)) {}
 
+bool ForwardIntRangeAnalysis::shouldRecurseIntoRegions(
+    Operation *op, Operation *top) const {
+  if (op == top)
+    return true;
+  if (shouldAnalyzeOp(op))
+    return true;
+  if (options.scopeOp &&
+      (op == options.scopeOp || op->isProperAncestor(options.scopeOp)))
+    return true;
+  if (options.scopeBlock) {
+    Operation *blockParent = options.scopeBlock->getParentOp();
+    if (blockParent && (op == blockParent || op->isProperAncestor(blockParent)))
+      return true;
+  }
+  if (!options.scopeOp && !options.scopeBlock &&
+      (isa<CallableOpInterface>(op) || op->hasTrait<OpTrait::SymbolTable>()))
+    return true;
+  return false;
+}
+
+LogicalResult ForwardIntRangeAnalysis::initialize(Operation *top) {
+  for (Region &region : top->getRegions()) {
+    if (region.empty())
+      continue;
+    for (Value argument : region.front().getArguments())
+      setToEntryState(getLatticeElement(argument));
+  }
+  return initializeRecursively(top, top);
+}
+
+LogicalResult ForwardIntRangeAnalysis::initializeRecursively(
+    Operation *op, Operation *top) {
+  if (failed(this->visit(getProgramPointAfter(op))))
+    return failure();
+  if (!shouldRecurseIntoRegions(op, top))
+    return success();
+  for (Region &region : op->getRegions()) {
+    for (Block &block : region) {
+      getOrCreate<dataflow::Executable>(getProgramPointBefore(&block))
+          ->blockContentSubscribe(this);
+      if (failed(this->visit(getProgramPointBefore(&block))))
+        return failure();
+      for (Operation &nested : block)
+        if (failed(initializeRecursively(&nested, top)))
+          return failure();
+    }
+  }
+  return success();
+}
+
+LogicalResult ForwardIntRangeAnalysis::visit(ProgramPoint *point) {
+  if (point->isBlockStart()) {
+    Block *block = point->getBlock();
+    if (block->isEntryBlock()) {
+      if (auto deferred =
+              dyn_cast_or_null<ONNXDeferredFoldableOp>(block->getParentOp())) {
+        if (!shouldAnalyzeOp(deferred))
+          return success();
+        if (block->getNumArguments() == 0)
+          return success();
+        if (!getOrCreate<dataflow::Executable>(point)->isLive())
+          return success();
+        if (deferred.getCaptures().size() != block->getNumArguments()) {
+          for (Value arg : block->getArguments())
+            setToEntryState(getLatticeElement(arg));
+          return success();
+        }
+        for (auto [capture, arg] :
+            llvm::zip(deferred.getCaptures(), block->getArguments())) {
+          initializeConstant(capture);
+          const auto *srcLattice = getLatticeElementFor(point, capture);
+          IntegerValueRange candidate =
+              refineWithBounds(arg, srcLattice->getValue());
+          ForwardIntRangeLattice *dstLattice = getLatticeElement(arg);
+          propagateIfChanged(dstLattice, dstLattice->join(candidate));
+        }
+        return success();
+      }
+      if (auto branch =
+              dyn_cast_or_null<RegionBranchOpInterface>(block->getParentOp())) {
+        if (!shouldAnalyzeOp(branch))
+          return success();
+        if (block->getNumArguments() == 0)
+          return success();
+        if (!getOrCreate<dataflow::Executable>(point)->isLive())
+          return success();
+        for (Value operand :
+            branch.getEntrySuccessorOperands(block->getParent()))
+          initializeConstant(operand);
+        return SparseForwardDataFlowAnalysis::visit(point);
+      }
+    }
+    return SparseForwardDataFlowAnalysis::visit(point);
+  }
+
+  Operation *op = point->getPrevOp();
+  if (op->getNumResults() == 0)
+    return success();
+  if (auto branch = dyn_cast<RegionBranchOpInterface>(op)) {
+    if (op->getBlock() != nullptr && !getOrCreate<dataflow::Executable>(
+                                         getProgramPointBefore(op->getBlock()))
+                                         ->isLive())
+      return success();
+    if (!shouldAnalyzeOp(branch)) {
+      for (Value result : branch->getResults())
+        setToEntryState(getLatticeElement(result));
+      return success();
+    }
+    if (auto deferred = dyn_cast<ONNXDeferredFoldableOp>(op)) {
+      if (deferred.getBody().empty() || deferred.getBody().front().empty()) {
+        for (Value result : deferred.getResults())
+          setToEntryState(getLatticeElement(result));
+        return success();
+      }
+      // DeadCodeAnalysis::visitRegionBranchOperation bails out unless a
+      // Lattice<ConstantValue> analysis (such as SparseConstantPropagation)
+      // initializes every capture. ONNXDeferredFoldableOp always executes its
+      // single body block once whenever its parent block is live.
+      Block &body = deferred.getBody().front();
+      auto *bodyExecutable =
+          getOrCreate<dataflow::Executable>(getProgramPointBefore(&body));
+      propagateIfChanged(bodyExecutable, bodyExecutable->setToLive());
+      auto yield = dyn_cast<ONNXYieldOp>(body.getTerminator());
+      if (!yield || yield.getNumOperands() != deferred.getNumResults()) {
+        for (Value result : deferred.getResults())
+          setToEntryState(getLatticeElement(result));
+        return success();
+      }
+      for (auto [yieldOperand, result] :
+          llvm::zip(yield.getOperands(), deferred.getResults())) {
+        initializeConstant(yieldOperand);
+        const auto *srcLattice = getLatticeElementFor(point, yieldOperand);
+        IntegerValueRange candidate =
+            refineWithBounds(result, srcLattice->getValue());
+        ForwardIntRangeLattice *dstLattice = getLatticeElement(result);
+        propagateIfChanged(dstLattice, dstLattice->join(candidate));
+      }
+      return success();
+    }
+  }
+  return SparseForwardDataFlowAnalysis::visit(point);
+}
+
 bool ForwardIntRangeAnalysis::shouldAnalyzeOp(Operation *op) const {
   if (!op)
-    return false;
-  if (options.scopeOp && op->getParentOp() != options.scopeOp)
-    return false;
-  if (options.scopeBlock && op->getBlock() != options.scopeBlock)
     return false;
   if (options.skipOpsWithRegions && op->getNumRegions() != 0)
     return false;
@@ -79,7 +221,19 @@ bool ForwardIntRangeAnalysis::shouldAnalyzeOp(Operation *op) const {
     return false;
   if (options.excludeOp && options.excludeOp(op))
     return false;
-  return true;
+  bool directScopeMatch =
+      (!options.scopeOp || op->getParentOp() == options.scopeOp) &&
+      (!options.scopeBlock || op->getBlock() == options.scopeBlock);
+  if (auto enclosingDeferred =
+          dyn_cast_or_null<ONNXDeferredFoldableOp>(op->getParentOp())) {
+    bool explicitlyTargeted =
+        (options.scopeOp && options.scopeOp == enclosingDeferred) ||
+        (options.scopeBlock && options.scopeBlock == op->getBlock());
+    if (explicitlyTargeted)
+      return directScopeMatch;
+    return shouldAnalyzeOp(enclosingDeferred);
+  }
+  return directScopeMatch;
 }
 
 ConstantIntRangeCache &ForwardIntRangeAnalysis::getConstantCache() {

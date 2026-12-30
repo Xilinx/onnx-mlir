@@ -36,17 +36,24 @@ using ConstantIntRangeCache =
 /// Configuration options for `ForwardIntRangeAnalysis`.
 struct ForwardIntRangeAnalysisOptions {
   /// Optional parent operation scope. When non-null, only operations with
-  /// `op->getParentOp() == scopeOp` are analyzed; other operations receive
-  /// entry states for their results.
+  /// `op->getParentOp() == scopeOp` (and, when `skipOpsWithRegions` is false,
+  /// operations inside an analyzed `onnx.DeferredFoldable` in that scope) are
+  /// analyzed; other operations receive entry states for their results.
   mlir::Operation *scopeOp = nullptr;
 
   /// Optional block scope. When non-null, only operations with
-  /// `op->getBlock() == scopeBlock` are analyzed; other operations receive
-  /// entry states for their results.
+  /// `op->getBlock() == scopeBlock` (and, when `skipOpsWithRegions` is false,
+  /// operations inside an analyzed `onnx.DeferredFoldable` in that block) are
+  /// analyzed; other operations receive entry states for their results.
   mlir::Block *scopeBlock = nullptr;
 
-  /// When true, operations with nested regions are treated as conservative
-  /// boundaries and receive entry states instead of being analyzed.
+  /// When true, operations with nested regions (including
+  /// `RegionBranchOpInterface` operations such as `onnx.DeferredFoldable`) are
+  /// treated as conservative boundaries: their regions are not traversed and
+  /// their results receive entry states. When false, `onnx.DeferredFoldable`
+  /// bodies are analyzed, lazily initializing captured `onnx.Constant`
+  /// operands when `lazyConstants` is enabled and propagating `onnx.Yield`
+  /// bounds (intersected with `refinedRanges`) to the operation's results.
   bool skipOpsWithRegions = true;
 
   /// When true, `onnx.Constant` operations are skipped during forward
@@ -105,6 +112,10 @@ public:
   explicit ForwardIntRangeAnalysis(mlir::DataFlowSolver &solver,
       ForwardIntRangeAnalysisOptions options = {});
 
+  mlir::LogicalResult initialize(mlir::Operation *top) override;
+
+  mlir::LogicalResult visit(mlir::ProgramPoint *point) override;
+
   void setToEntryState(ForwardIntRangeLattice *lattice) override;
 
   mlir::LogicalResult visitOperation(mlir::Operation *op,
@@ -112,6 +123,10 @@ public:
       llvm::ArrayRef<ForwardIntRangeLattice *> results) override;
 
 private:
+  bool shouldRecurseIntoRegions(
+      mlir::Operation *op, mlir::Operation *top) const;
+  mlir::LogicalResult initializeRecursively(
+      mlir::Operation *op, mlir::Operation *top);
   bool shouldAnalyzeOp(mlir::Operation *op) const;
   ConstantIntRangeCache &getConstantCache();
   mlir::IntegerValueRange refineWithBounds(
