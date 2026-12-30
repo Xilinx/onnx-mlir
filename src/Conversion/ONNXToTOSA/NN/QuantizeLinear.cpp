@@ -31,10 +31,10 @@ namespace {
 class ONNXQuantizeLinearOpLoweringToTOSA
     : public OpConversionPattern<ONNXQuantizeLinearOp> {
 public:
-  ONNXQuantizeLinearOpLoweringToTOSA(TypeConverter &typeConverter,
-      MLIRContext *ctx, bool castIsExcluded, bool clipIsExcluded)
-      : OpConversionPattern(typeConverter, ctx), castIsExcluded(castIsExcluded),
-        clipIsExcluded(clipIsExcluded) {}
+  ONNXQuantizeLinearOpLoweringToTOSA(
+      TypeConverter &typeConverter, MLIRContext *ctx, bool castIsExcluded)
+      : OpConversionPattern(typeConverter, ctx),
+        castIsExcluded(castIsExcluded) {}
 
   LogicalResult matchAndRewrite(ONNXQuantizeLinearOp op, OpAdaptor adaptor,
       ConversionPatternRewriter &rewriter) const override {
@@ -174,31 +174,19 @@ private:
                                             : APInt::getSignedMinValue(width);
     APInt maxVal = destination.isUnsigned() ? APInt::getMaxValue(width)
                                             : APInt::getSignedMaxValue(width);
-    if (clipIsExcluded) {
-      auto integerType =
-          cast<IntegerType>(cast<ShapedType>(value.getType()).getElementType());
-      auto scalarType = RankedTensorType::get({}, integerType);
-      OnnxBuilder onnx(rewriter, loc);
-      Value min = onnx.constant(DenseElementsAttr::get(
-          scalarType, minVal.sextOrTrunc(integerType.getWidth())));
-      Value max = onnx.constant(DenseElementsAttr::get(
-          scalarType, maxVal.zextOrTrunc(integerType.getWidth())));
-      return ONNXClipOp::create(
-          rewriter, loc, value.getType(), value, min, max);
-    }
-    return tosa::CreateOpAndInfer<mlir::tosa::ClampOp>(rewriter, loc,
-        value.getType(), value,
-        rewriter.getIntegerAttr(rewriter.getI64Type(), minVal.sext(64)),
-        rewriter.getIntegerAttr(rewriter.getI64Type(), maxVal.zext(64)),
-        rewriter.getFloatAttr(
-            rewriter.getF32Type(), (float)minVal.getSExtValue()),
-        rewriter.getFloatAttr(
-            rewriter.getF32Type(), (float)maxVal.getZExtValue()));
+    auto integerType =
+        cast<IntegerType>(cast<ShapedType>(value.getType()).getElementType());
+    auto scalarType = RankedTensorType::get({}, integerType);
+    OnnxBuilder onnx(rewriter, loc);
+    Value min = onnx.constant(DenseElementsAttr::get(
+        scalarType, minVal.sextOrTrunc(integerType.getWidth())));
+    Value max = onnx.constant(DenseElementsAttr::get(
+        scalarType, maxVal.zextOrTrunc(integerType.getWidth())));
+    return ONNXClipOp::create(rewriter, loc, value.getType(), value, min, max);
   }
 
-  /// These ONNX operations are preserved by the conversion target.
+  /// ONNX Cast is preserved by the conversion target.
   bool castIsExcluded;
-  bool clipIsExcluded;
 };
 
 } // namespace
@@ -209,11 +197,8 @@ void populateLoweringONNXQuantizeLinearOpToTOSAPattern(ConversionTarget &target,
   const bool castIsExcluded =
       target.getOpAction(OperationName(ONNXCastOp::getOperationName(), ctx)) ==
       ConversionTarget::LegalizationAction::Legal;
-  const bool clipIsExcluded =
-      target.getOpAction(OperationName(ONNXClipOp::getOperationName(), ctx)) ==
-      ConversionTarget::LegalizationAction::Legal;
   patterns.insert<ONNXQuantizeLinearOpLoweringToTOSA>(
-      typeConverter, ctx, castIsExcluded, clipIsExcluded);
+      typeConverter, ctx, castIsExcluded);
 }
 
 } // namespace onnx_mlir
