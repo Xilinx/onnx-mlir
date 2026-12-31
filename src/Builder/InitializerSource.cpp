@@ -4,6 +4,7 @@
 #include "src/Builder/InitializerSource.hpp"
 #include "mlir/AsmParser/AsmParser.h"
 #include "mlir/IR/Builders.h"
+#include "mlir/IR/Diagnostics.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "src/Dialect/ONNX/CallerOwnedDataAttr.hpp"
 #include "src/Dialect/ONNX/DialectBuilder.hpp"
@@ -15,8 +16,10 @@
 #include "llvm/ADT/SetVector.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/Threading.h"
 #include <limits>
 #include <map>
+#include <mutex>
 #include <optional>
 
 using namespace mlir;
@@ -591,6 +594,7 @@ struct MaterializeInitializerSourcesPass
 } // namespace
 
 struct InitializerSourceCache {
+  std::mutex mutex;
   ModelCache models;
 };
 
@@ -600,7 +604,21 @@ std::shared_ptr<InitializerSourceCache> createInitializerSourceCache() {
 
 FailureOr<ElementsAttr> loadInitializerSource(
     ONNXInitializerSourceOp op, InitializerSourceCache &cache) {
+  std::lock_guard lock(cache.mutex);
   return resolveInitializerContents(op, cache.models);
+}
+
+FailureOr<ElementsAttr> probeInitializerSource(
+    ONNXInitializerSourceOp op, InitializerSourceCache &cache) {
+  if (op.getIsInput())
+    return failure();
+  const auto threadId = llvm::get_threadid();
+  ScopedDiagnosticHandler suppressReadErrors(
+      op.getContext(), [threadId](mlir::Diagnostic &diagnostic) {
+        return success(diagnostic.getSeverity() == DiagnosticSeverity::Error &&
+                       llvm::get_threadid() == threadId);
+      });
+  return loadInitializerSource(op, cache);
 }
 
 FailureOr<ONNXConstantOp> materializeInitializerSource(

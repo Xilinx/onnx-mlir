@@ -1354,9 +1354,9 @@ private:
     if (matchScalarConstant(value, constant))
       return constant == expected;
     auto source = value.getDefiningOp<ONNXInitializerSourceOp>();
-    if (!source || source.getIsInput())
+    if (!source)
       return false;
-    auto contents = loadInitializerSource(source, cache);
+    auto contents = probeInitializerSource(source, cache);
     if (failed(contents) ||
         getScalarValue<double>(*contents, type.getElementType()) != expected)
       return false;
