@@ -364,16 +364,6 @@ LogicalResult normalizeDeferredDataMovement(
   return sinkPerTensorDequantizationAfterDataMovement(op, rewriter);
 }
 
-struct NormalizeDeferredDataMovement : RewritePattern {
-  explicit NormalizeDeferredDataMovement(MLIRContext *context)
-      : RewritePattern(MatchAnyOpTypeTag(), 1, context) {}
-
-  LogicalResult matchAndRewrite(
-      Operation *op, PatternRewriter &rewriter) const override {
-    return normalizeDeferredDataMovement(op, rewriter);
-  }
-};
-
 // Run formation rules before the outer worklist can inspect the new yield.
 void normalizeNewBodyOperation(Operation *op,
     const std::optional<FrozenRewritePatternSet> &additionalPatterns,
@@ -503,36 +493,22 @@ private:
   std::optional<FrozenRewritePatternSet> bodyPatterns;
 };
 
-// Form expressions without evaluating them, preserving result-name updates.
-LogicalResult formDeferredFoldableExpressions(
-    func::FuncOp function, bool enableQDQ) {
-  MLIRContext *context = function.getContext();
-  RewritePatternSet patterns(context);
-  populateFormDeferredFoldableExpressionPatterns(
-      patterns, PatternBenefit(1), /*requireDeferredSource=*/true);
-  GreedyRewriteConfig config;
-  config.enableFolding(false)
-      .enableConstantCSE(false)
-      .setRegionSimplificationLevel(GreedySimplifyRegionLevel::Disabled);
-  if (failed(applyPatternsOutsideDeferredFoldable(
-          function, FrozenRewritePatternSet(std::move(patterns)), config)))
-    return failure();
-  // This standalone pass only forms expressions. Batch body rewrites before
-  // returning to the pipeline, where consumers can inspect the yielded ops.
-  if (enableQDQ) {
-    ResultNamesUpdater names;
-    return normalizeDequantizationInDeferredBodies(function, &names);
-  }
-  return success();
-}
-
 struct FormDeferredFoldableExpressionsPass
     : public onnx_mlir::impl::FormDeferredFoldableExpressionsPassBase<
           FormDeferredFoldableExpressionsPass> {
   using Base::Base;
 
   void runOnOperation() final {
-    if (failed(formDeferredFoldableExpressions(getOperation(), enableQDQ)))
+    auto function = getOperation();
+    RewritePatternSet patterns(function.getContext());
+    populateFormDeferredFoldableExpressionPatterns(
+        patterns, PatternBenefit(1), /*requireDeferredSource=*/true);
+    GreedyRewriteConfig config;
+    config.enableFolding(false)
+        .enableConstantCSE(false)
+        .setRegionSimplificationLevel(GreedySimplifyRegionLevel::Disabled);
+    if (failed(applyPatternsOutsideDeferredFoldable(
+            function, FrozenRewritePatternSet(std::move(patterns)), config)))
       signalPassFailure();
   }
 };
@@ -586,21 +562,6 @@ LogicalResult onnx_mlir::sinkPerTensorDequantizationAfterDataMovement(
   if (insideDeferred && dqOp->use_empty())
     rewriter.eraseOp(dqOp);
   return success();
-}
-
-LogicalResult onnx_mlir::normalizeDequantizationInDeferredBodies(
-    Operation *root, RewriterBase::Listener *listener) {
-  RewritePatternSet patterns(root->getContext());
-  patterns.add<NormalizeDeferredDataMovement>(root->getContext());
-  FrozenRewritePatternSet frozen(std::move(patterns));
-  GreedyRewriteConfig config;
-  config.enableFolding(false).enableConstantCSE(false).setListener(listener);
-  WalkResult result = root->walk([&](ONNXDeferredFoldableOp deferred) {
-    if (failed(applyPatternsGreedily(deferred.getBody(), frozen, config)))
-      return WalkResult::interrupt();
-    return WalkResult::advance();
-  });
-  return failure(result.wasInterrupted());
 }
 
 static bool simplifyUnprotectedRegions(Region &region, IRRewriter &rewriter,

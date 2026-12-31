@@ -4,7 +4,7 @@
 
 // RUN: onnx-mlir-opt %s --constprop-onnx="enable-qdq form-deferred-foldable-expressions" | FileCheck %s
 // RUN: onnx-mlir-opt %s --constprop-onnx | FileCheck %s --check-prefixes=CHECK,SEPARATE
-// RUN: onnx-mlir-opt %s --onnx-form-deferred-foldable-expressions="enable-qdq" --constprop-onnx | FileCheck %s
+// RUN: onnx-mlir-opt %s --onnx-form-deferred-foldable-expressions --constprop-onnx | FileCheck %s
 // RUN: onnx-mlir-opt %s --onnx-form-deferred-foldable-expressions --constprop-onnx="enable-qdq" | FileCheck %s
 // RUN: onnx-mlir-opt %s --onnx-form-deferred-foldable-expressions | FileCheck %s --check-prefixes=CHECK,SEPARATE
 
@@ -77,3 +77,24 @@ func.func @keep_dense_dequantize_before_transpose() -> tensor<2x1xf32> {
 // SEPARATE: %[[DQ:[^ ]+]] = "onnx.DequantizeLinear"
 // SEPARATE: %[[OUT:[^ ]+]] = "onnx.Transpose"(%[[DQ]])
 // SEPARATE: return %[[OUT]]
+
+// A pre-existing body stays opaque when the pass has no reason to extend it.
+func.func @existing_body_stays_opaque() -> tensor<2x1xf32> {
+  %w = "onnx.InitializerSource"() {kind = "onnx_model", name = "w", path = "unused.onnx", scope = []} : () -> tensor<1x2xi8>
+  %value = "onnx.DeferredFoldable"(%w) ({
+  ^bb0(%data: tensor<1x2xi8>):
+    %scale = onnx.Constant dense<0.5> : tensor<f32>
+    %zero = onnx.Constant dense<0> : tensor<i8>
+    %dq = "onnx.DequantizeLinear"(%data, %scale, %zero) : (tensor<1x2xi8>, tensor<f32>, tensor<i8>) -> tensor<1x2xf32>
+    %view = "onnx.Transpose"(%dq) {perm = [1, 0]} : (tensor<1x2xf32>) -> tensor<2x1xf32>
+    onnx.Yield %view : tensor<2x1xf32>
+  }) : (tensor<1x2xi8>) -> tensor<2x1xf32>
+  return %value : tensor<2x1xf32>
+}
+
+// CHECK-LABEL: func.func @existing_body_stays_opaque(
+// CHECK: %[[VALUE:.*]] = "onnx.DeferredFoldable"
+// CHECK: %[[DQ:.*]] = "onnx.DequantizeLinear"
+// CHECK: %[[VIEW:.*]] = "onnx.Transpose"(%[[DQ]])
+// CHECK: onnx.Yield %[[VIEW]]
+// CHECK: return %[[VALUE]]
