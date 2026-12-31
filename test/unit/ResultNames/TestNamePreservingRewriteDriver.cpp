@@ -6,6 +6,7 @@
 
 #include "src/Dialect/ONNX/ONNXDialect.hpp"
 #include "src/Dialect/ONNX/TensorName.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -109,6 +110,24 @@ int testScopeAndListener(MLIRContext &context, bool region) {
          listener.erased != 1 || !listener.modified || !listener.namesVisible ||
          ret.getOperand(0).getDefiningOp()->getName().getStringRef() !=
              "onnx.Transpose" ||
+         TensorName(ret.getOperand(0)).getNameStr() != "logical" ||
+         failed(verify(*module));
+}
+
+int testDeferredAwareListener(MLIRContext &context) {
+  auto module = parse(context, false);
+  if (!module)
+    return 1;
+  auto function = *module->getOps<func::FuncOp>().begin();
+  RewritePatternSet patterns(&context);
+  patterns.add<ReplaceIdentity>(&context, /*operationReplacement=*/false);
+  FrozenRewritePatternSet frozen(std::move(patterns));
+  Listener listener;
+  GreedyRewriteConfig config;
+  config.enableFolding(false).enableConstantCSE(false).setListener(&listener);
+  auto result = applyPatternsOutsideDeferredFoldable(function, frozen, config);
+  auto ret = cast<func::ReturnOp>(function.front().getTerminator());
+  return failed(result) || listener.replaced != 1 || !listener.namesVisible ||
          TensorName(ret.getOperand(0)).getNameStr() != "logical" ||
          failed(verify(*module));
 }
@@ -224,7 +243,8 @@ int main() {
   int failures =
       testScopeAndListener(context, false) +
       testScopeAndListener(context, true) + testConfigAndChanged(context) +
-      testSelectedOperations(context) + testShortResultNames(context);
+      testSelectedOperations(context) + testShortResultNames(context) +
+      testDeferredAwareListener(context);
   if (failures)
     llvm::errs() << failures << " greedy rewrite driver checks failed\n";
   return failures;

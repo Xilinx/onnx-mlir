@@ -13,14 +13,19 @@
 #include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/Dominance.h"
 #include "mlir/IR/IRMapping.h"
+#include "mlir/IR/Matchers.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Rewrite/PatternApplicator.h"
+#include "mlir/Transforms/FoldUtils.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
+#include "mlir/Transforms/RegionUtils.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
@@ -28,6 +33,8 @@
 #include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Interface/DeferredConstantOpInterface.hpp"
 #include "src/Pass/Passes.hpp"
+
+#include <algorithm>
 
 using namespace mlir;
 using namespace onnx_mlir;
@@ -441,15 +448,19 @@ LogicalResult formDeferredFoldableExpressions(
   RewritePatternSet patterns(context);
   populateFormDeferredFoldableExpressionPatterns(
       patterns, PatternBenefit(1), /*requireDeferredSource=*/true);
-  onnx_mlir::ResultNamesUpdater rnUpdater;
-  if (failed(applyPatternsOutsideDeferredFoldable(function, std::move(patterns),
-          &rnUpdater,
-          /*enableFolding=*/false)))
+  GreedyRewriteConfig config;
+  config.enableFolding(false)
+      .enableConstantCSE(false)
+      .setRegionSimplificationLevel(GreedySimplifyRegionLevel::Disabled);
+  if (failed(applyPatternsOutsideDeferredFoldable(
+          function, FrozenRewritePatternSet(std::move(patterns)), config)))
     return failure();
   // This standalone pass only forms expressions. Batch body rewrites before
   // returning to the pipeline, where consumers can inspect the yielded ops.
-  if (enableQDQ)
-    return normalizeDequantizationInDeferredBodies(function, &rnUpdater);
+  if (enableQDQ) {
+    ResultNamesUpdater names;
+    return normalizeDequantizationInDeferredBodies(function, &names);
+  }
   return success();
 }
 
@@ -466,43 +477,179 @@ struct FormDeferredFoldableExpressionsPass
 
 } // namespace
 
-LogicalResult onnx_mlir::applyPatternsOutsideDeferredFoldable(
-    func::FuncOp function, RewritePatternSet &&patterns,
-    RewriterBase::Listener *listener, bool enableFolding) {
-  FrozenRewritePatternSet frozenPatterns(std::move(patterns));
-  GreedyRewriteConfig config;
-  // Restrict the selected-op greedy driver to the collected operations so
-  // insertion notifications cannot add new DeferredFoldable body operations.
-  config.setStrictness(GreedyRewriteStrictness::ExistingOps)
-      .setScope(&function.getBody())
-      .setListener(listener);
-  config.enableFolding(enableFolding);
+static bool simplifyUnprotectedRegions(Region &region, IRRewriter &rewriter,
+    const llvm::SmallPtrSetImpl<Region *> &protectedRegions, bool mergeBlocks) {
+  if (!protectedRegions.contains(&region))
+    return succeeded(simplifyRegions(rewriter, region, mergeBlocks));
 
-  for (int64_t iteration = 0; iteration < config.getMaxIterations();
+  bool changed = false;
+  for (Block &block : region)
+    for (Operation &op : block) {
+      if (isa<ONNXDeferredFoldableOp>(op))
+        continue;
+      for (Region &child : op.getRegions())
+        changed |= simplifyUnprotectedRegions(
+            child, rewriter, protectedRegions, mergeBlocks);
+    }
+  return changed;
+}
+
+static bool simplifyRegionsOutsideDeferredBodies(
+    Region &scope, IRRewriter &rewriter, GreedySimplifyRegionLevel level) {
+  if (level == GreedySimplifyRegionLevel::Disabled)
+    return false;
+
+  // The pinned region simplifier visits descendant regions recursively.
+  // Invoke it only on subtrees that contain no deferred bodies.
+  llvm::SmallPtrSet<Region *, 8> protectedRegions;
+  scope.walk<WalkOrder::PreOrder>([&](Operation *op) {
+    if (!isa<ONNXDeferredFoldableOp>(op))
+      return WalkResult::advance();
+    for (Region *region = op->getParentRegion(); region;
+        region = region->getParentRegion()) {
+      if (!protectedRegions.insert(region).second || region == &scope)
+        break;
+    }
+    return WalkResult::skip();
+  });
+  return simplifyUnprotectedRegions(scope, rewriter, protectedRegions,
+      level == GreedySimplifyRegionLevel::Aggressive);
+}
+
+struct ExistingRewriteOps : RewriterBase::ForwardingListener {
+  using ForwardingListener::ForwardingListener;
+
+  void notifyOperationErased(Operation *op) override {
+    operations.erase(op);
+    ForwardingListener::notifyOperationErased(op);
+  }
+
+  llvm::SmallPtrSet<Operation *, 16> operations;
+};
+
+static LogicalResult rewriteFunctionOutsideDeferredBodies(func::FuncOp function,
+    const FrozenRewritePatternSet &patterns, GreedyRewriteConfig config) {
+  Region *scope = config.getScope() ? config.getScope() : &function.getBody();
+  if (!function.getBody().isAncestor(scope))
+    return function.emitError("deferred rewrite scope is outside the function");
+  Operation *scopeOwner = scope->getParentOp();
+  if (isa<ONNXDeferredFoldableOp>(scopeOwner) ||
+      scopeOwner->getParentOfType<ONNXDeferredFoldableOp>())
+    return success();
+
+  // The selected-op driver must not enqueue any new body operations.
+  // Keep the caller's original set across rescans when it asked for
+  // ExistingOps.
+  const bool existingOnly =
+      config.getStrictness() == GreedyRewriteStrictness::ExistingOps;
+  ExistingRewriteOps existing(config.getListener());
+  if (existingOnly)
+    config.setListener(&existing);
+  config.setStrictness(GreedyRewriteStrictness::ExistingOps).setScope(scope);
+  IRRewriter rewriter(function.getContext(), config.getListener());
+  const int64_t limit = config.getMaxIterations();
+  for (int64_t iteration = 0;
+      limit == GreedyRewriteConfig::kNoLimit || iteration < limit;
       ++iteration) {
     // Replace the region-based greedy driver's recursive worklist collection:
     // include DeferredFoldable operations, but skip their bodies.
     SmallVector<Operation *> operations;
-    function.walk<WalkOrder::PreOrder>([&](Operation *op) -> WalkResult {
-      if (op != function)
+    bool erasedUnreachable =
+        succeeded(eraseUnreachableBlocks(rewriter, *scope, /*recurse=*/false));
+    bool topDown = config.getUseTopDownTraversal();
+    auto collect = [&](Operation *op, const WalkStage &stage) -> WalkResult {
+      if (isa<ONNXDeferredFoldableOp>(op)) {
         operations.push_back(op);
-      return isa<ONNXDeferredFoldableOp>(op) ? WalkResult::skip()
-                                             : WalkResult::advance();
-    });
+        return WalkResult::skip();
+      }
+      // As in region greedy rewriting, do not give patterns unreachable IR.
+      if (stage.isBeforeAllRegions() &&
+          llvm::any_of(op->getRegions(), [](Region &region) {
+            return !region.empty() && !region.hasOneBlock();
+          }))
+        erasedUnreachable |= succeeded(eraseUnreachableBlocks(
+            rewriter, op->getRegions(), /*recurse=*/false));
+      if (topDown ? stage.isBeforeAllRegions() : stage.isAfterAllRegions())
+        operations.push_back(op);
+      return WalkResult::advance();
+    };
+    for (Block &block : *scope)
+      for (Operation &op : block)
+        op.walk(collect);
+    if (existingOnly) {
+      if (iteration == 0)
+        existing.operations.insert_range(operations);
+      else
+        llvm::erase_if(operations,
+            [&](Operation *op) { return !existing.operations.contains(op); });
+    }
+    // The selected-op driver skips the region driver's initial constant CSE.
+    // Seed the same folder from the outer operations only.
+    if (config.isConstantCSEEnabled() && scope == &function.getBody()) {
+      OperationFolder folder(function.getContext(), config.getListener());
+      llvm::erase_if(operations, [&](Operation *op) {
+        Attribute value;
+        return matchPattern(op, m_Constant(&value)) &&
+               !folder.insertKnownConstant(op, value);
+      });
+    }
+    // Greedy uses a stack. Only its preorder traversal reverses the seeds.
+    if (topDown)
+      std::reverse(operations.begin(), operations.end());
 
     // Delegate pattern application, folding and worklist processing to greedy.
     bool changed = false;
-    if (failed(applyOpPatternsGreedily(
-            operations, frozenPatterns, config, &changed)))
-      return failure();
-    if (!changed)
-      return success();
+    LogicalResult result =
+        applyOpPatternsGreedily(operations, patterns, config, &changed);
+    changed |= simplifyRegionsOutsideDeferredBodies(
+        *scope, rewriter, config.getRegionSimplificationLevel());
+    // The rewrite limit applies to one iteration. A nonempty worklist at
+    // that limit is a failure only if we cannot make progress.
+    if (!changed && (!erasedUnreachable || failed(result)))
+      return result;
 
     // Reproduce the region-based greedy driver's fixed-point rescanning,
     // collecting new outer operations and revisiting transitive users that
     // the selected-op driver's notifications alone may not requeue.
   }
   return failure();
+}
+
+LogicalResult onnx_mlir::applyPatternsOutsideDeferredFoldable(
+    func::FuncOp function, RewritePatternSet &&patterns,
+    RewriterBase::Listener *listener, bool enableFolding) {
+  GreedyRewriteConfig config;
+  config.setListener(listener).enableFolding(enableFolding);
+  return rewriteFunctionOutsideDeferredBodies(
+      function, FrozenRewritePatternSet(std::move(patterns)), config);
+}
+
+LogicalResult onnx_mlir::applyPatternsOutsideDeferredFoldable(Operation *root,
+    const FrozenRewritePatternSet &patterns, GreedyRewriteConfig config) {
+  NamePreservingListener listener(config.getListener());
+  config.setListener(&listener);
+  if (auto function = dyn_cast<func::FuncOp>(root))
+    return rewriteFunctionOutsideDeferredBodies(function, patterns, config);
+
+  auto module = dyn_cast<ModuleOp>(root);
+  if (!module)
+    return root->emitError(
+        "expected a module or function for deferred rewrites");
+  if (Region *scope = config.getScope()) {
+    Operation *owner = scope->getParentOp();
+    auto function = dyn_cast<func::FuncOp>(owner);
+    if (!function)
+      function = owner->getParentOfType<func::FuncOp>();
+    if (!function || function->getParentOp() != module.getOperation())
+      return module.emitError(
+          "deferred rewrite scope is outside a module function");
+    return rewriteFunctionOutsideDeferredBodies(function, patterns, config);
+  }
+  for (auto function : module.getOps<func::FuncOp>())
+    if (failed(
+            rewriteFunctionOutsideDeferredBodies(function, patterns, config)))
+      return failure();
+  return success();
 }
 
 FailureOr<Value> onnx_mlir::formDeferredFoldableExpression(

@@ -9,6 +9,7 @@
 #include "src/Dialect/ONNX/OnnxElementsAttrBuilder.hpp"
 #include "src/Dialect/ONNX/TensorName.hpp"
 #include "src/Dialect/ONNX/Transforms/ConstProp.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Interface/DequantizationOpInterface.hpp"
 
 #include "mlir/Bytecode/BytecodeWriter.h"
@@ -260,6 +261,146 @@ int testBottomUpFormationWithSharedOperand(MLIRContext &context) {
   if (clonedAdd.getA() != clonedAdd.getB())
     return 1;
   return 0;
+}
+
+struct RecordMarkedOperations : RewritePattern {
+  RecordMarkedOperations(
+      MLIRContext *context, SmallVectorImpl<StringRef> &visited)
+      : RewritePattern(MatchAnyOpTypeTag{}, PatternBenefit(1), context),
+        visited(visited) {}
+
+  LogicalResult matchAndRewrite(
+      Operation *op, PatternRewriter & /*rewriter*/) const override {
+    if (auto marker = op->getAttrOfType<StringAttr>("test.marker"))
+      visited.push_back(marker.getValue());
+    return failure();
+  }
+
+  SmallVectorImpl<StringRef> &visited;
+};
+
+struct ReplaceMarkedNeg : OpRewritePattern<ONNXNegOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      ONNXNegOp op, PatternRewriter &rewriter) const override {
+    auto marker = op->getAttrOfType<StringAttr>("test.marker");
+    if (!marker || marker.getValue() != "child")
+      return failure();
+    Operation *replacement = rewriter.clone(*op);
+    rewriter.modifyOpInPlace(replacement, [&] {
+      replacement->setAttr("test.marker", rewriter.getStringAttr("new child"));
+    });
+    rewriter.replaceOp(op, replacement->getResults());
+    return success();
+  }
+};
+
+int testTraversalOutsideDeferredBodies(MLIRContext &context) {
+  auto module = parseModule(context, R"mlir(
+    func.func @test(%condition: tensor<i1>, %x: tensor<2xf32>)
+        -> (tensor<2xf32>, tensor<2xf32>, tensor<2xf32>) {
+      %weight = "onnx.InitializerSource"() {kind = "onnx_model", name = "weight", path = "unread.onnx", scope = []} : () -> tensor<2xf32>
+      %result = "onnx.If"(%condition) ({
+        %child = "onnx.Neg"(%x) {test.marker = "child"} : (tensor<2xf32>) -> tensor<2xf32>
+        onnx.Yield %child : tensor<2xf32>
+      }, {
+        onnx.Yield %x : tensor<2xf32>
+      }) {test.marker = "parent"} : (tensor<i1>) -> tensor<2xf32>
+      %deferred = "onnx.DeferredFoldable"(%weight) ({
+      ^bb0(%arg: tensor<2xf32>):
+        %body = "onnx.Neg"(%arg) {test.marker = "deferred body"} : (tensor<2xf32>) -> tensor<2xf32>
+        onnx.Yield %body : tensor<2xf32>
+      }) : (tensor<2xf32>) -> tensor<2xf32>
+      %sibling = "onnx.Neg"(%result) {test.marker = "sibling"} : (tensor<2xf32>) -> tensor<2xf32>
+      func.return %result, %deferred, %sibling : tensor<2xf32>, tensor<2xf32>, tensor<2xf32>
+    }
+  )mlir");
+  if (!module)
+    return 1;
+
+  SmallVector<StringRef> visited;
+  RewritePatternSet patterns(&context);
+  patterns.add<RecordMarkedOperations>(&context, visited);
+  FrozenRewritePatternSet frozen(std::move(patterns));
+  for (bool topDown : {false, true}) {
+    GreedyRewriteConfig config;
+    config.setUseTopDownTraversal(topDown)
+        .setRegionSimplificationLevel(GreedySimplifyRegionLevel::Disabled)
+        .setMaxIterations(GreedyRewriteConfig::kNoLimit)
+        .enableFolding(false)
+        .enableConstantCSE(false);
+    visited.clear();
+    if (failed(applyPatternsGreedily(
+            *module->getOps<func::FuncOp>().begin(), frozen, config)))
+      return 1;
+    llvm::erase(visited, "deferred body");
+    SmallVector<StringRef> expected = visited;
+    visited.clear();
+    if (failed(applyPatternsOutsideDeferredFoldable(*module, frozen, config)) ||
+        visited != expected)
+      return 1;
+  }
+
+  auto function = *module->getOps<func::FuncOp>().begin();
+  auto branchOp = *function.getOps<ONNXIfOp>().begin();
+  GreedyRewriteConfig scoped;
+  scoped.setScope(&branchOp->getRegion(0))
+      .setRegionSimplificationLevel(GreedySimplifyRegionLevel::Disabled)
+      .enableFolding(false)
+      .enableConstantCSE(false);
+  visited.clear();
+  if (failed(applyPatternsOutsideDeferredFoldable(*module, frozen, scoped)) ||
+      visited.size() != 1 || visited.front() != "child")
+    return 1;
+
+  // A rescan must honor the caller's strictness even when a new operation
+  // was inserted outside any deferred body.
+  RewritePatternSet replacementPatterns(&context);
+  replacementPatterns.add<ReplaceMarkedNeg>(&context);
+  replacementPatterns.add<RecordMarkedOperations>(&context, visited);
+  FrozenRewritePatternSet replacements(std::move(replacementPatterns));
+  Block &childBlock = branchOp->getRegion(0).front();
+  for (auto strictness : {GreedyRewriteStrictness::ExistingOps,
+           GreedyRewriteStrictness::ExistingAndNewOps}) {
+    childBlock.front().setAttr(
+        "test.marker", StringAttr::get(&context, "child"));
+    scoped.setStrictness(strictness);
+    visited.clear();
+    if (failed(applyPatternsOutsideDeferredFoldable(
+            *module, replacements, scoped)))
+      return 1;
+    auto marker = childBlock.front().getAttrOfType<StringAttr>("test.marker");
+    if (!marker || marker.getValue() != "new child" ||
+        llvm::is_contained(visited, "new child") !=
+            (strictness == GreedyRewriteStrictness::ExistingAndNewOps))
+      return 1;
+  }
+  return 0;
+}
+
+int testSkipUnreachableOperations(MLIRContext &context) {
+  auto module = parseModule(context, R"mlir(
+    func.func @test(%input: tensor<2xf32>) -> tensor<2xf32> {
+      func.return %input : tensor<2xf32>
+    ^unreachable:
+      %data = onnx.Constant dense<1.0> : tensor<2xf32>
+      %dead = "onnx.Neg"(%data) {test.marker = "unreachable"} : (tensor<2xf32>) -> tensor<2xf32>
+      func.return %dead : tensor<2xf32>
+    }
+  )mlir");
+  if (!module)
+    return 1;
+  SmallVector<StringRef> visited;
+  RewritePatternSet patterns(&context);
+  patterns.add<RecordMarkedOperations>(&context, visited);
+  GreedyRewriteConfig config;
+  config.enableFolding(false).enableConstantCSE(false);
+  if (failed(applyPatternsOutsideDeferredFoldable(
+          *module, FrozenRewritePatternSet(std::move(patterns)), config)))
+    return 1;
+  auto function = *module->getOps<func::FuncOp>().begin();
+  return !visited.empty() || !function.getBody().hasOneBlock();
 }
 
 int testBottomUpFormationWithDenseSibling(MLIRContext &context) {
@@ -656,6 +797,8 @@ int main() {
       testCrossDialectFormation(context) +
       testBottomUpFormationWithSharedOperand(context) +
       testBottomUpFormationWithDenseSibling(context) +
+      testTraversalOutsideDeferredBodies(context) +
+      testSkipUnreachableOperations(context) +
       testRejectNondeterministicFormation(context) +
       testPeelOneInternalOperand(context) +
       testPeelMultipleInternalOperands(context) +

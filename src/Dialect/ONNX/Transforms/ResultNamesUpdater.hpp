@@ -15,6 +15,20 @@ public:
       mlir::Operation *op, mlir::ValueRange replacement) override;
 };
 
+/// Update ResultNames before forwarding replacement notifications.
+class NamePreservingListener : public mlir::RewriterBase::ForwardingListener {
+public:
+  using ForwardingListener::ForwardingListener;
+
+  void notifyOperationReplaced(
+      mlir::Operation *op, mlir::Operation *replacement) override;
+  void notifyOperationReplaced(
+      mlir::Operation *op, mlir::ValueRange replacements) override;
+
+private:
+  ResultNamesUpdater updater;
+};
+
 /// Like mlir::applyPatternsGreedily for an operation, propagating ResultNames
 /// before forwarding rewrite notifications to the caller's listener.
 mlir::LogicalResult applyPatternsGreedilyWithResultNames(mlir::Operation *op,

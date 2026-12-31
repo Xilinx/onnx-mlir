@@ -9,6 +9,7 @@
 
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Rewrite/FrozenRewritePatternSet.h"
+#include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 
 #include <optional>
 
@@ -37,12 +38,17 @@ void populateFormDeferredFoldableExpressionPatterns(
 mlir::FailureOr<mlir::Value> formDeferredFoldableExpression(
     mlir::Operation *op, mlir::RewriterBase &rewriter);
 
-// Rewrite operations nested in `function` to a fixed point, treating each
-// DeferredFoldable operation as a leaf: patterns may rewrite the operation
-// itself, but neither patterns nor folding visit its body.
-// Use instead of mlir::applyPatternsGreedily when a pass must retain deferred
-// computations. `enableFolding` controls folding of the visited operations.
-// Returns failure if rewriting does not converge.
+/// Rewrite a function or each direct function of a module to a fixed point.
+/// Patterns and folding can visit DeferredFoldable operations but never enter
+/// their bodies, including those created during rewriting. Preserve ResultNames
+/// before forwarding notifications to any listener in `config`.
+mlir::LogicalResult applyPatternsOutsideDeferredFoldable(mlir::Operation *root,
+    const mlir::FrozenRewritePatternSet &patterns,
+    mlir::GreedyRewriteConfig config);
+
+// Deprecated compatibility overload for callers that supply their own
+// ResultNames listener. Use the config overload with only supplemental
+// listeners.
 mlir::LogicalResult applyPatternsOutsideDeferredFoldable(
     mlir::func::FuncOp function, mlir::RewritePatternSet &&patterns,
     mlir::RewriterBase::Listener *listener, bool enableFolding);
