@@ -366,6 +366,9 @@ LogicalResult moveDataMovementBeforeDequantization(Operation *op,
   auto inputType = dyn_cast<TensorType>(data.getType());
   if (!inputType)
     return rewriter.notifyMatchFailure(op, "expected a tensor input");
+  auto expressedType = dyn_cast<TensorType>(dqOp->getResult(0).getType());
+  if (!expressedType)
+    return rewriter.notifyMatchFailure(op, "expected a tensor DQ result");
   // Axis-dependent stored types would also need their parameters transformed.
   Type elementType = inputType.getElementType();
   if (isa<quant::QuantizedType>(elementType) &&
@@ -378,6 +381,9 @@ LogicalResult moveDataMovementBeforeDequantization(Operation *op,
     auto resultType = dyn_cast<TensorType>(type);
     if (!resultType)
       return rewriter.notifyMatchFailure(op, "expected tensor results");
+    // ONNX can encode a conversion in the result type of a data movement op.
+    if (resultType.getElementType() != expressedType.getElementType())
+      return rewriter.notifyMatchFailure(op, "data movement changes dtype");
     // Initial formation can precede shape inference. In a deferred body keep
     // the result shape as declared and change only the element type.
     if (!insideDeferred && (!resultType.hasRank() || !inputType.hasRank()))
