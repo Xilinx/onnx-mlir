@@ -32,7 +32,7 @@ func.func @transpose_deferred_dq(%runtime: tensor<2x1xf32>) -> tensor<2x1xf32> {
 // CHECK: onnx.Yield %[[DQ]]
 // CHECK: "onnx.Add"(%[[W]], %[[RUNTIME]])
 
-// A per-axis DQ would need its axis adjusted after the transpose.
+// Transposing the stored values remaps the quantization axis from 1 to 0.
 func.func @transpose_per_axis_dq() -> tensor<2x1xf32> {
   %w = "onnx.InitializerSource"() {kind = "onnx_model", name = "w", path = "unused.onnx", scope = []} : () -> tensor<1x2xi8>
   %scale = onnx.Constant dense<[0.5, 0.25]> : tensor<2xf32>
@@ -43,9 +43,17 @@ func.func @transpose_per_axis_dq() -> tensor<2x1xf32> {
 }
 
 // CHECK-LABEL: func.func @transpose_per_axis_dq(
-// CHECK: %[[D:.*]] = "onnx.DequantizeLinear"
-// CHECK: %[[T:.*]] = "onnx.Transpose"(%[[D]])
-// CHECK: onnx.Yield %[[T]]
+// CHECK-DAG: %[[SCALE:[^ ]+]] = onnx.Constant dense<[5.000000e-01, 2.500000e-01]> : tensor<2xf32>
+// CHECK-DAG: %[[ZERO:[^ ]+]] = onnx.Constant dense<0> : tensor<2xi8>
+// CHECK-DAG: %[[WEIGHT:[^ ]+]] = "onnx.InitializerSource"
+// CHECK: %[[RESULT:[^ ]+]] = "onnx.DeferredFoldable"(%[[WEIGHT]], %[[SCALE]], %[[ZERO]])
+// CHECK: ^bb0(%[[DATA:[^:]+]]: tensor<1x2xi8>, %[[S:[^:]+]]: tensor<2xf32>, %[[Z:[^:]+]]: tensor<2xi8>)
+// CHECK: %[[T:[^ ]+]] = "onnx.Transpose"(%[[DATA]]) {perm = [1, 0]}
+// CHECK-SAME: -> tensor<2x1xi8>
+// CHECK: %[[D:[^ ]+]] = "onnx.DequantizeLinear"(%[[T]], %[[S]], %[[Z]])
+// CHECK-SAME: axis = 0 : si64
+// CHECK: onnx.Yield %[[D]] : tensor<2x1xf32>
+// CHECK: return %[[RESULT]] : tensor<2x1xf32>
 
 // Normalizing deferred DQ leaves ordinary dense QuantizeLinear folding off.
 func.func @keep_dense_quantize() -> (tensor<1xf32>, tensor<1xi8>) {

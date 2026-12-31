@@ -15,6 +15,7 @@
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Quant/IR/QuantTypes.h"
 #include "mlir/Dialect/Tosa/IR/TosaOps.h"
+#include "mlir/Dialect/Utils/IndexingUtils.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/Diagnostics.h"
 #include "mlir/IR/Dominance.h"
@@ -38,6 +39,7 @@
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 #include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Interface/DeferredConstantOpInterface.hpp"
+#include "src/Interface/DequantizationOpInterface.hpp"
 #include "src/Interface/StructuralOperandOpInterface.hpp"
 #include "src/Pass/Passes.hpp"
 
@@ -352,17 +354,156 @@ LogicalResult verifyDataMovementCandidate(Operation *candidate) {
   return verify(candidate, /*verifyRecursively=*/false);
 }
 
-// Move layout operations before per-tensor DQ as part of formation,
+LogicalResult moveDataMovementBeforeDequantization(Operation *op,
+    OpOperand &dataOperand, RewriterBase &rewriter,
+    std::optional<int64_t> transposedAxis = std::nullopt) {
+  Operation *dqOp = dataOperand.getOwner();
+  Value data = dataOperand.get();
+  bool insideDeferred = isa<ONNXDeferredFoldableOp>(op->getParentOp());
+  if (!insideDeferred && !isConstantOrDeferredValue(data))
+    return rewriter.notifyMatchFailure(op, "DQ input is not constant");
+
+  auto inputType = dyn_cast<TensorType>(data.getType());
+  if (!inputType)
+    return rewriter.notifyMatchFailure(op, "expected a tensor input");
+  // Axis-dependent stored types would also need their parameters transformed.
+  Type elementType = inputType.getElementType();
+  if (isa<quant::QuantizedType>(elementType) &&
+      !isa<quant::UniformQuantizedType>(elementType))
+    return rewriter.notifyMatchFailure(
+        op, "stored element type has axis-dependent quantization");
+
+  SmallVector<Type> movementResultTypes;
+  for (Type type : op->getResultTypes()) {
+    auto resultType = dyn_cast<TensorType>(type);
+    if (!resultType)
+      return rewriter.notifyMatchFailure(op, "expected tensor results");
+    // Initial formation can precede shape inference. In a deferred body keep
+    // the result shape as declared and change only the element type.
+    if (!insideDeferred && (!resultType.hasRank() || !inputType.hasRank()))
+      return rewriter.notifyMatchFailure(
+          op, "expected ranked types outside a deferred body");
+    movementResultTypes.push_back(resultType.clone(elementType));
+  }
+
+  // Preserve the data movement and its parameters while changing its element
+  // type. ResultNames for the expressed value follow the replacement DQ.
+  NamedAttrList attrs(op->getAttrDictionary());
+  attrs.erase("onnx_node_name");
+  attrs.erase("ResultNames");
+  SmallVector<Value> operands(op->getOperands());
+  operands[0] = data;
+  OperationState state(op->getLoc(), op->getName());
+  state.addOperands(operands);
+  state.addTypes(movementResultTypes);
+  state.addAttributes(attrs);
+  OwningOpRef<Operation *> candidate(Operation::create(state));
+  if (failed(verifyDataMovementCandidate(candidate.get())))
+    return rewriter.notifyMatchFailure(
+        op, "data movement rejects the stored tensor type");
+  Operation *movement = rewriter.insert(candidate.release());
+
+  // A Split shares one movement operation across the dequantized results.
+  SmallVector<Value> replacements;
+  for (auto [value, resultType] :
+      llvm::zip_equal(movement->getResults(), op->getResultTypes())) {
+    Operation *replacement = dqOp->clone();
+    replacement->setOperand(dataOperand.getOperandNumber(), value);
+    replacement->getResult(0).setType(resultType);
+    replacement->removeAttr("onnx_node_name");
+    replacement->removeAttr("ResultNames");
+    if (transposedAxis)
+      cast<ONNXDequantizeLinearOp>(replacement).setAxis(*transposedAxis);
+    rewriter.insert(replacement);
+    replacements.push_back(replacement->getResult(0));
+  }
+  rewriter.replaceOp(op, replacements);
+  if (insideDeferred && dqOp->use_empty())
+    rewriter.eraseOp(dqOp);
+  return success();
+}
+
+SmallVector<int64_t> getTransposePermutation(Operation *op, ShapedType input) {
+  SmallVector<int64_t> axes;
+  if (auto transpose = dyn_cast<ONNXTransposeOp>(op)) {
+    if (ArrayAttr perm = transpose.getPermAttr()) {
+      for (Attribute axis : perm)
+        axes.push_back(cast<IntegerAttr>(axis).getValue().getSExtValue());
+    } else if (input.hasRank()) {
+      for (int64_t axis = input.getRank(); axis > 0; --axis)
+        axes.push_back(axis - 1);
+    }
+    return axes;
+  }
+
+  if (auto transpose = dyn_cast<tosa::TransposeOp>(op)) {
+    Value permutation = transpose.getPerms();
+    if (auto arg = dyn_cast<BlockArgument>(permutation)) {
+      if (auto deferred =
+              dyn_cast<ONNXDeferredFoldableOp>(arg.getOwner()->getParentOp()))
+        permutation = deferred.getCaptures()[arg.getArgNumber()];
+    }
+    DenseIntElementsAttr elements;
+    if (matchPattern(permutation, m_Constant(&elements)))
+      for (const APInt &axis : elements.getValues<APInt>())
+        axes.push_back(axis.getSExtValue());
+  }
+  return axes;
+}
+
+std::optional<int64_t> getTransposedQuantizationAxis(
+    Operation *op, ONNXDequantizeLinearOp dq) {
+  ShapedType dataType = cast<ShapedType>(dq.getX().getType());
+  ShapedType scaleType = cast<ShapedType>(dq.getXScale().getType());
+  ShapedType zeroType;
+  if (!isNoneValue(dq.getXZeroPoint()))
+    zeroType = cast<ShapedType>(dq.getXZeroPoint().getType());
+  // Transposing per-axis parameters only changes their axis. Blocked
+  // parameters would also need the scale and zero-point tensors transposed.
+  if (dq.getBlockSize() != 0 || !scaleType.hasRank() ||
+      scaleType.getRank() > 1 ||
+      (zeroType && (!zeroType.hasRank() || zeroType.getRank() > 1)))
+    return std::nullopt;
+
+  SmallVector<int64_t> perm = getTransposePermutation(op, dataType);
+  int64_t rank = perm.size();
+  if ((dataType.hasRank() && dataType.getRank() != rank) ||
+      !isPermutationVector(perm))
+    return std::nullopt;
+  int64_t axis = dq.getAxis();
+  if (axis < 0)
+    axis += rank;
+  auto position = llvm::find(perm, axis);
+  if (position == perm.end())
+    return std::nullopt;
+  return std::distance(perm.begin(), position);
+}
+
+// Move layout operations before DQ as part of formation,
 // independent of the passes and options that fold materialized constants.
 LogicalResult normalizeDeferredDataMovement(
     Operation *op, RewriterBase &rewriter) {
   if (!isa_and_nonnull<ONNXSliceOp, ONNXTransposeOp, ONNXReshapeOp,
-          ONNXSqueezeOp, ONNXUnsqueezeOp, ONNXTileOp, tosa::ReshapeOp,
-          tosa::SliceOp, tosa::TransposeOp, tosa::TileOp>(op))
+          ONNXSqueezeOp, ONNXUnsqueezeOp, ONNXTileOp, ONNXSplitOp,
+          tosa::ReshapeOp, tosa::SliceOp, tosa::TransposeOp, tosa::TileOp>(op))
     return failure();
   OpBuilder::InsertionGuard guard(rewriter);
   rewriter.setInsertionPoint(op);
-  return sinkPerTensorDequantizationAfterDataMovement(op, rewriter);
+  auto dqOp = op->getOperand(0).getDefiningOp<DequantizationOpInterface>();
+  if (!dqOp)
+    return failure();
+  if (OpOperand *data = dqOp.getPerTensorDataOperand())
+    return moveDataMovementBeforeDequantization(op, *data, rewriter);
+  if (!isa<ONNXTransposeOp, tosa::TransposeOp>(op))
+    return failure();
+  auto onnxDQ = dyn_cast<ONNXDequantizeLinearOp>(dqOp.getOperation());
+  if (!onnxDQ)
+    return failure();
+  auto axis = getTransposedQuantizationAxis(op, onnxDQ);
+  if (!axis)
+    return failure();
+  return moveDataMovementBeforeDequantization(
+      op, onnxDQ.getXMutable(), rewriter, axis);
 }
 
 // Run formation rules before the outer worklist can inspect the new yield.
@@ -518,57 +659,12 @@ struct FormDeferredFoldableExpressionsPass
 
 LogicalResult onnx_mlir::sinkPerTensorDequantizationAfterDataMovement(
     Operation *op, RewriterBase &rewriter) {
-  auto dqOp = op->getOperand(0).getDefiningOp<ONNXDequantizeLinearOp>();
-  if (!dqOp || dqOp.getBlockSize() != 0 || !isPerTensorDequant(dqOp))
+  auto dqOp = op->getOperand(0).getDefiningOp<DequantizationOpInterface>();
+  OpOperand *dataOperand = dqOp ? dqOp.getPerTensorDataOperand() : nullptr;
+  if (!dataOperand)
     return rewriter.notifyMatchFailure(op, "operand 0 is not a per-tensor DQ");
 
-  Value data = dqOp.getX();
-  bool insideDeferred = isa<ONNXDeferredFoldableOp>(op->getParentOp());
-  if (!insideDeferred && !isConstantOrDeferredValue(data))
-    return rewriter.notifyMatchFailure(op, "DQ input is not constant");
-
-  auto resultType = dyn_cast<RankedTensorType>(op->getResult(0).getType());
-  auto inputType = dyn_cast<RankedTensorType>(data.getType());
-  if (!resultType || !inputType)
-    return rewriter.notifyMatchFailure(op, "result or DQ input is not ranked");
-
-  // Axis-dependent stored types would also need their parameters transformed.
-  Type elementType = inputType.getElementType();
-  if (isa<quant::QuantizedType>(elementType) &&
-      !isa<quant::UniformQuantizedType>(elementType))
-    return rewriter.notifyMatchFailure(
-        op, "stored element type has axis-dependent quantization");
-
-  // Preserve the data movement and its parameters while changing its element
-  // type. ResultNames for the expressed value follow the replacement DQ.
-  NamedAttrList attrs(op->getAttrDictionary());
-  attrs.erase("onnx_node_name");
-  attrs.erase("ResultNames");
-  SmallVector<Value> operands(op->getOperands());
-  operands[0] = data;
-  OperationState state(op->getLoc(), op->getName());
-  state.addOperands(operands);
-  state.addTypes(resultType.clone(elementType));
-  state.addAttributes(attrs);
-  OwningOpRef<Operation *> candidate(Operation::create(state));
-  if (failed(verifyDataMovementCandidate(candidate.get())))
-    return rewriter.notifyMatchFailure(
-        op, "data movement rejects the stored tensor type");
-  Operation *movement = rewriter.insert(candidate.release());
-
-  auto replacement =
-      ONNXDequantizeLinearOp::create(rewriter, dqOp.getLoc(), resultType,
-          movement->getResult(0), dqOp.getXScale(), dqOp.getXZeroPoint());
-  for (NamedAttribute attr : dqOp->getAttrs()) {
-    auto name = attr.getName().strref();
-    if (name != "onnx_node_name" && name != "ResultNames")
-      replacement->setAttr(attr.getName(), attr.getValue());
-  }
-
-  rewriter.replaceOp(op, replacement.getY());
-  if (insideDeferred && dqOp->use_empty())
-    rewriter.eraseOp(dqOp);
-  return success();
+  return moveDataMovementBeforeDequantization(op, *dataOperand, rewriter);
 }
 
 static bool simplifyUnprotectedRegions(Region &region, IRRewriter &rewriter,
