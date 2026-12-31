@@ -16,9 +16,12 @@
 #include "mlir/Dialect/Quant/IR/QuantTypes.h"
 #include "mlir/Dialect/Tosa/IR/TosaOps.h"
 #include "mlir/IR/BuiltinOps.h"
+#include "mlir/IR/Diagnostics.h"
 #include "mlir/IR/Dominance.h"
 #include "mlir/IR/IRMapping.h"
 #include "mlir/IR/Matchers.h"
+#include "mlir/IR/OwningOpRef.h"
+#include "mlir/IR/Verifier.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Rewrite/PatternApplicator.h"
@@ -29,6 +32,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/Support/Threading.h"
 
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
@@ -337,19 +341,15 @@ private:
   }
 };
 
-bool isTosaDataMovementElementType(Type elementType) {
-  if (auto integer = dyn_cast<IntegerType>(elementType))
-    return !integer.isSigned();
-  if (isa<FloatType>(elementType))
-    return true;
-
-  // TOSA's tensor constraint accepts specific quantized storage widths.
-  // Axis-dependent quantized types also need their parameters transformed.
-  auto uniform = dyn_cast<quant::UniformQuantizedType>(elementType);
-  if (!uniform)
-    return false;
-  unsigned width = uniform.getStorageTypeIntegralWidth();
-  return width == 4 || width == 8 || width == 16 || width == 32;
+LogicalResult verifyDataMovementCandidate(Operation *candidate) {
+  // An invalid candidate is a match failure. Keep diagnostics from other
+  // threads visible while the verifier checks this detached operation.
+  const auto threadId = llvm::get_threadid();
+  ScopedDiagnosticHandler diagnostics(
+      candidate->getContext(), [threadId](mlir::Diagnostic &) {
+        return success(llvm::get_threadid() == threadId);
+      });
+  return verify(candidate, /*verifyRecursively=*/false);
 }
 
 // Move layout operations before per-tensor DQ as part of formation,
@@ -532,10 +532,12 @@ LogicalResult onnx_mlir::sinkPerTensorDequantizationAfterDataMovement(
   if (!resultType || !inputType)
     return rewriter.notifyMatchFailure(op, "result or DQ input is not ranked");
 
-  if (isa<tosa::TosaDialect>(op->getDialect()) &&
-      !isTosaDataMovementElementType(inputType.getElementType()))
+  // Axis-dependent stored types would also need their parameters transformed.
+  Type elementType = inputType.getElementType();
+  if (isa<quant::QuantizedType>(elementType) &&
+      !isa<quant::UniformQuantizedType>(elementType))
     return rewriter.notifyMatchFailure(
-        op, "TOSA cannot move this element type");
+        op, "stored element type has axis-dependent quantization");
 
   // Preserve the data movement and its parameters while changing its element
   // type. ResultNames for the expressed value follow the replacement DQ.
@@ -546,9 +548,13 @@ LogicalResult onnx_mlir::sinkPerTensorDequantizationAfterDataMovement(
   operands[0] = data;
   OperationState state(op->getLoc(), op->getName());
   state.addOperands(operands);
-  state.addTypes(resultType.clone(inputType.getElementType()));
+  state.addTypes(resultType.clone(elementType));
   state.addAttributes(attrs);
-  Operation *movement = rewriter.create(state);
+  OwningOpRef<Operation *> candidate(Operation::create(state));
+  if (failed(verifyDataMovementCandidate(candidate.get())))
+    return rewriter.notifyMatchFailure(
+        op, "data movement rejects the stored tensor type");
+  Operation *movement = rewriter.insert(candidate.release());
 
   auto replacement =
       ONNXDequantizeLinearOp::create(rewriter, dqOp.getLoc(), resultType,
