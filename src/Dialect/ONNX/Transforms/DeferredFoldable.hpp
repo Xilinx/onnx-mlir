@@ -34,7 +34,7 @@ mlir::LogicalResult sinkPerTensorDequantizationAfterDataMovement(
 // first. Set requireDeferredSource=false to also retain compiler-owned constant
 // expressions. Run these patterns with applyPatternsOutsideDeferredFoldable
 // to keep expression bodies opaque. Formation moves per-tensor DQ after
-// eligible ONNX data movement. Optional body patterns handle additional ops
+// eligible ONNX and TOSA data movement. Optional body patterns handle other ops
 // before a caller can inspect the yielded producer.
 void populateFormDeferredFoldableExpressionPatterns(
     mlir::RewritePatternSet &patterns,
