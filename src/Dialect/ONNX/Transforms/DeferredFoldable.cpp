@@ -388,16 +388,14 @@ LogicalResult moveDataMovementBeforeDequantization(Operation *op,
 
   // Preserve the data movement and its parameters while changing its element
   // type. ResultNames for the expressed value follow the replacement DQ.
-  NamedAttrList attrs(op->getAttrDictionary());
-  attrs.erase("onnx_node_name");
-  attrs.erase("ResultNames");
   SmallVector<Value> operands(op->getOperands());
   operands[0] = data;
   OperationState state(op->getLoc(), op->getName());
   state.addOperands(operands);
   state.addTypes(movementResultTypes);
-  state.addAttributes(attrs);
+  state.addAttributes(op->getAttrs());
   OwningOpRef<Operation *> candidate(Operation::create(state));
+  clearONNXNameAttrs(candidate.get());
   if (failed(verifyDataMovementCandidate(candidate.get())))
     return rewriter.notifyMatchFailure(
         op, "data movement rejects the stored tensor type");
@@ -410,8 +408,7 @@ LogicalResult moveDataMovementBeforeDequantization(Operation *op,
     Operation *replacement = dqOp->clone();
     replacement->setOperand(dataOperand.getOperandNumber(), value);
     replacement->getResult(0).setType(resultType);
-    replacement->removeAttr("onnx_node_name");
-    replacement->removeAttr("ResultNames");
+    clearONNXNameAttrs(replacement);
     if (transposedAxis)
       cast<ONNXDequantizeLinearOp>(replacement).setAxis(*transposedAxis);
     rewriter.insert(replacement);
