@@ -78,29 +78,29 @@ func.func @forward_seq1_optional_outputs(
 // OFF: "onnx.LSTM"
 // -----
 
-// Multi-step expansion uses an onnx.Loop; sequence_lens causes state masks.
+// Multi-step expansion uses an onnx.Loop. Check that masking uses the
+// hidden and cell inputs for valid entries and zero for inactive entries.
 func.func @forward_seq4_masked(
     %x: tensor<4x3x2xf32>, %w: tensor<1x12x2xf32>,
-    %r: tensor<1x12x3xf32>, %lens: tensor<3xi32>)
+    %r: tensor<1x12x3xf32>, %lens: tensor<3xi32>,
+    %initial_h: tensor<1x3x3xf32>, %initial_c: tensor<1x3x3xf32>)
     -> (tensor<4x1x3x3xf32>, tensor<1x3x3xf32>, tensor<1x3x3xf32>) {
   %none = "onnx.NoValue"() {value} : () -> none
-  %y, %yh, %yc = "onnx.LSTM"(%x, %w, %r, %none, %lens, %none, %none, %none)
+  %y, %yh, %yc = "onnx.LSTM"(%x, %w, %r, %none, %lens, %initial_h, %initial_c, %none)
       {direction = "forward", hidden_size = 3 : si64, layout = 0 : si64}
       : (tensor<4x3x2xf32>, tensor<1x12x2xf32>, tensor<1x12x3xf32>,
-         none, tensor<3xi32>, none, none, none)
+         none, tensor<3xi32>, tensor<1x3x3xf32>, tensor<1x3x3xf32>, none)
       -> (tensor<4x1x3x3xf32>, tensor<1x3x3xf32>, tensor<1x3x3xf32>)
   return %y, %yh, %yc : tensor<4x1x3x3xf32>, tensor<1x3x3xf32>, tensor<1x3x3xf32>
 }
 
 // LOOP-LABEL:  func.func @forward_seq4_masked
-// LOOP-SAME:   ([[PARAM_0_:%.+]]: tensor<4x3x2xf32>, [[PARAM_1_:%.+]]: tensor<1x12x2xf32>, [[PARAM_2_:%.+]]: tensor<1x12x3xf32>, [[PARAM_3_:%.+]]: tensor<3xi32>) -> (tensor<4x1x3x3xf32>, tensor<1x3x3xf32>, tensor<1x3x3xf32>) {
+// LOOP-SAME:   ([[PARAM_0_:%.+]]: tensor<4x3x2xf32>, [[PARAM_1_:%.+]]: tensor<1x12x2xf32>, [[PARAM_2_:%.+]]: tensor<1x12x3xf32>, [[PARAM_3_:%.+]]: tensor<3xi32>, [[INITIAL_H:%.+]]: tensor<1x3x3xf32>, [[INITIAL_C:%.+]]: tensor<1x3x3xf32>) -> (tensor<4x1x3x3xf32>, tensor<1x3x3xf32>, tensor<1x3x3xf32>) {
 // LOOP-DAG:       [[VAR_0_:%.+]] = onnx.Constant dense<true> : tensor<i1>
 // LOOP-DAG:       [[VAR_1_:%.+]] = "onnx.NoValue"() {value} : () -> none
 // LOOP-DAG:       [[VAR_2_:%.+]] = onnx.Constant dense<4> : tensor<i64>
 // LOOP-DAG:       [[VAR_3_:%.+]] = onnx.Constant dense<0> : tensor<i32>
 // LOOP-DAG:       [[VAR_4_:%.+]] = onnx.Constant dense<0.000000e+00> : tensor<3x3xf32>
-// LOOP-DAG:       [[VAR_5_:%.+]] = onnx.Constant dense<0.000000e+00> : tensor<3x3xf32>
-// LOOP-DAG:       [[VAR_6_:%.+]] = onnx.Constant dense<0.000000e+00> : tensor<3x3xf32>
 // LOOP-DAG:       [[VAR_7_:%.+]] = onnx.Constant dense<9> : tensor<1xi64>
 // LOOP-DAG:       [[VAR_8_:%.+]] = onnx.Constant dense<6> : tensor<1xi64>
 // LOOP-DAG:       [[VAR_9_:%.+]] = onnx.Constant dense<3> : tensor<1xi64>
@@ -126,10 +126,12 @@ func.func @forward_seq4_masked(
 // LOOP-DAG:       [[VAR_29_:%.+]] = "onnx.Slice"([[VAR_15_]], [[VAR_17_]], [[VAR_9_]], [[VAR_17_]], [[VAR_13_]]) : (tensor<9xf32>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>) -> tensor<3xf32>
 // LOOP-DAG:       [[VAR_30_:%.+]] = "onnx.Slice"([[VAR_15_]], [[VAR_9_]], [[VAR_8_]], [[VAR_17_]], [[VAR_13_]]) : (tensor<9xf32>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>) -> tensor<3xf32>
 // LOOP-DAG:       [[VAR_31_:%.+]] = "onnx.Slice"([[VAR_15_]], [[VAR_8_]], [[VAR_7_]], [[VAR_17_]], [[VAR_13_]]) : (tensor<9xf32>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>, tensor<1xi64>) -> tensor<3xf32>
+// LOOP-DAG:       [[H:%.+]] = "onnx.Squeeze"([[INITIAL_H]], [[VAR_17_]]) : (tensor<1x3x3xf32>, tensor<1xi64>) -> tensor<3x3xf32>
+// LOOP-DAG:       [[C:%.+]] = "onnx.Squeeze"([[INITIAL_C]], [[VAR_17_]]) : (tensor<1x3x3xf32>, tensor<1xi64>) -> tensor<3x3xf32>
 // LOOP-DAG:       [[VAR_32_:%.+]] = "onnx.Less"([[VAR_3_]], [[PARAM_3_]]) : (tensor<i32>, tensor<3xi32>) -> tensor<3xi1>
 // LOOP:           [[VAR_33_:%.+]] = "onnx.Unsqueeze"([[VAR_32_]], [[VAR_13_]]) : (tensor<3xi1>, tensor<1xi64>) -> tensor<3x1xi1>
-// LOOP-DAG:       [[VAR_34_:%.+]] = "onnx.Where"([[VAR_33_]], [[VAR_6_]], [[VAR_4_]]) : (tensor<3x1xi1>, tensor<3x3xf32>, tensor<3x3xf32>) -> tensor<3x3xf32>
-// LOOP-DAG:       [[VAR_35_:%.+]] = "onnx.Where"([[VAR_33_]], [[VAR_5_]], [[VAR_4_]]) : (tensor<3x1xi1>, tensor<3x3xf32>, tensor<3x3xf32>) -> tensor<3x3xf32>
+// LOOP-DAG:       [[VAR_34_:%.+]] = "onnx.Where"([[VAR_33_]], [[H]], [[VAR_4_]]) : (tensor<3x1xi1>, tensor<3x3xf32>, tensor<3x3xf32>) -> tensor<3x3xf32>
+// LOOP-DAG:       [[VAR_35_:%.+]] = "onnx.Where"([[VAR_33_]], [[C]], [[VAR_4_]]) : (tensor<3x1xi1>, tensor<3x3xf32>, tensor<3x3xf32>) -> tensor<3x3xf32>
 // LOOP:           [[VAR_36_:%.+]]:3 = "onnx.Loop"([[VAR_2_]], [[VAR_1_]], [[VAR_34_]], [[VAR_35_]]) ({
 // LOOP:           ^bb0([[LOOP_ITER:%.+]]: tensor<i64>, [[LOOP_COND:%.+]]: tensor<i1>, [[LOOP_H:%.+]]: tensor<3x3xf32>, [[LOOP_C:%.+]]: tensor<3x3xf32>):
 // LOOP-DAG:         [[VAR_40_:%.+]] = "onnx.Gather"([[VAR_28_]], [[LOOP_ITER]]) {axis = 0 : si64} : (tensor<4x3x12xf32>, tensor<i64>) -> tensor<3x12xf32>
