@@ -73,9 +73,6 @@ public:
   /// Queue users of the deferred results of an existing operation.
   void collectDeferredUsers(mlir::Operation *producer);
 
-  /// Return whether any operations are queued for deferred formation.
-  bool empty() const { return operations.empty(); }
-
   /// Form deferred expressions from the surviving operations in this worklist.
   mlir::LogicalResult formExpressions(
       std::optional<mlir::FrozenRewritePatternSet> bodyPatterns = std::nullopt,
@@ -106,9 +103,9 @@ mlir::LogicalResult applyPatternsAndFormDeferredExpressions(
 /// Form deferred expressions in a separate worklist after the main worklist
 /// drains. These steps preserve ResultNames. Formation does not count toward
 /// the main worklist's rewrite limit. The main patterns can then match users
-/// of the newly formed expressions. Return false if the rewrite limit is
-/// reached with no pending formation. Return failure if formation stops early
-/// or the rewrite scope is invalid.
+/// of the newly formed expressions. If the ordinary rewrites stop at a limit,
+/// finish formation on the partial IR and return false. Return failure if
+/// formation fails or the rewrite scope is invalid.
 mlir::FailureOr<bool> applyPatternsThenFormDeferredExpressions(
     mlir::func::FuncOp root, const mlir::FrozenRewritePatternSet &patterns,
     mlir::GreedyRewriteConfig config);

@@ -846,7 +846,9 @@ FailureOr<bool> onnx_mlir::applyPatternsThenFormDeferredExpressions(
   config.setListener(&names);
   auto converged = rewriteFunctionOutsideDeferredBodies(
       function, patterns, config, &formation);
-  if (failed(converged) || (!*converged && !formation.empty()))
+  // The ordinary rewrite limit can leave candidates queued. Finish formation
+  // on the partial IR before reporting ordinary nonconvergence to the caller.
+  if (failed(converged) || failed(formation.formExpressions()))
     return failure();
   return converged;
 }
