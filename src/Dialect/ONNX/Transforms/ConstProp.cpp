@@ -2970,7 +2970,11 @@ void ConstPropONNXToONNXPass::runOnOperation() {
       enableDequantConstFoldWeights);
   ControlFlowRewriteListener controlFlowListener;
   GreedyRewriteConfig config;
-  config.setListener(&controlFlowListener);
+  // The outside-only driver visits newly created ops on its next scan.
+  // Unrolling and folding a long chain can require more than the default
+  // number of scans, even though each scan makes progress.
+  config.setListener(&controlFlowListener)
+      .setMaxIterations(GreedyRewriteConfig::kNoLimit);
   LogicalResult result = formDeferredFoldableExpressions
                              ? applyPatternsAndFormDeferredExpressions(
                                    function, std::move(patterns), config)
