@@ -39,6 +39,12 @@ mlir::ONNXConstantOp materializeLoadedInitializerSource(
 // The returned handle owns the cache without exposing its implementation.
 std::shared_ptr<InitializerSourceCache> createInitializerSourceCache();
 
+// Materialize sources needed by structural operands in `scope`. Inline their
+// shape computations and re-form sibling expressions that still depend on
+// retained sources.
+mlir::LogicalResult materializeStructuralInitializerSources(
+    mlir::Region &scope, InitializerSourceCache &cache);
+
 std::string getInitializerIdentity(
     mlir::MLIRContext *context, const InitializerIdentity &identity);
 

@@ -53,7 +53,10 @@ func.func @test_group_consecutive_initializer_sources(%arg0: tensor<1x3x4xf32>) 
 // CHECK-SAME:   ([[PARAM_0_:%.+]]: tensor<1x3x4xf32>) -> tensor<1x9x4xf32> {
 // CHECK-DAG:       [[SOURCE_0_:%.+]] = "onnx.InitializerSource"() {{.*}}name = "c0"
 // CHECK-DAG:       [[SOURCE_1_:%.+]] = "onnx.InitializerSource"() {{.*}}name = "c1"
-// CHECK:           [[GROUPED_:%.+]] = "onnx.Concat"([[SOURCE_0_]], [[SOURCE_1_]]) {axis = 1 : si64} : (tensor<1x3x4xf32>, tensor<1x3x4xf32>) -> tensor<1x6x4xf32>
+// CHECK:           [[GROUPED_:%.+]] = "onnx.DeferredFoldable"([[SOURCE_0_]], [[SOURCE_1_]])
+// CHECK:           ^bb0([[LEFT_:%[^:]+]]: tensor<1x3x4xf32>, [[RIGHT_:%[^:]+]]: tensor<1x3x4xf32>):
+// CHECK:           [[INNER_:%[^ ]+]] = "onnx.Concat"([[LEFT_]], [[RIGHT_]]) {axis = 1 : si64} : (tensor<1x3x4xf32>, tensor<1x3x4xf32>) -> tensor<1x6x4xf32>
+// CHECK:           onnx.Yield [[INNER_]]
 // CHECK:           [[RESULT_:%.+]] = "onnx.Concat"([[PARAM_0_]], [[GROUPED_]]) {axis = 1 : si64} : (tensor<1x3x4xf32>, tensor<1x6x4xf32>) -> tensor<1x9x4xf32>
 // CHECK:           return [[RESULT_]] : tensor<1x9x4xf32>
 }

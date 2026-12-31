@@ -11,6 +11,9 @@
 // ShapeInferencePass infers shapes for all operations and propagates shapes
 // to their users and function signature return types.
 //
+// Modifications (c) Copyright 2026 Advanced Micro Devices, Inc. or its
+// affiliates
+//
 //===----------------------------------------------------------------------===//
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -19,7 +22,7 @@
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 
-#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Dialect/ONNX/Transforms/ShapeInference.hpp"
 #include "src/Pass/Passes.hpp"
 
@@ -49,8 +52,8 @@ public:
     func::FuncOp f = getOperation();
     GreedyRewriteConfig config;
     config.setUseTopDownTraversal(true);
-    (void)onnx_mlir::applyPatternsGreedilyWithResultNames(
-        f.getBody(), patterns, config);
+    if (failed(applyPatternsOutsideDeferredFoldable(f, patterns, config)))
+      return signalPassFailure();
     inferFunctionReturnShapes(f);
   }
 

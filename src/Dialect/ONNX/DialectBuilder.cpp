@@ -987,6 +987,12 @@ Value OnnxBuilder::getOrCastToI8(Value val, bool simpleCast) {
 
 // Return null if none is found.
 ElementsAttr IndexExprBuilderForAnalysis::getConst(Value value) {
+  // A deferred body can capture a literal shape, e.g. the second operand
+  // of Reshape. Inspect the capture without evaluating the expression.
+  if (auto arg = dyn_cast<BlockArgument>(value))
+    if (auto deferred = dyn_cast_or_null<ONNXDeferredFoldableOp>(
+            arg.getOwner()->getParentOp()))
+      value = deferred.getCaptures()[arg.getArgNumber()];
   return getElementAttributeFromConstLikeValue(value);
 }
 

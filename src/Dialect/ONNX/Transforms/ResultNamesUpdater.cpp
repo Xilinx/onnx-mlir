@@ -16,6 +16,7 @@
 #include <mlir/Transforms/Passes.h>
 
 #include "src/Dialect/ONNX/TensorName.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Pass/Passes.hpp"
 
@@ -223,6 +224,12 @@ std::unique_ptr<Pass> createCanonicalizerPassWithResultNames() {
 struct CanonicalizeWithResultNamesPass
     : public mlir::PassWrapper<CanonicalizeWithResultNamesPass,
           mlir::OperationPass<func::FuncOp>> {
+  explicit CanonicalizeWithResultNamesPass(
+      CanonicalizeWithResultNamesOptions options)
+      : options(options) {}
+  CanonicalizeWithResultNamesPass(const CanonicalizeWithResultNamesPass &pass)
+      : PassWrapper(pass), options(pass.options) {}
+
   llvm::StringRef getArgument() const override {
     return "canonicalize-with-rn";
   }
@@ -236,22 +243,34 @@ struct CanonicalizeWithResultNamesPass
     mlir::RewritePatternSet patterns(ctx);
     for (auto *dialect : ctx->getLoadedDialects())
       dialect->getCanonicalizationPatterns(patterns);
-    for (auto regOp : ctx->getRegisteredOperations())
+    for (auto regOp : ctx->getRegisteredOperations()) {
+      if (!options.enableGAPToReduceMean &&
+          regOp.getStringRef() == ONNXGlobalAveragePoolOp::getOperationName())
+        continue;
       regOp.getCanonicalizationPatterns(patterns, ctx);
+    }
 
-    if (isQDQDataMovementCanonicalizationEnabled())
+    if (options.useONNXPatterns && isQDQDataMovementCanonicalizationEnabled())
       populateQDQDataMovementCanonicalizationPatterns(patterns);
-    if (isPositiveAxisCanonicalizationEnabled())
+    if (options.useONNXPatterns && isPositiveAxisCanonicalizationEnabled())
       populateONNXPositiveAxisCanonicalizationPatterns(patterns);
 
-    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
-            getOperation(), std::move(patterns))))
-      return signalPassFailure();
+    if (failed(applyPatternsAndFormDeferredExpressions(
+            getOperation(), std::move(patterns), {})))
+      signalPassFailure();
   }
+
+private:
+  CanonicalizeWithResultNamesOptions options;
 };
 
 std::unique_ptr<Pass> createCanonicalizeWithResultNamesPass() {
-  return std::make_unique<CanonicalizeWithResultNamesPass>();
+  return createCanonicalizeWithResultNamesPass({});
+}
+
+std::unique_ptr<Pass> createCanonicalizeWithResultNamesPass(
+    CanonicalizeWithResultNamesOptions options) {
+  return std::make_unique<CanonicalizeWithResultNamesPass>(options);
 }
 
 } // namespace onnx_mlir

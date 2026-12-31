@@ -55,7 +55,7 @@
 #include "src/Dialect/ONNX/TensorName.hpp"
 #include "src/Dialect/ONNX/Transforms/Decompose.hpp"
 #include "src/Dialect/ONNX/Transforms/DecomposeEinsum.hpp"
-#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Pass/Passes.hpp"
 #include "src/Support/TypeUtilities.hpp"
 #include "llvm/ADT/ArrayRef.h"
@@ -6575,8 +6575,8 @@ void DecomposeONNXToONNXPass::runOnOperation() {
   }
 #endif
 
-  if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
-          function, std::move(patterns))))
+  if (failed(onnx_mlir::applyPatternsAndFormDeferredExpressions(
+          function, std::move(patterns), {})))
     signalPassFailure();
 }
 

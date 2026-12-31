@@ -8,7 +8,6 @@
 # as part of the onnx target and target_link_libraries interprets them correctly.
 add_onnx_mlir_library(OMBuilder
   FrontendDialectHelper.cpp
-  InitializerSource.cpp
   FrontendDialectTransformer.cpp
   ImportONNXUtils.cpp
   ModelInputShaper.cpp
@@ -19,6 +18,7 @@ add_onnx_mlir_library(OMBuilder
   LINK_LIBS PUBLIC
   OMHasOnnxSubgraphOpInterface
   OMONNXOps
+  OMONNXRewrite
   OMResultTypeInferenceOpInterface
   MLIRAsmParser
   MLIRFuncDialect

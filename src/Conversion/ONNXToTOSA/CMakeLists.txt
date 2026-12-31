@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
+# Modifications (c) Copyright 2026 Advanced Micro Devices, Inc. or its
+# affiliates
 
 add_onnx_mlir_library(OMONNXToTOSA
   ConvertONNXToTOSA.cpp
@@ -40,6 +42,7 @@ add_onnx_mlir_library(OMONNXToTOSA
 
   LINK_LIBS PUBLIC
   OMONNXOps
+  OMONNXRewrite
   MLIRTosaDialect
   MLIRTransforms
   )

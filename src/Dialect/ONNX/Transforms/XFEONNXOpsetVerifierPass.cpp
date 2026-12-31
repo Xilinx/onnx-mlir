@@ -93,10 +93,14 @@ struct XFEONNXOpsetVerifierPass
     }
 
     if (verifyEqualElementwiseOperandRanks) {
-      func.walk([&](Operation *op) {
+      func.walk<WalkOrder::PreOrder>([&](Operation *op) -> WalkResult {
+        // Rank normalization applies to runtime operations outside deferred
+        // bodies. Operations in a deferred body are evaluated as constants.
+        if (isa<ONNXDeferredFoldableOp>(op))
+          return WalkResult::skip();
         const auto operands = getRankedElementwiseBroadcastOperands(op);
         if (operands.empty())
-          return;
+          return WalkResult::advance();
 
         OpOperand *const first = operands.front();
         const int64_t firstRank =
@@ -114,6 +118,7 @@ struct XFEONNXOpsetVerifierPass
           anyFailed = true;
           break;
         }
+        return WalkResult::advance();
       });
     }
 

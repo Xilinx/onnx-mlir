@@ -50,6 +50,7 @@ add_onnx_mlir_library(OMInstrumentONNX
   )
 
 add_onnx_mlir_library(OMONNXRewrite
+  ${ONNX_MLIR_SRC_ROOT}/src/Builder/InitializerSource.cpp
   CanonicalizeElementwiseOperandRanks.cpp
   ConstProp.cpp
   DeferredFoldable.cpp
@@ -156,6 +157,9 @@ add_onnx_mlir_library(OMONNXRewrite
   OMONNXConvOptIncGen
 
   LINK_LIBS PUBLIC
+  MLIRAsmParser
+  MLIRQuantDialect
+  MLIRTosaDialect
   MLIRTransforms
   MLIRTransformUtils
   OMONNXOps

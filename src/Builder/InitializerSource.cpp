@@ -8,6 +8,8 @@
 #include "src/Dialect/ONNX/CallerOwnedDataAttr.hpp"
 #include "src/Dialect/ONNX/DialectBuilder.hpp"
 #include "src/Dialect/ONNX/ElementsAttr/BType.hpp"
+#include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Interface/StructuralOperandOpInterface.hpp"
 #include "src/Pass/Passes.hpp"
 #include "llvm/ADT/DenseMap.h"
@@ -122,6 +124,7 @@ bool canBeInStructuralConstantExpression(Operation *op) {
 // semantically constant after those sources are materialized.
 bool collectStructuralInitializerSources(Value value,
     llvm::SetVector<ONNXInitializerSourceOp> &sources,
+    llvm::SetVector<ONNXDeferredFoldableOp> &expressions,
     DenseMap<Value, bool> &knownConstant) {
   bool inserted = knownConstant.try_emplace(value, false).second;
   if (!inserted)
@@ -129,8 +132,12 @@ bool collectStructuralInitializerSources(Value value,
 
   if (auto argument = dyn_cast<BlockArgument>(value)) {
     Value entryValue = getLoopEntryValue(argument);
-    bool isConstant = entryValue && collectStructuralInitializerSources(
-                                        entryValue, sources, knownConstant);
+    if (auto deferred = dyn_cast<ONNXDeferredFoldableOp>(
+            argument.getOwner()->getParentOp()))
+      entryValue = deferred->getOperand(argument.getArgNumber());
+    bool isConstant =
+        entryValue && collectStructuralInitializerSources(
+                          entryValue, sources, expressions, knownConstant);
     knownConstant[value] = isConstant;
     return isConstant;
   }
@@ -143,7 +150,19 @@ bool collectStructuralInitializerSources(Value value,
     knownConstant[value] = true;
     return true;
   }
-  if (op->hasTrait<OpTrait::ConstantLike>()) {
+  if (auto deferred = dyn_cast<ONNXDeferredFoldableOp>(op)) {
+    auto yield = cast<ONNXYieldOp>(deferred.getBody().front().getTerminator());
+    Value yielded = yield.getOperand(cast<OpResult>(value).getResultNumber());
+    bool isConstant = collectStructuralInitializerSources(
+        yielded, sources, expressions, knownConstant);
+    if (isConstant)
+      expressions.insert(deferred);
+    knownConstant[value] = isConstant;
+    return isConstant;
+  }
+  // An unrolled loop can build a structural tensor with ConcatFromSequence.
+  // Its sequence can start with an empty sequence.
+  if (isa<ONNXSequenceEmptyOp>(op) || op->hasTrait<OpTrait::ConstantLike>()) {
     knownConstant[value] = true;
     return true;
   }
@@ -158,7 +177,8 @@ bool collectStructuralInitializerSources(Value value,
   if (!canBeInStructuralConstantExpression(op))
     return false;
   for (Value operand : op->getOperands())
-    if (!collectStructuralInitializerSources(operand, sources, knownConstant))
+    if (!collectStructuralInitializerSources(
+            operand, sources, expressions, knownConstant))
       return false;
   knownConstant[value] = true;
   return true;
@@ -501,6 +521,43 @@ FailureOr<InitializerSourceDescriptor> prepareExternalFileSource(
       externalDataSourceKind, *absolute, metadata.offset, length, {}};
 }
 
+LogicalResult materializeStructuralUses(Region &scope, IRRewriter &rewriter,
+    InitializerSourceCache &cache, DeferredFormationWorklist &formation) {
+  llvm::SetVector<ONNXInitializerSourceOp> structuralSources;
+  llvm::SetVector<ONNXDeferredFoldableOp> structuralExpressions;
+  scope.walk([&](StructuralOperandOpInterface op) {
+    for (auto [index, operand] : llvm::enumerate(op->getOperands())) {
+      if (!op.isStructuralOperand(index))
+        continue;
+      llvm::SetVector<ONNXInitializerSourceOp> candidateSources;
+      llvm::SetVector<ONNXDeferredFoldableOp> candidateExpressions;
+      DenseMap<Value, bool> knownConstant;
+      if (collectStructuralInitializerSources(
+              operand, candidateSources, candidateExpressions, knownConstant)) {
+        structuralSources.insert(
+            candidateSources.begin(), candidateSources.end());
+        structuralExpressions.insert(
+            candidateExpressions.begin(), candidateExpressions.end());
+      }
+    }
+  });
+  for (ONNXInitializerSourceOp source : structuralSources)
+    if (failed(materializeInitializerSource(source, rewriter, cache)))
+      return failure();
+
+  // Inlining also exposes computations for sibling results. Keep those
+  // that still depend on retained inputs deferred.
+  if (!structuralExpressions.empty())
+    rewriter.setListener(&formation);
+
+  // Expose the computations supplying structural operands to the next
+  // constant propagation pass after their initializer sources are concrete.
+  for (ONNXDeferredFoldableOp expression : structuralExpressions)
+    if (failed(inlineDeferredFoldableExpression(expression, rewriter)))
+      return failure();
+  return success();
+}
+
 struct MaterializeInitializerSourcesPass
     : impl::MaterializeInitializerSourcesPassBase<
           MaterializeInitializerSourcesPass> {
@@ -552,26 +609,13 @@ struct MaterializeInitializerSourcesPass
     }
 
     auto cache = createInitializerSourceCache();
+    Region &body = getOperation().getBodyRegion();
+    DeferredFormationWorklist formation(body);
     IRRewriter rewriter(getOperation().getContext());
-
-    llvm::SetVector<ONNXInitializerSourceOp> structuralSources;
-    getOperation().walk([&](StructuralOperandOpInterface op) {
-      for (auto [index, operand] : llvm::enumerate(op->getOperands())) {
-        if (!op.isStructuralOperand(index))
-          continue;
-        llvm::SetVector<ONNXInitializerSourceOp> candidateSources;
-        DenseMap<Value, bool> knownConstant;
-        if (collectStructuralInitializerSources(
-                operand, candidateSources, knownConstant))
-          for (ONNXInitializerSourceOp source : candidateSources)
-            structuralSources.insert(source);
-      }
-    });
-    for (ONNXInitializerSourceOp source : structuralSources)
-      if (failed(materializeInitializerSource(source, rewriter, *cache))) {
-        signalPassFailure();
-        return;
-      }
+    if (failed(materializeStructuralUses(body, rewriter, *cache, formation))) {
+      signalPassFailure();
+      return;
+    }
 
     SmallVector<ONNXInitializerSourceOp> sources;
     getOperation().walk(
@@ -586,6 +630,8 @@ struct MaterializeInitializerSourcesPass
         return;
       }
     }
+    if (failed(formation.formExpressions()))
+      signalPassFailure();
   }
 };
 } // namespace
@@ -622,6 +668,15 @@ ONNXConstantOp materializeLoadedInitializerSource(
     constant->setAttr(attr.getName(), attr.getValue());
   rewriter.replaceOp(op, constantValue);
   return constant;
+}
+
+LogicalResult materializeStructuralInitializerSources(
+    Region &scope, InitializerSourceCache &cache) {
+  DeferredFormationWorklist formation(scope);
+  IRRewriter rewriter(scope.getContext());
+  if (failed(materializeStructuralUses(scope, rewriter, cache, formation)))
+    return failure();
+  return formation.formExpressions();
 }
 
 std::unique_ptr<Pass> createMaterializeInitializerSourcesPass(bool skipAll,

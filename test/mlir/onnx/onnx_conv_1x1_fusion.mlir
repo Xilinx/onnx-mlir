@@ -54,15 +54,21 @@ func.func @test_fuse_conv1x1_deferred_weights_and_biases(
 // CHECK-DAG:       [[B1:%.+]] = "onnx.InitializerSource"() {{.*}}name = "b1"
 // CHECK-DAG:       [[W2:%.+]] = "onnx.InitializerSource"() {{.*}}name = "w2"
 // CHECK-DAG:       [[B2:%.+]] = "onnx.InitializerSource"() {{.*}}name = "b2"
-// CHECK:           [[W1_FLAT:%.+]] = "onnx.Reshape"([[W1]], {{%.+}})
-// CHECK:           [[W2_FLAT:%.+]] = "onnx.Reshape"([[W2]], {{%.+}})
-// CHECK:           [[W2_T:%.+]] = "onnx.Transpose"([[W2_FLAT]])
+// CHECK:           [[WF:%.+]] = "onnx.DeferredFoldable"([[W2]], [[W2_SHAPE:%[^,]+]], [[W1]], [[W1_SHAPE:%[^,]+]], [[WF_SHAPE:%[^)]+]])
+// CHECK:           ^bb0([[WT2:%[^:]+]]: tensor<8x4x3x3xf32>, [[S2:%[^:]+]]: tensor<3xi64>, [[WT1:%[^:]+]]: tensor<4x3x1x1xf32>, [[S1:%[^:]+]]: tensor<2xi64>, [[SF:%[^:]+]]: tensor<4xi64>):
+// CHECK:           [[W2_FLAT:%.+]] = "onnx.Reshape"([[WT2]], [[S2]])
+// CHECK:           [[W2_T:%.+]] = "onnx.Transpose"([[W2_FLAT]]) {perm = [0, 2, 1]}
+// CHECK:           [[W1_FLAT:%.+]] = "onnx.Reshape"([[WT1]], [[S1]])
 // CHECK:           [[WF_FLAT:%.+]] = "onnx.MatMul"([[W2_T]], [[W1_FLAT]])
-// CHECK:           [[WF_PERM:%.+]] = "onnx.Transpose"([[WF_FLAT]])
-// CHECK:           [[WF:%.+]] = "onnx.Reshape"([[WF_PERM]], {{%.+}})
-// CHECK:           [[WSUM:%.+]] = "onnx.ReduceSum"([[W2]], {{%.+}})
-// CHECK:           [[B1_CONTRIB:%.+]] = "onnx.MatMul"([[WSUM]], [[B1]])
-// CHECK:           [[BF:%.+]] = "onnx.Add"([[B1_CONTRIB]], [[B2]])
+// CHECK:           [[WF_PERM:%.+]] = "onnx.Transpose"([[WF_FLAT]]) {perm = [0, 2, 1]}
+// CHECK:           [[WEIGHTS:%.+]] = "onnx.Reshape"([[WF_PERM]], [[SF]])
+// CHECK:           onnx.Yield [[WEIGHTS]] : tensor<8x3x3x3xf32>
+// CHECK:           [[BF:%.+]] = "onnx.DeferredFoldable"([[W2]], [[AXES:%[^,]+]], [[B1]], [[B2]])
+// CHECK:           ^bb0([[BWT2:%[^:]+]]: tensor<8x4x3x3xf32>, [[REDUCE_AXES:%[^:]+]]: tensor<2xi64>, [[BIAS1:%[^:]+]]: tensor<4xf32>, [[BIAS2:%[^:]+]]: tensor<8xf32>):
+// CHECK:           [[WSUM:%.+]] = "onnx.ReduceSum"([[BWT2]], [[REDUCE_AXES]])
+// CHECK:           [[B1_CONTRIB:%.+]] = "onnx.MatMul"([[WSUM]], [[BIAS1]])
+// CHECK:           [[FUSED_BIAS:%.+]] = "onnx.Add"([[B1_CONTRIB]], [[BIAS2]])
+// CHECK:           onnx.Yield [[FUSED_BIAS]] : tensor<8xf32>
 // CHECK-COUNT-1:   "onnx.Conv"
 // CHECK-SAME:      ([[PARAM_0_]], [[WF]], [[BF]])
 

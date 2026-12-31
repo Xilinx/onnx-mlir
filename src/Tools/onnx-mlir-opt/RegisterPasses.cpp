@@ -462,7 +462,7 @@ void registerOMPasses(int optLevel) {
   mlir::registerPass(createDedupDQsPass);
   mlir::registerPass(createFixNegScalePass);
   mlir::registerPass(createInferTensorNames);
-  mlir::registerPass(createCanonicalizeWithResultNamesPass);
+  mlir::registerPass([] { return createCanonicalizeWithResultNamesPass(); });
   mlir::registerPass(createFoldQuantizedBinary);
   mlir::registerPass(createTransferScalarConstInputDivToRequantizePass);
 

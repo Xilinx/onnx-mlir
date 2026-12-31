@@ -13,10 +13,13 @@ func.func @scale_after_subtract(%x: tensor<2xf32>) -> tensor<2xf32> {
 
 // CHECK-LABEL: func.func @scale_after_subtract
 // CHECK-SAME: (%[[X:[^:]+]]:
-// CHECK: %[[SCALE:[0-9]+]] = "onnx.InitializerSource"() {{.*}}name = "scale"
-// CHECK: %[[NEG:[0-9]+]] = "onnx.DeferredFoldable"
-// CHECK: "onnx.Neg"
-// CHECK-DAG: %[[SCALED:[0-9]+]] = "onnx.Mul"(%[[X]], %[[SCALE]])
-// CHECK-DAG: %[[OFFSET:[0-9]+]] = "onnx.Mul"(%[[SCALE]], %[[NEG]])
+// CHECK-DAG: %[[BIAS:[^ ]+]] = "onnx.InitializerSource"() {{.*}}name = "bias"
+// CHECK-DAG: %[[SCALE:[^ ]+]] = "onnx.InitializerSource"() {{.*}}name = "scale"
+// CHECK: %[[SCALED:[^ ]+]] = "onnx.Mul"(%[[X]], %[[SCALE]])
+// CHECK: %[[OFFSET:[^ ]+]] = "onnx.DeferredFoldable"(%[[SCALE]], %[[BIAS]])
+// CHECK: ^bb0(%[[S:[^:]+]]: tensor<f32>, %[[B:[^:]+]]: tensor<2xf32>):
+// CHECK: %[[NEG:[^ ]+]] = "onnx.Neg"(%[[B]])
+// CHECK: %[[OFFSET_VALUE:[^ ]+]] = "onnx.Mul"(%[[S]], %[[NEG]])
+// CHECK: onnx.Yield %[[OFFSET_VALUE]]
 // CHECK: %[[RESULT:[0-9]+]] = "onnx.Add"(%[[SCALED]], %[[OFFSET]])
 // CHECK: return %[[RESULT]]

@@ -27,7 +27,7 @@
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 #include "src/Dialect/ONNX/ONNXOps/ShapeHelper.hpp"
-#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Pass/Passes.hpp"
 
 using namespace mlir;
@@ -400,8 +400,8 @@ struct HoistGatherAboveLayerNormPass
   MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(HoistGatherAboveLayerNormPass)
 
   HoistGatherAboveLayerNormPass() = default;
-  HoistGatherAboveLayerNormPass(const HoistGatherAboveLayerNormPass &pass)
-      : PassWrapper(pass) {}
+  HoistGatherAboveLayerNormPass(const HoistGatherAboveLayerNormPass &other)
+      : PassWrapper(other) {}
 
   StringRef getArgument() const override {
     return "hoist-gather-above-layernorm";
@@ -424,7 +424,7 @@ struct HoistGatherAboveLayerNormPass
 
     GreedyRewriteConfig config;
     config.setStrictness(GreedyRewriteStrictness::ExistingAndNewOps);
-    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
+    if (failed(applyPatternsAndFormDeferredExpressions(
             getOperation(), std::move(patterns), config)))
       signalPassFailure();
   }

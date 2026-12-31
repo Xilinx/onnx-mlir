@@ -1,4 +1,4 @@
-// (c) Copyright 2023 - 2024 Advanced Micro Devices, Inc. All Rights reserved.
+// (c) Copyright 2023-2026 Advanced Micro Devices, Inc. All Rights reserved.
 
 #include <llvm/ADT/APFloat.h>
 #include <llvm/ADT/STLExtras.h>
@@ -40,8 +40,8 @@
 #include "src/Dialect/ONNX/ONNXDialect.hpp"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Dialect/ONNX/Transforms/LegalizeQuarkQuantizedOps.hpp"
-#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Pass/Passes.hpp"
 
 using namespace mlir;
@@ -505,8 +505,8 @@ public:
     RewritePatternSet greedyPatterns(&ctx);
 
     onnx_mlir::getLegalizeQuarkQuantizedOpsPatterns(greedyPatterns);
-    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
-            op, std::move(greedyPatterns))))
+    if (failed(onnx_mlir::applyPatternsOutsideDeferredFoldable(
+            op, std::move(greedyPatterns), {})))
       return signalPassFailure();
   }
 };

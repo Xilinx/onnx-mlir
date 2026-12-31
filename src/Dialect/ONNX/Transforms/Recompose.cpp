@@ -41,8 +41,8 @@
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 #include "src/Dialect/ONNX/ONNXOps/ShapeHelper.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Dialect/ONNX/Transforms/Recompose.hpp"
-#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Pass/Passes.hpp"
 #include "src/Support/TypeUtilities.hpp"
 
@@ -2935,8 +2935,8 @@ void RecomposeONNXToONNXPass::runOnOperation() {
       enableDepthToSpaceDecompose, enableReluHardSigmoidRecomposition,
       enableInitializerBackedHardSwish);
 
-  if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
-          function, std::move(patterns))))
+  if (failed(onnx_mlir::applyPatternsOutsideDeferredFoldable(
+          function, std::move(patterns), {})))
     signalPassFailure();
 }
 

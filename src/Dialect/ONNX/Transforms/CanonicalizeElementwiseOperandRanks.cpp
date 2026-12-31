@@ -15,6 +15,7 @@
 #include "src/Dialect/ONNX/DialectBuilder.hpp"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Pass/Passes.hpp"
 
 namespace onnx_mlir {
@@ -94,10 +95,13 @@ struct CanonicalizeElementwiseOperandRanksPattern : RewritePattern {
 struct CanonicalizeElementwiseOperandRanksPass
     : onnx_mlir::impl::CanonicalizeElementwiseOperandRanksPassBase<
           CanonicalizeElementwiseOperandRanksPass> {
+  using Base::Base;
+
   void runOnOperation() override {
     RewritePatternSet patterns(&getContext());
     populateElementwiseOperandRankCanonicalizationPatterns(patterns);
-    if (failed(applyPatternsGreedily(getOperation(), std::move(patterns))))
+    if (failed(applyPatternsAndFormDeferredExpressions(
+            getOperation(), std::move(patterns), {})))
       signalPassFailure();
   }
 };

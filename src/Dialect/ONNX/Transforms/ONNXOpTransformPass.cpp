@@ -113,7 +113,9 @@ void ONNXOpTransformPass::runOnOperation() {
                       enableInitializerBackedHardSwish}));
     dynamicPM.addNestedPass<func::FuncOp>(
         onnx_mlir::createShapeInferencePass());
-    dynamicPM.addPass(onnx_mlir::createCanonicalizerPassWithResultNames());
+    dynamicPM.addNestedPass<func::FuncOp>(
+        onnx_mlir::createCanonicalizeWithResultNamesPass(
+            {.useONNXPatterns = false}));
     dynamicPM.addNestedPass<func::FuncOp>(
         onnx_mlir::createShapeInferencePass());
     // Convolution Optimization currently only for CPU.
