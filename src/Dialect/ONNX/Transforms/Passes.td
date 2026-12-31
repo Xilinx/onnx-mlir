@@ -60,10 +60,6 @@ def FormDeferredFoldableExpressionsPass
     output = MatMul(runtime_input, reshaped)
     ```
   }];
-  let options = [
-    Option<"enableQDQ", "enable-qdq", "bool", "false",
-           "Also apply per-tensor DQ movement to existing bodies.">
-  ];
 }
 
 // Options common to both decompose-onnx and recompose-onnx: same C++ member,

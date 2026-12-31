@@ -29,11 +29,6 @@ namespace onnx_mlir {
 mlir::LogicalResult sinkPerTensorDequantizationAfterDataMovement(
     mlir::Operation *op, mlir::RewriterBase &rewriter);
 
-// Apply the per-tensor DQ movement rules inside existing deferred expressions
-// before a pass uses their yielded producers for matching.
-mlir::LogicalResult normalizeDequantizationInDeferredBodies(
-    mlir::Operation *root, mlir::RewriterBase::Listener *listener);
-
 // Add a low-benefit fallback that forms deferred expressions bottom-up and
 // flattens captured expression bodies. Ordinary optimization patterns run
 // first. Set requireDeferredSource=false to also retain compiler-owned constant
