@@ -136,7 +136,16 @@ std::unique_ptr<mlir::Pass> createInferTensorNames();
 /// Create the stock MLIR canonicalizer with ResultNames propagation.
 std::unique_ptr<mlir::Pass> createCanonicalizerPassWithResultNames();
 
+struct CanonicalizeWithResultNamesOptions {
+  /// Include ONNX data movement and axis canonicalization patterns.
+  bool useONNXPatterns = true;
+  bool enableGAPToReduceMean = true;
+};
+
+/// Preserve ResultNames and form expressions on retained initializers.
 std::unique_ptr<mlir::Pass> createCanonicalizeWithResultNamesPass();
+std::unique_ptr<mlir::Pass> createCanonicalizeWithResultNamesPass(
+    CanonicalizeWithResultNamesOptions options);
 
 #ifdef ONNX_MLIR_ENABLE_KRNL
 /// Pass for instrument the ops in specific stage.
@@ -152,7 +161,7 @@ std::unique_ptr<mlir::Pass> createInstrumentCleanupPass();
 std::unique_ptr<mlir::Pass> createInstrumentONNXSignaturePass(
     const std::string opPattern, const std::string nodePattern);
 
-/// Pass for simplifying shape-related ONNX operations.
+/// Simplify shape-related ONNX operations.
 std::unique_ptr<mlir::Pass> createSimplifyShapeRelatedOpsPass(
     bool disableCastOpCanonicalizations = false,
     bool enablGAPToReduceMean = true);

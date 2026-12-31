@@ -114,7 +114,7 @@ int testScopeAndListener(MLIRContext &context, bool region) {
          failed(verify(*module));
 }
 
-int testDeferredAwareListener(MLIRContext &context) {
+int testDeferredAwareListener(MLIRContext &context, bool formAfterRewrites) {
   auto module = parse(context, false);
   if (!module)
     return 1;
@@ -125,9 +125,14 @@ int testDeferredAwareListener(MLIRContext &context) {
   Listener listener;
   GreedyRewriteConfig config;
   config.enableFolding(false).enableConstantCSE(false).setListener(&listener);
-  auto result = applyPatternsOutsideDeferredFoldable(function, frozen, config);
+  FailureOr<bool> result =
+      formAfterRewrites
+          ? applyPatternsThenFormDeferredExpressions(function, frozen, config)
+          : FailureOr<bool>(succeeded(applyPatternsOutsideDeferredFoldable(
+                function, frozen, config)));
   auto ret = cast<func::ReturnOp>(function.front().getTerminator());
-  return failed(result) || listener.replaced != 1 || !listener.namesVisible ||
+  return failed(result) || !*result || listener.replaced != 1 ||
+         !listener.namesVisible ||
          TensorName(ret.getOperand(0)).getNameStr() != "logical" ||
          failed(verify(*module));
 }
@@ -244,7 +249,8 @@ int main() {
       testScopeAndListener(context, false) +
       testScopeAndListener(context, true) + testConfigAndChanged(context) +
       testSelectedOperations(context) + testShortResultNames(context) +
-      testDeferredAwareListener(context);
+      testDeferredAwareListener(context, false) +
+      testDeferredAwareListener(context, true);
   if (failures)
     llvm::errs() << failures << " greedy rewrite driver checks failed\n";
   return failures;

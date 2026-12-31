@@ -2,10 +2,16 @@
 // Modifications (c) Copyright 2026 Advanced Micro Devices, Inc. or its
 // affiliates
 
-// RUN: onnx-mlir-opt --onnx-hybrid-transform="enable-convtranspose-phased=true" --onnx-form-deferred-foldable-expressions %s | FileCheck %s
+// RUN: onnx-mlir-opt --onnx-hybrid-transform="enable-convtranspose-phased=true" %s | FileCheck %s
+// RUN: onnx-mlir-opt --onnx-form-deferred-foldable-expressions --onnx-hybrid-transform="constant-propagation=false enable-convtranspose-phased=true" %s | FileCheck %s
 
-// Constant propagation in the hybrid transform must not hide an initializer
-// expression before decomposition patterns have consumed its visible QDQ.
+// RUN: onnx-mlir-opt --onnx-form-deferred-foldable-expressions --decompose-onnx="enable-convtranspose-phased=true" %s -o %t
+// RUN: FileCheck %s --check-prefix=STANDALONE < %t
+// RUN: onnx-mlir-opt --onnx-form-deferred-foldable-expressions %t | diff - %t
+
+// Decomposing ConvTranspose introduces foldable weight operations.
+// The hybrid pass captures the repack even when ConstProp is disabled and
+// the weight's dequantization was captured before decomposition.
 func.func @test_deferred_convtrans_stride11(%arg0: tensor<1x1x12x44xf32>) -> tensor<1x1x13x57xf32> {
   %outputScale = onnx.Constant dense<5.000000e-01> : tensor<f32>
   %inputScale = onnx.Constant dense<1.000000e+00> : tensor<f32>
@@ -30,3 +36,11 @@ func.func @test_deferred_convtrans_stride11(%arg0: tensor<1x1x12x44xf32>) -> ten
 // CHECK:         "onnx.Conv"({{.*}}, %[[DEFERRED_WEIGHT]], {{.*}}) {{.*}}kernel_shape = [4, 16]
 // CHECK:         onnx.Return
 }
+
+// STANDALONE-LABEL: func.func @test_deferred_convtrans_stride11(
+// STANDALONE: %[[WEIGHT:[^ ]+]] = "onnx.InitializerSource"() {{.*}}name = "weight"
+// STANDALONE: %[[REPACK:[^ ]+]] = "onnx.DeferredFoldable"(%[[WEIGHT]],
+// STANDALONE: "onnx.ReverseSequence"
+// STANDALONE: "onnx.ReverseSequence"
+// STANDALONE: onnx.Yield
+// STANDALONE: "onnx.Conv"({{[^,]+}}, %[[REPACK]],

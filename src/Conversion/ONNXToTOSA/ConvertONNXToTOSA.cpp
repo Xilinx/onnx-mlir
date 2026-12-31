@@ -20,6 +20,8 @@
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/Transforms/DialectConversion.h"
 #include "src/Conversion/ONNXToTOSA/ONNXToTOSACommon.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
+#include "llvm/ADT/STLExtras.h"
 using namespace mlir;
 
 namespace onnx_mlir {
@@ -169,6 +171,40 @@ Value handleDynamicToStaticShapes(OpBuilder & /*builder*/, TensorType type,
   return out;
 }
 
+namespace {
+
+template <typename Op>
+struct SinkDequantizationAfterDeferredDataMovement
+    : public OpRewritePattern<Op> {
+  using OpRewritePattern<Op>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(
+      Op movement, PatternRewriter &rewriter) const override {
+    // Conversion can add a chain of data movement operations before
+    // formation captures it. Start with the operation closest to the DQ.
+    SmallVector<Operation *> chain;
+    Block *body = movement->getBlock();
+    Operation *current = movement;
+    while (isa_and_nonnull<mlir::tosa::SliceOp, mlir::tosa::TransposeOp>(
+               current) &&
+           current->getBlock() == body) {
+      chain.push_back(current);
+      current = current->getOperand(0).getDefiningOp();
+    }
+
+    bool changed = false;
+    for (Operation *op : llvm::reverse(chain)) {
+      rewriter.setInsertionPoint(op);
+      if (failed(sinkPerTensorDequantizationAfterDataMovement(op, rewriter)))
+        break;
+      changed = true;
+    }
+    return success(changed);
+  }
+};
+
+} // namespace
+
 void FrontendToTosaLoweringPass::runOnOperation() {
   ModuleOp module = getOperation();
   // Define final conversion target
@@ -222,9 +258,25 @@ void FrontendToTosaLoweringPass::runOnOperation() {
   populateONNXToTOSAConversionPattern(target, patterns, typeConverter, context,
       groupedConvThreshold, convertSliceOnlyWhenStepOne);
 
-  if (failed(applyPartialConversion(module, target, std::move(patterns)))) {
+  DeferredFormationWorklist formation(module.getBodyRegion());
+  ConversionConfig config;
+  config.listener = &formation;
+  if (failed(
+          applyPartialConversion(module, target, std::move(patterns), config)))
+    return signalPassFailure();
+  if (formation.empty())
+    return;
+
+  // Convolution lowering can transpose and slice deferred weights. Keep
+  // per-tensor DQ as the terminal operation of the new expressions.
+  RewritePatternSet bodyPatterns(context);
+  bodyPatterns
+      .add<SinkDequantizationAfterDeferredDataMovement<mlir::tosa::SliceOp>,
+          SinkDequantizationAfterDeferredDataMovement<mlir::tosa::TransposeOp>>(
+          context);
+  if (failed(formation.formExpressions(
+          FrozenRewritePatternSet(std::move(bodyPatterns)))))
     signalPassFailure();
-  }
 }
 
 std::unique_ptr<Pass> createConvertONNXToTOSAPass() {

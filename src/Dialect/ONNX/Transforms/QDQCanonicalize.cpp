@@ -13,7 +13,7 @@
 
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
-#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Pass/Passes.hpp"
 
 using namespace mlir;
@@ -72,8 +72,8 @@ public:
   }
 
   void runOnOperation() override {
-    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
-            getOperation(), frozenPatterns)))
+    if (failed(applyPatternsOutsideDeferredFoldable(
+            getOperation(), frozenPatterns, {})))
       signalPassFailure();
   }
 

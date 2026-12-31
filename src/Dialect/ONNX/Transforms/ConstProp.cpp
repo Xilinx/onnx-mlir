@@ -30,6 +30,7 @@
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/Debug.h"
 
+#include "src/Builder/InitializerSource.hpp"
 #include "src/Dialect/ONNX/DialectBuilder.hpp"
 #include "src/Dialect/ONNX/ElementsAttr/ElementsAttrHelper.hpp"
 #include "src/Dialect/ONNX/ElementsAttr/WideNum.hpp"
@@ -39,7 +40,7 @@
 #include "src/Dialect/ONNX/ONNXOps/ShapeHelper.hpp"
 #include "src/Dialect/ONNX/OnnxElementsAttrBuilder.hpp"
 #include "src/Dialect/ONNX/Transforms/ConstProp.hpp"
-#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Pass/Passes.hpp"
 #include "src/Support/TypeUtilities.hpp"
 
@@ -2057,8 +2058,8 @@ public:
 // Unrolls an onnx.Loop with a statically-known, bounded trip count into N
 // copies of the loop body inlined into the parent block.  After unrolling,
 // the standard constprop patterns (ConstPropRange, ConstPropGather, …) handle
-// the folding of the resulting ops automatically, without any per-op special
-// casing here.
+// the folding of the resulting ops. The pass uses ControlFlowRewriteListener to
+// materialize initializers for newly exposed structural operands.
 //
 // Match conditions:
 //   • NoneType condition input (always run for exactly M trips)
@@ -2390,58 +2391,7 @@ public:
 
   LogicalResult matchAndRewrite(
       ONNXOp op, PatternRewriter &rewriter) const override {
-    auto dqOp =
-        op->getOperand(0).template getDefiningOp<ONNXDequantizeLinearOp>();
-    if (!dqOp)
-      return rewriter.notifyMatchFailure(op, "operand 0 is not a DQ");
-
-    // Deferred body arguments and results are available once captures are
-    // materialized. This rewrite only uses the integer input's type.
-    bool insideDeferred = isa<ONNXDeferredFoldableOp>(op->getParentOp());
-    Value data = dqOp.getX();
-    if (!insideDeferred && !isConstantOrDeferredValue(data))
-      return rewriter.notifyMatchFailure(op, "DQ input is not constant");
-
-    // Per-axis quantization needs op-specific scale and zero point reordering.
-    if (!isPerTensorDequant(dqOp))
-      return rewriter.notifyMatchFailure(op, "DQ is not per-tensor");
-
-    auto opResultType =
-        mlir::dyn_cast<RankedTensorType>(op->getResult(0).getType());
-    auto dataType = mlir::dyn_cast<RankedTensorType>(data.getType());
-    if (!opResultType || !dataType)
-      return rewriter.notifyMatchFailure(
-          op, "result or DQ input is not ranked");
-
-    auto newShapeOpType = RankedTensorType::get(
-        opResultType.getShape(), dataType.getElementType());
-    SmallVector<Value> newShapeOperands(op->getOperands());
-    newShapeOperands[0] = data;
-
-    SmallVector<NamedAttribute> shapeAttrs(op->getAttrs());
-    llvm::erase_if(shapeAttrs, [](NamedAttribute attr) {
-      auto strRef = attr.getName().strref();
-      return (strRef == "onnx_node_name" || strRef == "ResultNames");
-    });
-
-    auto newShapeOp = ONNXOp::create(
-        rewriter, op.getLoc(), newShapeOpType, newShapeOperands, shapeAttrs);
-
-    // Rebuild the DequantizeLinear on the new (still-integer) ShapeOp result.
-    auto newDqOp =
-        ONNXDequantizeLinearOp::create(rewriter, dqOp.getLoc(), opResultType,
-            newShapeOp.getResult(), dqOp.getXScale(), dqOp.getXZeroPoint());
-    for (auto namedAttr : dqOp->getAttrs()) {
-      auto name = namedAttr.getName().strref();
-      if (name == "onnx_node_name" || name == "ResultNames")
-        continue;
-      newDqOp->setAttr(namedAttr.getName(), namedAttr.getValue());
-    }
-
-    rewriter.replaceOp(op, newDqOp.getResult());
-    if (insideDeferred && dqOp->use_empty())
-      rewriter.eraseOp(dqOp);
-    return success();
+    return sinkPerTensorDequantizationAfterDataMovement(op, rewriter);
   }
 };
 
@@ -3010,62 +2960,42 @@ void populateShapeOpThroughDequantPatterns(RewritePatternSet &patterns) {
       BypassShapeOpThroughDQ<ONNXTileOp>>(patterns.getContext());
 }
 
-FrozenRewritePatternSet buildDeferredDequantizationPatterns(
-    MLIRContext *context) {
-  RewritePatternSet patterns(context);
-  populateShapeOpThroughDequantPatterns(patterns);
-  return FrozenRewritePatternSet(std::move(patterns));
-}
-
 void ConstPropONNXToONNXPass::runOnOperation() {
   auto function = getOperation();
   MLIRContext *context = &getContext();
 
   RewritePatternSet patterns(context);
   getConstPropONNXToONNXPatterns(patterns, enableQDQ, enableQuantConstFold,
-      maxLoopUnrollCount, enableDequantConstFold, enableDequantConstFoldWeights,
-      formDeferredFoldableExpressions);
-  onnx_mlir::ResultNamesUpdater rnUpdater;
-  bool containsDeferredExpression = false;
-  function.walk([&](ONNXDeferredFoldableOp) {
-    containsDeferredExpression = true;
-    return WalkResult::interrupt();
-  });
-  if (!formDeferredFoldableExpressions && !containsDeferredExpression) {
-    if (failed(applyPatternsGreedily(function, std::move(patterns),
-            GreedyRewriteConfig().setListener(&rnUpdater))))
-      signalPassFailure();
-    return;
-  }
-  // An existing body may have been formed before QDQ rewrites were enabled.
-  // Normalize it before the first outer pattern can inspect its yielded value.
-  if (enableQDQ && containsDeferredExpression &&
-      failed(normalizeDequantizationInDeferredBodies(function, &rnUpdater))) {
-    signalPassFailure();
-    return;
-  }
-  if (failed(applyPatternsOutsideDeferredFoldable(function, std::move(patterns),
-          &rnUpdater,
-          /*enableFolding=*/true)))
+      maxLoopUnrollCount, enableDequantConstFold,
+      enableDequantConstFoldWeights);
+  ControlFlowRewriteListener controlFlowListener;
+  GreedyRewriteConfig config;
+  config.setListener(&controlFlowListener);
+  LogicalResult result = formDeferredFoldableExpressions
+                             ? applyPatternsAndFormDeferredExpressions(
+                                   function, std::move(patterns), config)
+                             : applyPatternsOutsideDeferredFoldable(
+                                   function, std::move(patterns), config);
+  if (failed(result) ||
+      failed(controlFlowListener.materializeStructuralInitializers(
+          function.getBody())))
     signalPassFailure();
 }
 
 } // end anonymous namespace.
 
-LogicalResult onnx_mlir::normalizeDequantizationInDeferredBodies(
-    func::FuncOp function, RewriterBase::Listener *listener) {
-  if (isConstantPropagationDisabled())
+void onnx_mlir::ControlFlowRewriteListener::notifyOperationReplaced(
+    Operation *op, ValueRange) {
+  rewroteControlFlow |= isa<ONNXLoopOp, ONNXIfOp>(op);
+}
+
+LogicalResult
+onnx_mlir::ControlFlowRewriteListener::materializeStructuralInitializers(
+    Region &scope) {
+  if (!rewroteControlFlow)
     return success();
-  FrozenRewritePatternSet patterns =
-      buildDeferredDequantizationPatterns(function.getContext());
-  GreedyRewriteConfig config;
-  config.enableFolding(false).enableConstantCSE(false).setListener(listener);
-  WalkResult result = function.walk([&](ONNXDeferredFoldableOp deferred) {
-    if (failed(applyPatternsGreedily(deferred.getBody(), patterns, config)))
-      return WalkResult::interrupt();
-    return WalkResult::advance();
-  });
-  return failure(result.wasInterrupted());
+  return materializeStructuralInitializerSources(
+      scope, *createInitializerSourceCache());
 }
 
 void onnx_mlir::populateReshapeConstantPropagation(
@@ -3077,8 +3007,7 @@ void onnx_mlir::populateReshapeConstantPropagation(
 
 void onnx_mlir::getConstPropONNXToONNXPatterns(RewritePatternSet &patterns,
     bool enableQDQ, bool enableQuantConstFold, int64_t maxLoopUnrollCount,
-    bool enableDequantConstFold, bool enableDequantConstFoldWeights,
-    bool formDeferredFoldableExpressions) {
+    bool enableDequantConstFold, bool enableDequantConstFoldWeights) {
   if (isConstantPropagationDisabled())
     return;
   populateWithGenerated(patterns);
@@ -3109,18 +3038,6 @@ void onnx_mlir::getConstPropONNXToONNXPatterns(RewritePatternSet &patterns,
   if (enableDequantConstFold || enableDequantConstFoldWeights)
     patterns.add<ConstFoldDequantizeLinearOnConst>(
         patterns.getContext(), enableDequantConstFoldWeights);
-
-  if (formDeferredFoldableExpressions) {
-    // Retain any initializer-dependent expression not consumed by a more
-    // specific constant-propagation pattern. Pattern benefit zero makes this
-    // a dialect-wide fallback rather than a competing optimization.
-    std::optional<FrozenRewritePatternSet> bodyPatterns;
-    if (enableQDQ)
-      bodyPatterns.emplace(
-          buildDeferredDequantizationPatterns(patterns.getContext()));
-    populateFormDeferredFoldableExpressionPatterns(patterns, PatternBenefit(0),
-        /*requireDeferredSource=*/true, std::move(bodyPatterns));
-  }
 }
 
 void onnx_mlir::configureConstPropONNXToONNXPass(bool roundFPToInt,

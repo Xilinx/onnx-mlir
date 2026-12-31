@@ -11,6 +11,9 @@
 // This file implements a set of optimizations to optimize the execution of
 // convolutions on CPUs.
 //
+// Modifications (c) Copyright 2026 Advanced Micro Devices, Inc. or its
+// affiliates
+//
 //===----------------------------------------------------------------------===//
 
 #include "mlir/IR/Matchers.h"
@@ -257,6 +260,8 @@ void ConvOptONNXToONNXPass::runOnOperation() {
 
   ConversionTarget target(getContext());
   target.addLegalDialect<ONNXDialect, arith::ArithDialect, func::FuncDialect>();
+  target.addLegalOp<ONNXDeferredFoldableOp>();
+  target.markOpRecursivelyLegal<ONNXDeferredFoldableOp>();
 
   // These ops will be decomposed into other ONNX ops. Hence, they will not be
   // available after this pass.

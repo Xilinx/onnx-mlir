@@ -123,7 +123,7 @@ void addONNXToMLIRPasses(mlir::PassManager &pm, bool targetCPU,
     }
   } else {
     pm.addNestedPass<func::FuncOp>(onnx_mlir::createShapeInferencePass());
-    pm.addPass(onnx_mlir::createCanonicalizeWithResultNamesPass());
+    pm.addNestedPass<func::FuncOp>(createCanonicalizeWithResultNamesPass());
     pm.addNestedPass<func::FuncOp>(onnx_mlir::createShapeInferencePass());
     // Convolution Optimization for CPU: enable when there are no accelerators.
     if (targetCPU && opts.enableConvOptPass) {
@@ -150,7 +150,7 @@ void addONNXToMLIRPasses(mlir::PassManager &pm, bool targetCPU,
     } else {
       // Statically add extra passes
       for (int i = 0; i < opts.repeatOnnxTransform; i++) {
-        pm.addPass(onnx_mlir::createCanonicalizeWithResultNamesPass());
+        pm.addNestedPass<func::FuncOp>(createCanonicalizeWithResultNamesPass());
         pm.addNestedPass<func::FuncOp>(onnx_mlir::createShapeInferencePass());
         pm.addNestedPass<func::FuncOp>(onnx_mlir::createConstPropONNXToONNXPass(
             {.enableQDQ = opts.hybrid.qdqConstProp,
@@ -162,7 +162,6 @@ void addONNXToMLIRPasses(mlir::PassManager &pm, bool targetCPU,
     }
   }
 
-  // Simplify shape-related ops.
   pm.addPass(onnx_mlir::createSimplifyShapeRelatedOpsPass(
       opts.hybrid.quarkQuantizedOpsLegalization,
       opts.hybrid.enableGAPToReduceMean));
@@ -179,20 +178,22 @@ void addONNXToMLIRPasses(mlir::PassManager &pm, bool targetCPU,
         onnx_mlir::createONNXHybridTransformPass(opts.hybrid));
   } else {
     pm.addNestedPass<func::FuncOp>(onnx_mlir::createShapeInferencePass());
-    pm.addPass(onnx_mlir::createCanonicalizeWithResultNamesPass());
+    pm.addNestedPass<func::FuncOp>(createCanonicalizeWithResultNamesPass());
     pm.addNestedPass<func::FuncOp>(onnx_mlir::createShapeInferencePass());
   }
 
   // Hoist Gather above LayerNorm with optional Q/DQ chains.
   if (opts.enableHoistGatherAboveLayerNorm)
-    pm.addNestedPass<func::FuncOp>(
-        onnx_mlir::createHoistGatherAboveLayerNormPass());
+    pm.addNestedPass<func::FuncOp>(createHoistGatherAboveLayerNormPass());
 
   // Replace ONNXReturnOp with func::ReturnOp.
   pm.addPass(onnx_mlir::createStandardFuncReturnPass());
 
   // Clean dead code.
   pm.addPass(mlir::createSymbolDCEPass());
+
+  const bool canonicalizeElementwiseRanks =
+      opts.enableElementwiseOperandRankCanonicalization;
 
   // Replace every DisposableElementsAttr with DenseElementsAttr. Once the pool
   // is closed, DisposablePool::createElementsAttr falls back to copying into a
@@ -202,13 +203,6 @@ void addONNXToMLIRPasses(mlir::PassManager &pm, bool targetCPU,
         /*closeAfter=*/!opts.keepDisposablePoolOpen,
         opts.preservePackedInt4MinElements, opts.preserveDisposableConstant));
 
-  // Make initializer-dependent constant expressions explicit before passes
-  // that intentionally use bounded, direct-producer classification.
-  pm.addNestedPass<func::FuncOp>(createFormDeferredFoldableExpressionsPass(
-      {.enableQDQ = opts.hybrid.qdqConstProp}));
-
-  const bool canonicalizeElementwiseRanks =
-      opts.enableElementwiseOperandRankCanonicalization;
   if (canonicalizeElementwiseRanks)
     pm.addNestedPass<func::FuncOp>(
         createCanonicalizeElementwiseOperandRanksPass());

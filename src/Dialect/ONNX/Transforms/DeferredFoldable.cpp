@@ -13,6 +13,8 @@
 #include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/Quant/IR/QuantTypes.h"
+#include "mlir/Dialect/Tosa/IR/TosaOps.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/Dominance.h"
 #include "mlir/IR/IRMapping.h"
@@ -25,13 +27,14 @@
 #include "mlir/Transforms/RegionUtils.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
 
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
-#include "src/Dialect/ONNX/Transforms/ConstProp.hpp"
 #include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Interface/DeferredConstantOpInterface.hpp"
+#include "src/Interface/StructuralOperandOpInterface.hpp"
 #include "src/Pass/Passes.hpp"
 
 #include <algorithm>
@@ -60,7 +63,8 @@ bool shouldInlineConstant(Value value) {
 bool isFormationCandidate(Operation *op) {
   return op && op->getNumOperands() != 0 && op->getNumResults() != 0 &&
          op->getNumRegions() == 0 &&
-         !isa<DeferredConstantOpInterface, ONNXYieldOp>(op) &&
+         !isa<DeferredConstantOpInterface, ONNXYieldOp,
+             UnrealizedConversionCastOp>(op) &&
          !op->getParentOfType<ONNXDeferredFoldableOp>() && isPure(op);
 }
 
@@ -68,10 +72,18 @@ bool isFormationCandidate(Operation *op) {
 // already known to be constant-foldable.
 bool canFormDeferredFoldableExpression(
     Operation *op, bool requireDeferredSource = false) {
-  return isFormationCandidate(op) &&
-         llvm::all_of(op->getOperands(), isConstantOrDeferredValue) &&
-         (!requireDeferredSource ||
-             llvm::any_of(op->getOperands(), isDeferredConstant));
+  if (!isFormationCandidate(op) ||
+      !llvm::all_of(op->getOperands(), isConstantOrDeferredValue) ||
+      (requireDeferredSource &&
+          !llvm::any_of(op->getOperands(), isDeferredConstant)))
+    return false;
+
+  // Keep pending structural operands visible to initializer materialization.
+  if (auto structural = dyn_cast<StructuralOperandOpInterface>(op))
+    for (auto [index, operand] : llvm::enumerate(op->getOperands()))
+      if (structural.isStructuralOperand(index) && isDeferredConstant(operand))
+        return false;
+  return true;
 }
 
 // Import a deferred body into the current block with remapped captures.
@@ -286,6 +298,20 @@ private:
     return deferred;
   }
 
+  // Replacing the consumer can leave its inlined expressions unused.
+  // A worklist seeded only with existing operations may never visit them.
+  static void replaceOpAndEraseUnusedExpressions(
+      Operation *op, ValueRange replacements, RewriterBase &rewriter) {
+    llvm::SmallSetVector<Operation *, 4> inlined;
+    for (Value operand : op->getOperands())
+      if (auto expression = operand.getDefiningOp<ONNXDeferredFoldableOp>())
+        inlined.insert(expression);
+    rewriter.replaceOp(op, replacements);
+    for (Operation *expression : inlined)
+      if (expression->use_empty())
+        rewriter.eraseOp(expression);
+  }
+
   // Prefer extending an unshared operand body over cloning its computation.
   static FailureOr<Value> buildSingleResult(
       Operation *op, RewriterBase &rewriter) {
@@ -295,7 +321,7 @@ private:
     SmallVector<Value> captures = collectCaptures(op);
     Value replacement =
         buildDeferredFoldableForResults(op, captures, rewriter).getResult(0);
-    rewriter.replaceOp(op, replacement);
+    replaceOpAndEraseUnusedExpressions(op, replacement, rewriter);
     return replacement;
   }
 
@@ -306,20 +332,60 @@ private:
     auto deferred = buildDeferredFoldableForResults(op, captures, rewriter);
     SmallVector<Value> replacements(
         deferred.getResults().begin(), deferred.getResults().end());
-    rewriter.replaceOp(op, replacements);
+    replaceOpAndEraseUnusedExpressions(op, replacements, rewriter);
     return replacements;
   }
 };
 
-// Apply a body pattern to the new operation before the outer worklist can
-// revisit a user. Existing body operations were normalized on entry or when
-// they were created. A captured body is cloned in that same form.
-void applyBodyPattern(Operation *op, const FrozenRewritePatternSet &patterns,
+bool isTosaDataMovementElementType(Type elementType) {
+  if (auto integer = dyn_cast<IntegerType>(elementType))
+    return !integer.isSigned();
+  if (isa<FloatType>(elementType))
+    return true;
+
+  // TOSA's tensor constraint accepts specific quantized storage widths.
+  // Axis-dependent quantized types also need their parameters transformed.
+  auto uniform = dyn_cast<quant::UniformQuantizedType>(elementType);
+  if (!uniform)
+    return false;
+  unsigned width = uniform.getStorageTypeIntegralWidth();
+  return width == 4 || width == 8 || width == 16 || width == 32;
+}
+
+// Move ONNX layout operations before per-tensor DQ as part of formation,
+// independent of the passes and options that fold materialized constants.
+LogicalResult normalizeDeferredDataMovement(
+    Operation *op, RewriterBase &rewriter) {
+  if (!isa_and_nonnull<ONNXSliceOp, ONNXTransposeOp, ONNXReshapeOp,
+          ONNXSqueezeOp, ONNXUnsqueezeOp, ONNXTileOp>(op))
+    return failure();
+  OpBuilder::InsertionGuard guard(rewriter);
+  rewriter.setInsertionPoint(op);
+  return sinkPerTensorDequantizationAfterDataMovement(op, rewriter);
+}
+
+struct NormalizeDeferredDataMovement : RewritePattern {
+  explicit NormalizeDeferredDataMovement(MLIRContext *context)
+      : RewritePattern(MatchAnyOpTypeTag(), 1, context) {}
+
+  LogicalResult matchAndRewrite(
+      Operation *op, PatternRewriter &rewriter) const override {
+    return normalizeDeferredDataMovement(op, rewriter);
+  }
+};
+
+// Run formation rules before the outer worklist can inspect the new yield.
+void normalizeNewBodyOperation(Operation *op,
+    const std::optional<FrozenRewritePatternSet> &additionalPatterns,
     PatternRewriter &rewriter) {
-  if (!patterns.getOpSpecificNativePatterns().contains(op->getName()))
+  if (succeeded(normalizeDeferredDataMovement(op, rewriter)))
+    return;
+  if (!op || !additionalPatterns ||
+      !additionalPatterns->getOpSpecificNativePatterns().contains(
+          op->getName()))
     return;
   OpBuilder::InsertionGuard guard(rewriter);
-  PatternApplicator applicator(patterns);
+  PatternApplicator applicator(*additionalPatterns);
   applicator.applyDefaultCostModel();
   (void)applicator.matchAndRewrite(op, rewriter);
 }
@@ -346,11 +412,9 @@ public:
     auto results = DeferredFoldableExpressionBuilder::build(op, rewriter);
     if (failed(results))
       return failure();
-    if (bodyPatterns) {
-      auto deferred = results->front().getDefiningOp<ONNXDeferredFoldableOp>();
-      applyBodyPattern(
-          deferred.getTerminalOperation(0), *bodyPatterns, rewriter);
-    }
+    auto deferred = results->front().getDefiningOp<ONNXDeferredFoldableOp>();
+    normalizeNewBodyOperation(
+        deferred.getTerminalOperation(0), bodyPatterns, rewriter);
     return success();
   }
 
@@ -430,10 +494,8 @@ public:
     if (nested->use_empty())
       rewriter.eraseOp(nested);
     // Inlining exposes the producers of the old capture to their body users.
-    if (bodyPatterns)
-      for (Operation &op :
-          llvm::make_early_inc_range(body.without_terminator()))
-        applyBodyPattern(&op, *bodyPatterns, rewriter);
+    for (Operation &op : llvm::make_early_inc_range(body.without_terminator()))
+      normalizeNewBodyOperation(&op, bodyPatterns, rewriter);
     return success();
   }
 
@@ -476,6 +538,70 @@ struct FormDeferredFoldableExpressionsPass
 };
 
 } // namespace
+
+LogicalResult onnx_mlir::sinkPerTensorDequantizationAfterDataMovement(
+    Operation *op, RewriterBase &rewriter) {
+  auto dqOp = op->getOperand(0).getDefiningOp<ONNXDequantizeLinearOp>();
+  if (!dqOp || dqOp.getBlockSize() != 0 || !isPerTensorDequant(dqOp))
+    return rewriter.notifyMatchFailure(op, "operand 0 is not a per-tensor DQ");
+
+  Value data = dqOp.getX();
+  bool insideDeferred = isa<ONNXDeferredFoldableOp>(op->getParentOp());
+  if (!insideDeferred && !isConstantOrDeferredValue(data))
+    return rewriter.notifyMatchFailure(op, "DQ input is not constant");
+
+  auto resultType = dyn_cast<RankedTensorType>(op->getResult(0).getType());
+  auto inputType = dyn_cast<RankedTensorType>(data.getType());
+  if (!resultType || !inputType)
+    return rewriter.notifyMatchFailure(op, "result or DQ input is not ranked");
+
+  if (isa<tosa::TosaDialect>(op->getDialect()) &&
+      !isTosaDataMovementElementType(inputType.getElementType()))
+    return rewriter.notifyMatchFailure(
+        op, "TOSA cannot move this element type");
+
+  // Preserve the data movement and its parameters while changing its element
+  // type. ResultNames for the expressed value follow the replacement DQ.
+  NamedAttrList attrs(op->getAttrDictionary());
+  attrs.erase("onnx_node_name");
+  attrs.erase("ResultNames");
+  SmallVector<Value> operands(op->getOperands());
+  operands[0] = data;
+  OperationState state(op->getLoc(), op->getName());
+  state.addOperands(operands);
+  state.addTypes(resultType.clone(inputType.getElementType()));
+  state.addAttributes(attrs);
+  Operation *movement = rewriter.create(state);
+
+  auto replacement =
+      ONNXDequantizeLinearOp::create(rewriter, dqOp.getLoc(), resultType,
+          movement->getResult(0), dqOp.getXScale(), dqOp.getXZeroPoint());
+  for (NamedAttribute attr : dqOp->getAttrs()) {
+    auto name = attr.getName().strref();
+    if (name != "onnx_node_name" && name != "ResultNames")
+      replacement->setAttr(attr.getName(), attr.getValue());
+  }
+
+  rewriter.replaceOp(op, replacement.getY());
+  if (insideDeferred && dqOp->use_empty())
+    rewriter.eraseOp(dqOp);
+  return success();
+}
+
+LogicalResult onnx_mlir::normalizeDequantizationInDeferredBodies(
+    Operation *root, RewriterBase::Listener *listener) {
+  RewritePatternSet patterns(root->getContext());
+  patterns.add<NormalizeDeferredDataMovement>(root->getContext());
+  FrozenRewritePatternSet frozen(std::move(patterns));
+  GreedyRewriteConfig config;
+  config.enableFolding(false).enableConstantCSE(false).setListener(listener);
+  WalkResult result = root->walk([&](ONNXDeferredFoldableOp deferred) {
+    if (failed(applyPatternsGreedily(deferred.getBody(), frozen, config)))
+      return WalkResult::interrupt();
+    return WalkResult::advance();
+  });
+  return failure(result.wasInterrupted());
+}
 
 static bool simplifyUnprotectedRegions(Region &region, IRRewriter &rewriter,
     const llvm::SmallPtrSetImpl<Region *> &protectedRegions, bool mergeBlocks) {
@@ -527,15 +653,19 @@ struct ExistingRewriteOps : RewriterBase::ForwardingListener {
   llvm::SmallPtrSet<Operation *, 16> operations;
 };
 
-static LogicalResult rewriteFunctionOutsideDeferredBodies(func::FuncOp function,
-    const FrozenRewritePatternSet &patterns, GreedyRewriteConfig config) {
+static FailureOr<bool> rewriteFunctionOutsideDeferredBodies(
+    func::FuncOp function, const FrozenRewritePatternSet &patterns,
+    GreedyRewriteConfig config,
+    DeferredFormationWorklist *formation = nullptr) {
   Region *scope = config.getScope() ? config.getScope() : &function.getBody();
-  if (!function.getBody().isAncestor(scope))
-    return function.emitError("deferred rewrite scope is outside the function");
+  if (!function.getBody().isAncestor(scope)) {
+    function.emitError("deferred rewrite scope is outside the function");
+    return failure();
+  }
   Operation *scopeOwner = scope->getParentOp();
   if (isa<ONNXDeferredFoldableOp>(scopeOwner) ||
       scopeOwner->getParentOfType<ONNXDeferredFoldableOp>())
-    return success();
+    return true;
 
   // The selected-op driver must not enqueue any new body operations.
   // Keep the caller's original set across rescans when it asked for
@@ -558,6 +688,8 @@ static LogicalResult rewriteFunctionOutsideDeferredBodies(func::FuncOp function,
         succeeded(eraseUnreachableBlocks(rewriter, *scope, /*recurse=*/false));
     bool topDown = config.getUseTopDownTraversal();
     auto collect = [&](Operation *op, const WalkStage &stage) -> WalkResult {
+      if (formation && iteration == 0 && stage.isBeforeAllRegions())
+        formation->collectDeferredUsers(op);
       if (isa<ONNXDeferredFoldableOp>(op)) {
         operations.push_back(op);
         return WalkResult::skip();
@@ -605,14 +737,18 @@ static LogicalResult rewriteFunctionOutsideDeferredBodies(func::FuncOp function,
         *scope, rewriter, config.getRegionSimplificationLevel());
     // The rewrite limit applies to one iteration. A nonempty worklist at
     // that limit is a failure only if we cannot make progress.
-    if (!changed && (!erasedUnreachable || failed(result)))
-      return result;
+    bool formed = false;
+    if (succeeded(result) && formation &&
+        failed(formation->formExpressions(std::nullopt, &formed)))
+      return failure();
+    if (!changed && !formed && (!erasedUnreachable || failed(result)))
+      return succeeded(result);
 
     // Reproduce the region-based greedy driver's fixed-point rescanning,
     // collecting new outer operations and revisiting transitive users that
     // the selected-op driver's notifications alone may not requeue.
   }
-  return failure();
+  return false;
 }
 
 LogicalResult onnx_mlir::applyPatternsOutsideDeferredFoldable(
@@ -620,16 +756,22 @@ LogicalResult onnx_mlir::applyPatternsOutsideDeferredFoldable(
     RewriterBase::Listener *listener, bool enableFolding) {
   GreedyRewriteConfig config;
   config.setListener(listener).enableFolding(enableFolding);
-  return rewriteFunctionOutsideDeferredBodies(
+  auto converged = rewriteFunctionOutsideDeferredBodies(
       function, FrozenRewritePatternSet(std::move(patterns)), config);
+  return success(succeeded(converged) && *converged);
 }
 
 LogicalResult onnx_mlir::applyPatternsOutsideDeferredFoldable(Operation *root,
     const FrozenRewritePatternSet &patterns, GreedyRewriteConfig config) {
   NamePreservingListener listener(config.getListener());
   config.setListener(&listener);
+  auto rewriteFunction = [&](func::FuncOp function) {
+    auto converged =
+        rewriteFunctionOutsideDeferredBodies(function, patterns, config);
+    return success(succeeded(converged) && *converged);
+  };
   if (auto function = dyn_cast<func::FuncOp>(root))
-    return rewriteFunctionOutsideDeferredBodies(function, patterns, config);
+    return rewriteFunction(function);
 
   auto module = dyn_cast<ModuleOp>(root);
   if (!module)
@@ -643,13 +785,102 @@ LogicalResult onnx_mlir::applyPatternsOutsideDeferredFoldable(Operation *root,
     if (!function || function->getParentOp() != module.getOperation())
       return module.emitError(
           "deferred rewrite scope is outside a module function");
-    return rewriteFunctionOutsideDeferredBodies(function, patterns, config);
+    return rewriteFunction(function);
   }
   for (auto function : module.getOps<func::FuncOp>())
-    if (failed(
-            rewriteFunctionOutsideDeferredBodies(function, patterns, config)))
+    if (failed(rewriteFunction(function)))
       return failure();
   return success();
+}
+
+LogicalResult onnx_mlir::applyPatternsAndFormDeferredExpressions(
+    Operation *root, RewritePatternSet &&patterns, GreedyRewriteConfig config) {
+  populateFormDeferredFoldableExpressionPatterns(patterns);
+  return applyPatternsOutsideDeferredFoldable(
+      root, FrozenRewritePatternSet(std::move(patterns)), config);
+}
+
+void DeferredFormationWorklist::notifyOperationInserted(
+    Operation *op, OpBuilder::InsertPoint previous) {
+  ForwardingListener::notifyOperationInserted(op, previous);
+  recordFormationCandidate(op);
+}
+
+void DeferredFormationWorklist::notifyOperationModified(Operation *op) {
+  ForwardingListener::notifyOperationModified(op);
+  recordFormationCandidate(op);
+}
+
+void DeferredFormationWorklist::notifyOperationErased(Operation *op) {
+  ForwardingListener::notifyOperationErased(op);
+  operations.remove(op);
+}
+
+void DeferredFormationWorklist::recordFormationCandidate(Operation *op) {
+  bool flattenable = isa<ONNXDeferredFoldableOp>(op) &&
+                     llvm::any_of(op->getOperands(), [](Value operand) {
+                       return operand.getDefiningOp<ONNXDeferredFoldableOp>();
+                     });
+  const bool hasDeferredOperand =
+      llvm::any_of(op->getOperands(), isDeferredConstant);
+  if ((flattenable || (hasDeferredOperand && isFormationCandidate(op))) &&
+      scope.findAncestorOpInRegion(*op))
+    operations.insert(op);
+}
+
+void DeferredFormationWorklist::collectDeferredUsers(Operation *producer) {
+  if (!isa<DeferredConstantOpInterface>(producer))
+    return;
+  for (Value value : producer->getResults())
+    if (isDeferredConstant(value))
+      for (Operation *user : value.getUsers())
+        recordFormationCandidate(user);
+}
+
+LogicalResult DeferredFormationWorklist::formExpressions(
+    std::optional<FrozenRewritePatternSet> bodyPatterns, bool *changed) {
+  if (operations.empty())
+    return success();
+  RewritePatternSet patterns(scope.getContext());
+  populateFormDeferredFoldableExpressionPatterns(
+      patterns, std::move(bodyPatterns));
+  // Keep notifications out of the worklist whose storage backs the current
+  // greedy invocation.
+  DeferredFormationWorklist affectedUsers(scope, downstreamListener);
+  FrozenRewritePatternSet frozen(std::move(patterns));
+  GreedyRewriteConfig config;
+  config.setScope(&scope)
+      .setStrictness(GreedyRewriteStrictness::ExistingOps)
+      .enableFolding(false)
+      .enableConstantCSE(false)
+      .setListener(&affectedUsers);
+  while (!operations.empty()) {
+    bool iterationChanged = false;
+    if (failed(applyOpPatternsGreedilyWithResultNames(
+            operations.getArrayRef(), frozen, config, &iterationChanged)))
+      return failure();
+    if (changed)
+      *changed |= iterationChanged;
+    // Replacing a producer may make an existing user eligible for formation.
+    // Requeue those users without adding any cloned body operations.
+    operations.swap(affectedUsers.operations);
+    affectedUsers.operations.clear();
+  }
+  return success();
+}
+
+FailureOr<bool> onnx_mlir::applyPatternsThenFormDeferredExpressions(
+    func::FuncOp function, const FrozenRewritePatternSet &patterns,
+    GreedyRewriteConfig config) {
+  Region &scope = config.getScope() ? *config.getScope() : function.getBody();
+  DeferredFormationWorklist formation(scope, config.getListener());
+  NamePreservingListener names(&formation);
+  config.setListener(&names);
+  auto converged = rewriteFunctionOutsideDeferredBodies(
+      function, patterns, config, &formation);
+  if (failed(converged) || (!*converged && !formation.empty()))
+    return failure();
+  return converged;
 }
 
 FailureOr<Value> onnx_mlir::formDeferredFoldableExpression(
@@ -660,8 +891,18 @@ FailureOr<Value> onnx_mlir::formDeferredFoldableExpression(
       DeferredFoldableExpressionBuilder::build(op, rewriter);
   if (failed(results))
     return failure();
-  rewriter.setInsertionPointAfter(results->front().getDefiningOp());
+  auto deferred = results->front().getDefiningOp<ONNXDeferredFoldableOp>();
+  (void)normalizeDeferredDataMovement(
+      deferred.getTerminalOperation(0), rewriter);
+  rewriter.setInsertionPointAfter(deferred);
   return results->front();
+}
+
+void onnx_mlir::populateFormDeferredFoldableExpressionPatterns(
+    RewritePatternSet &patterns,
+    std::optional<FrozenRewritePatternSet> bodyPatterns) {
+  populateFormDeferredFoldableExpressionPatterns(patterns, PatternBenefit(0),
+      /*requireDeferredSource=*/true, std::move(bodyPatterns));
 }
 
 void onnx_mlir::populateFormDeferredFoldableExpressionPatterns(

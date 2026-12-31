@@ -8,7 +8,6 @@
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
 #include "src/Dialect/ONNX/OnnxElementsAttrBuilder.hpp"
 #include "src/Dialect/ONNX/TensorName.hpp"
-#include "src/Dialect/ONNX/Transforms/ConstProp.hpp"
 #include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Interface/DequantizationOpInterface.hpp"
 
@@ -242,7 +241,22 @@ int testBottomUpFormationWithSharedOperand(MLIRContext &context) {
   populateFormDeferredFoldableExpressionPatterns(patterns, PatternBenefit(1));
   GreedyRewriteConfig config;
   config.setUseTopDownTraversal(true);
-  if (failed(applyPatternsGreedily(*module, std::move(patterns), config)) ||
+  FrozenRewritePatternSet frozen(std::move(patterns));
+  // With no progress possible, even an unlimited iteration count must stop.
+  config.setMaxIterations(GreedyRewriteConfig::kNoLimit).setMaxNumRewrites(0);
+  if (succeeded(applyPatternsOutsideDeferredFoldable(*module, frozen, config)))
+    return 1;
+
+  // The first iteration can capture the Transpose but not the Add.
+  config.setMaxIterations(1).setMaxNumRewrites(1);
+  if (succeeded(applyPatternsOutsideDeferredFoldable(*module, frozen, config)))
+    return 1;
+  auto partial = findDeferred(*module);
+  if (!partial || !isa<ONNXTransposeOp>(partial.getTerminalOperation()))
+    return 1;
+
+  config.setMaxIterations(GreedyRewriteConfig::kNoLimit);
+  if (failed(applyPatternsOutsideDeferredFoldable(*module, frozen, config)) ||
       failed(verify(*module)))
     return 1;
 
@@ -397,10 +411,64 @@ int testSkipUnreachableOperations(MLIRContext &context) {
   GreedyRewriteConfig config;
   config.enableFolding(false).enableConstantCSE(false);
   if (failed(applyPatternsOutsideDeferredFoldable(
-          *module, FrozenRewritePatternSet(std::move(patterns)), config)))
+          *module, std::move(patterns), config)))
     return 1;
   auto function = *module->getOps<func::FuncOp>().begin();
   return !visited.empty() || !function.getBody().hasOneBlock();
+}
+
+struct FormationListener : RewriterBase::Listener {
+  void notifyOperationModified(Operation *op) override {
+    if (isa<ONNXNegOp>(op) && !op->getParentOfType<ONNXDeferredFoldableOp>())
+      ++modifiedUsers;
+  }
+  void notifyOperationReplaced(Operation *op, ValueRange) override {
+    if (isa<ONNXTransposeOp>(op) &&
+        !op->getParentOfType<ONNXDeferredFoldableOp>())
+      ++transposesReplaced;
+  }
+  void notifyOperationErased(Operation *op) override {
+    if (isa<ONNXTransposeOp>(op) &&
+        !op->getParentOfType<ONNXDeferredFoldableOp>())
+      ++transposesErased;
+  }
+
+  unsigned modifiedUsers = 0;
+  unsigned transposesReplaced = 0;
+  unsigned transposesErased = 0;
+};
+
+int testFormationVisitsAffectedUsers(MLIRContext &context) {
+  auto module = parseModule(context, R"mlir(
+    func.func @test() -> tensor<2x2xf32> {
+      %weight = "onnx.InitializerSource"() {kind = "onnx_model", name = "weight", path = "unread.onnx", scope = []} : () -> tensor<2x2xf32>
+      %transposed = "onnx.Transpose"(%weight) {perm = [1, 0]} : (tensor<2x2xf32>) -> tensor<2x2xf32>
+      %negated = "onnx.Neg"(%transposed) : (tensor<2x2xf32>) -> tensor<2x2xf32>
+      %sum = "onnx.Add"(%transposed, %negated) : (tensor<2x2xf32>, tensor<2x2xf32>) -> tensor<2x2xf32>
+      func.return %sum : tensor<2x2xf32>
+    }
+  )mlir");
+  if (!module)
+    return 1;
+  auto function = *module->getOps<func::FuncOp>().begin();
+  FormationListener listener;
+  DeferredFormationWorklist worklist(function.getBody(), &listener);
+  auto transpose = *function.getOps<ONNXTransposeOp>().begin();
+  worklist.notifyOperationModified(transpose);
+  if (failed(worklist.formExpressions()) || failed(verify(*module)))
+    return 1;
+  auto ret = cast<func::ReturnOp>(function.front().getTerminator());
+  auto deferred = ret.getOperand(0).getDefiningOp<ONNXDeferredFoldableOp>();
+  if (!deferred || !isa<ONNXAddOp>(deferred.getTerminalOperation()))
+    return 1;
+  if (listener.modifiedUsers == 1 && listener.transposesReplaced == 1 &&
+      listener.transposesErased == 1)
+    return 0;
+  llvm::errs() << "Expected one user modification, transpose replacement, and "
+                  "transpose erasure, got "
+               << listener.modifiedUsers << ", " << listener.transposesReplaced
+               << ", " << listener.transposesErased << "\n";
+  return 1;
 }
 
 int testBottomUpFormationWithDenseSibling(MLIRContext &context) {
@@ -796,9 +864,10 @@ int main() {
       testNormalizeDuplicateCaptureUses(context) +
       testCrossDialectFormation(context) +
       testBottomUpFormationWithSharedOperand(context) +
-      testBottomUpFormationWithDenseSibling(context) +
       testTraversalOutsideDeferredBodies(context) +
       testSkipUnreachableOperations(context) +
+      testFormationVisitsAffectedUsers(context) +
+      testBottomUpFormationWithDenseSibling(context) +
       testRejectNondeterministicFormation(context) +
       testPeelOneInternalOperand(context) +
       testPeelMultipleInternalOperands(context) +

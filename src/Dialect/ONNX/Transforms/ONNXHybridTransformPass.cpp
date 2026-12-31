@@ -26,9 +26,9 @@
 #include "src/Dialect/ONNX/Transforms/ConstProp.hpp"
 #include "src/Dialect/ONNX/Transforms/ConvOpt.hpp"
 #include "src/Dialect/ONNX/Transforms/Decompose.hpp"
+#include "src/Dialect/ONNX/Transforms/DeferredFoldable.hpp"
 #include "src/Dialect/ONNX/Transforms/LegalizeQuarkQuantizedOps.hpp"
 #include "src/Dialect/ONNX/Transforms/Recompose.hpp"
-#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Dialect/ONNX/Transforms/ShapeInference.hpp"
 #include "src/Interface/ShapeInferenceOpInterface.hpp"
 #include "src/Pass/Passes.hpp"
@@ -77,6 +77,16 @@ struct ONNXHybridTransformPass
   }
 
   LogicalResult initialize(MLIRContext *context) override {
+    if (quarkQuantizedOpsLegalization)
+      // Quark legalization needs to consume the Cast before constant folding.
+      configureConstPropONNXToONNXPass(/*roundFPToInt=*/false,
+          /*expansionBound=*/-1, /*disabledPatterns=*/{"CastofConst"},
+          /*constantPropIsDisabled=*/false);
+    patterns = buildPatterns(context);
+    return success();
+  }
+
+  FrozenRewritePatternSet buildPatterns(MLIRContext *context) {
     RewritePatternSet cumulativePatterns(context);
 
     if (shapeInference) {
@@ -85,11 +95,6 @@ struct ONNXHybridTransformPass
 
     if (quarkQuantizedOpsLegalization) {
       getLegalizeQuarkQuantizedOpsPatterns(cumulativePatterns);
-      // Disable CastofConst constant propagation pattern to avoid conflicts
-      // with quark quantized ops legalization which needs to consume Cast ops.
-      configureConstPropONNXToONNXPass(/*roundFPToInt=*/false,
-          /*expansionBound=*/-1, /*disabledPatterns=*/{"CastofConst"},
-          /*constantPropIsDisabled=*/false);
     }
 
     if (canonicalization) {
@@ -158,8 +163,7 @@ struct ONNXHybridTransformPass
           enableInitializerBackedHardSwish);
     }
 
-    patterns = FrozenRewritePatternSet(std::move(cumulativePatterns));
-    return success();
+    return FrozenRewritePatternSet(std::move(cumulativePatterns));
   }
 
   void runOnOperation() override {
@@ -186,15 +190,24 @@ struct ONNXHybridTransformPass
       config.setMaxNumRewrites(
           maxNumRewritesOffset + maxNumRewritesMultiplier * numOps);
     }
-    if (failed(onnx_mlir::applyPatternsGreedilyWithResultNames(
-            body, patterns, config))) {
+    ControlFlowRewriteListener controlFlowListener;
+    config.setListener(&controlFlowListener);
+    auto converged =
+        applyPatternsThenFormDeferredExpressions(f, patterns, config);
+    if (failed(converged)) {
+      f.emitError("onnx-hybrid-transform did not converge while forming "
+                  "deferred expressions");
+      return signalPassFailure();
+    }
+    if (!*converged)
       llvm::errs() << "\nWarning: onnx-hybrid-transform didn't converge with "
                    << "max-num-rewrites-offset="
                    << maxNumRewritesOffset.getValue() << ", "
                    << "max-num-rewrites-multiplier="
                    << maxNumRewritesMultiplier.getValue() << "\n\n";
-    }
 
+    if (failed(controlFlowListener.materializeStructuralInitializers(body)))
+      return signalPassFailure();
     if (shapeInference)
       inferFunctionReturnShapes(f);
   }

@@ -62,7 +62,7 @@ def FormDeferredFoldableExpressionsPass
   }];
   let options = [
     Option<"enableQDQ", "enable-qdq", "bool", "false",
-           "Apply the per-tensor DQ movement rules in formed bodies.">
+           "Also apply per-tensor DQ movement to existing bodies.">
   ];
 }
 
@@ -357,11 +357,8 @@ def ConstPropONNXToONNXPass : Pass<"constprop-onnx", "::mlir::func::FuncOp"> {
     Option<"maxLoopUnrollCount", "max-loop-unroll-count", "int64_t", "64",
            "Maximum constant onnx.Loop trip count to unroll.">,
     Option<"formDeferredFoldableExpressions",
-           "form-deferred-foldable-expressions", "bool", "false",
-           "Retain otherwise-unfolded initializer-dependent expressions as "
-           "onnx.DeferredFoldable deferred expressions. Transformation pipelines should "
-           "leave this disabled and form deferred expressions explicitly at the boundary "
-           "where constant expressions become opaque.">
+           "form-deferred-foldable-expressions", "bool", "true",
+           "Capture foldable expressions when retained ONNX initializer values are present.">
   ];
 }
 
