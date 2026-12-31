@@ -12,16 +12,56 @@ code](https://github.com/onnx/onnx-mlir/blob/main/src/Transform/ONNX/ConstProp.t
 ## Deferred constant expressions
 
 When deferred-expression formation is enabled, constant propagation captures
-operations with constant or deferred-constant operands in `DeferredFoldable`.
-The captured computation must be foldable once deferred operands, such as
-`InitializerSource`, are materialized.
+pure computations whose operands are constants or deferred constants. At least
+one operand must be deferred. The captured computation must fold once deferred
+operands, such as `InitializerSource`, are materialized.
 
-With `enable-qdq`, constant propagation can move a per-tensor
-`DequantizeLinear` past Slice, Transpose, Reshape, Squeeze or Unsqueeze inside
-a deferred body. The standalone formation pass applies these rewrites before
-returning. During constant propagation, existing bodies are normalized on
-entry and extensions before their consumers can inspect the yielded result.
-These rewrites use types and SSA operands. Materialization evaluates the body.
+### Normalizing deferred expressions
+
+A pass that creates an eligible deferred computation captures it before
+returning. Ordinary rewrites and folds treat existing deferred bodies as opaque.
+Formation may inline or extend a body. The materializer evaluates the body
+after its captures are available as constants.
+
+When forming or extending a body, move eligible data movement before a
+per-tensor `DequantizeLinear`. For example, with a scalar scale and zero point:
+
+```text
+Before:
+  %weight = DeferredFoldable(%stored, %scale, %zero) {
+  ^entry(%data, %s, %zp):
+    %expressed = DequantizeLinear(%data, %s, %zp)
+    %transposed = Transpose(%expressed, perm = [1, 0])
+    Yield %transposed
+  }
+
+After:
+  %weight = DeferredFoldable(%stored, %scale, %zero) {
+  ^entry(%data, %s, %zp):
+    %transposed = Transpose(%data, perm = [1, 0])
+    %expressed = DequantizeLinear(%transposed, %s, %zp)
+    Yield %expressed
+  }
+```
+
+Transpose permutes the stored elements. The same scale and zero point apply to
+every element, so the permutation preserves the expressed values. The consumer
+can identify the dequantization by inspecting the returned value's immediate
+producer. This also lets transformations reason about the stored element type
+and its layout without loading the weights.
+
+The same ordering can apply to Reshape and Slice. The data movement must
+accept the stored element type
+and the rewrite preserves the scale and zero point associated with every
+element. Per-axis or blocked quantization can require reshaping, permuting or
+slicing the parameters too. When the rewrite cannot establish equivalence,
+keep the data movement on the expressed value.
+
+Formation applies this rule independently of the ConstProp `enable-qdq`
+option. The standalone formation pass follows the same policy when it creates
+or extends a body.
+
+### Querying deferred values
 
 Choose the predicate according to what the caller needs:
 

@@ -93,10 +93,13 @@ Structural operands are operands whose values are inspected for compile-time
 semantics, including result shapes, axes, and control flow. Examples include
 `Reshape`'s `shape` and `CumSum`'s `axis`. Generated standard-domain ONNX
 operations identify these roles through `StructuralOperandOpInterface`.
-The materialization pass consumes an initializer source in such a position even
-when the source would otherwise be skipped. It also traces Loop body arguments
-to their initial operands. This classification describes the operand role; the
-operand is still allowed to be a runtime value or an ordinary constant.
+The materialization pass traces structural operands through constant
+computations, including the selected result of a deferred expression. It
+materializes the sources required by those operands even when the sources
+would otherwise be skipped. ConstProp and the ONNX hybrid transform pass
+repeat this check when they replace a Loop or If, since the rewrite can expose
+a new structural use. Independent sources can remain deferred. A structural
+operand may also be a runtime value or an ordinary constant.
 
 The following options can leave source operations in the module for testing:
 
@@ -139,6 +142,12 @@ it cannot supply the missing node, attribute, graph-list, or function identity.
 Keeping an `ONNXInitializerSourceOp` in the module does not mean that all later
 passes support it. Those passes must be updated before the operation can remain
 unmaterialized through the complete compiler pipeline.
+
+Passes can capture computations on retained initializers in
+`onnx.DeferredFoldable`. See
+[normalizing deferred expressions](ConstPropagationPass.md#normalizing-deferred-expressions)
+for the producer's responsibilities and the ordering of dequantization and data
+movement.
 
 ONNX protobuf shape inference may run before import. Shape inference does not
 resolve external files, and data propagation is disabled by default. ONNX
@@ -242,9 +251,9 @@ and imports the latter eagerly.
 
 Evaluation of constant-foldable expressions containing initializer sources,
 weights packing, and standalone weights repacking are future work. Structural
-materialization recognizes directly connected sources and sources reached via
-Loop body arguments' initial operands. It does not walk through foldable
-expressions or prove that loop-carried values are constant across iterations.
+materialization follows Loop body arguments to their initial operands where
+the value can be determined. It does not prove that loop-carried values are
+constant across iterations.
 
 See the generated [ONNX dialect reference](Dialects/onnx.md) for the operation
 definition. See
