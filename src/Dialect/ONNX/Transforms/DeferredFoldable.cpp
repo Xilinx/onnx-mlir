@@ -352,12 +352,13 @@ bool isTosaDataMovementElementType(Type elementType) {
   return width == 4 || width == 8 || width == 16 || width == 32;
 }
 
-// Move ONNX layout operations before per-tensor DQ as part of formation,
+// Move layout operations before per-tensor DQ as part of formation,
 // independent of the passes and options that fold materialized constants.
 LogicalResult normalizeDeferredDataMovement(
     Operation *op, RewriterBase &rewriter) {
   if (!isa_and_nonnull<ONNXSliceOp, ONNXTransposeOp, ONNXReshapeOp,
-          ONNXSqueezeOp, ONNXUnsqueezeOp, ONNXTileOp>(op))
+          ONNXSqueezeOp, ONNXUnsqueezeOp, ONNXTileOp, tosa::ReshapeOp,
+          tosa::SliceOp, tosa::TransposeOp, tosa::TileOp>(op))
     return failure();
   OpBuilder::InsertionGuard guard(rewriter);
   rewriter.setInsertionPoint(op);
