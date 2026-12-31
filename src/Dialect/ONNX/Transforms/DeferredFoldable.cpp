@@ -356,7 +356,7 @@ LogicalResult verifyDataMovementCandidate(Operation *candidate) {
 
 LogicalResult moveDataMovementBeforeDequantization(Operation *op,
     OpOperand &dataOperand, RewriterBase &rewriter,
-    std::optional<int64_t> transposedAxis = std::nullopt) {
+    ArrayRef<NamedAttribute> dqAttributeUpdates = {}) {
   Operation *dqOp = dataOperand.getOwner();
   Value data = dataOperand.get();
   bool insideDeferred = isa<ONNXDeferredFoldableOp>(op->getParentOp());
@@ -415,8 +415,8 @@ LogicalResult moveDataMovementBeforeDequantization(Operation *op,
     replacement->setOperand(dataOperand.getOperandNumber(), value);
     replacement->getResult(0).setType(resultType);
     clearONNXNameAttrs(replacement);
-    if (transposedAxis)
-      cast<ONNXDequantizeLinearOp>(replacement).setAxis(*transposedAxis);
+    for (NamedAttribute update : dqAttributeUpdates)
+      replacement->setAttr(update.getName(), update.getValue());
     rewriter.insert(replacement);
     replacements.push_back(replacement->getResult(0));
   }
@@ -454,8 +454,8 @@ SmallVector<int64_t> getTransposePermutation(Operation *op, ShapedType input) {
   return axes;
 }
 
-std::optional<int64_t> getTransposedQuantizationAxis(
-    Operation *op, ONNXDequantizeLinearOp dq) {
+std::optional<NamedAttribute> matchTransposedQuantizationAxis(
+    Operation *op, ONNXDequantizeLinearOp dq, Builder &builder) {
   ShapedType dataType = cast<ShapedType>(dq.getX().getType());
   ShapedType scaleType = cast<ShapedType>(dq.getXScale().getType());
   ShapedType zeroType;
@@ -479,7 +479,10 @@ std::optional<int64_t> getTransposedQuantizationAxis(
   auto position = llvm::find(perm, axis);
   if (position == perm.end())
     return std::nullopt;
-  return std::distance(perm.begin(), position);
+  auto axisAttr =
+      builder.getIntegerAttr(builder.getIntegerType(64, /*isSigned=*/true),
+          std::distance(perm.begin(), position));
+  return NamedAttribute(dq.getAxisAttrName(), axisAttr);
 }
 
 // Move layout operations before DQ as part of formation,
@@ -504,16 +507,14 @@ LogicalResult normalizeDeferredDataMovement(
   // Generalizing this needs axis and block information from the DQ interface
   // or the quantized type. Here only per-channel ONNX DQ through Transpose
   // is supported.
-  if (!isa<ONNXTransposeOp, tosa::TransposeOp>(op))
-    return failure();
   auto onnxDQ = dyn_cast<ONNXDequantizeLinearOp>(dqOp.getOperation());
   if (!onnxDQ)
     return failure();
-  auto axis = getTransposedQuantizationAxis(op, onnxDQ);
-  if (!axis)
+  auto axisUpdate = matchTransposedQuantizationAxis(op, onnxDQ, rewriter);
+  if (!axisUpdate)
     return failure();
   return moveDataMovementBeforeDequantization(
-      op, onnxDQ.getXMutable(), rewriter, axis);
+      op, onnxDQ.getXMutable(), rewriter, {*axisUpdate});
 }
 
 // Run formation rules before the outer worklist can inspect the new yield.
