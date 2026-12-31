@@ -7,6 +7,8 @@
 
 #include "mlir/IR/OpDefinition.h"
 
+#include <optional>
+
 #include "src/Interface/DeferredConstantOpInterface.hpp.inc"
 
 namespace mlir {
@@ -14,6 +16,10 @@ namespace mlir {
 /// Return whether `value` is an operation result with deferred constant
 /// semantics. This query does not read or materialize the value.
 bool isDeferredConstant(Value value);
+
+/// Return whether the operation has at least one result and all of its
+/// results have deferred constant semantics.
+bool isDeferredConstantOp(Operation *op);
 
 } // namespace mlir
 

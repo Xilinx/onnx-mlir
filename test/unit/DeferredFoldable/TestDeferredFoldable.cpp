@@ -9,6 +9,7 @@
 #include "src/Dialect/ONNX/OnnxElementsAttrBuilder.hpp"
 #include "src/Dialect/ONNX/TensorName.hpp"
 #include "src/Dialect/ONNX/Transforms/ConstProp.hpp"
+#include "src/Interface/DeferredConstantOpInterface.hpp"
 #include "src/Interface/DequantizationOpInterface.hpp"
 
 #include "mlir/Bytecode/BytecodeWriter.h"
@@ -56,6 +57,45 @@ ONNXDeferredFoldableOp findDeferred(ModuleOp module) {
       result = op;
   });
   return result;
+}
+
+struct LegacyDeferredCallModel
+    : DeferredConstantOpInterface::ExternalModel<LegacyDeferredCallModel,
+          func::CallOp> {
+  bool isDeferredConstantResult(Operation *, unsigned index) const {
+    return index == 1;
+  }
+};
+
+struct NonDeferredCastModel
+    : DeferredConstantOpInterface::ExternalModel<NonDeferredCastModel,
+          tensor::CastOp> {
+  std::optional<bool> hasDeferredConstantSemantics(Operation *) const {
+    return false;
+  }
+};
+
+int testDeferredConstantInterfaceFallback() {
+  MLIRContext context;
+  context.loadDialect<func::FuncDialect, tensor::TensorDialect>();
+  func::CallOp::attachInterface<LegacyDeferredCallModel>(context);
+  tensor::CastOp::attachInterface<NonDeferredCastModel>(context);
+  auto module = parseModule(context, R"mlir(
+    func.func private @source() -> (tensor<2xf32>, tensor<2xf32>)
+    func.func @test() -> (tensor<2xf32>, tensor<?xf32>) {
+      %first, %second = func.call @source() : () -> (tensor<2xf32>, tensor<2xf32>)
+      %cast = tensor.cast %second : tensor<2xf32> to tensor<?xf32>
+      return %first, %cast : tensor<2xf32>, tensor<?xf32>
+    }
+  )mlir");
+  if (!module)
+    return 1;
+  auto function = module->lookupSymbol<func::FuncOp>("test");
+  auto call = *function.getOps<func::CallOp>().begin();
+  auto cast = *function.getOps<tensor::CastOp>().begin();
+  return isDeferredConstant(call.getResult(0)) ||
+         !isDeferredConstant(call.getResult(1)) || isDeferredConstantOp(call) ||
+         isDeferredConstant(cast.getResult()) || isDeferredConstantOp(cast);
 }
 
 int testDirectFormation(MLIRContext &context) {
@@ -649,7 +689,8 @@ int main() {
   MLIRContext context;
   context.loadDialect<func::FuncDialect, ONNXDialect, tensor::TensorDialect>();
   int failures =
-      testDirectFormation(context) + testDequantFoldability(context) +
+      testDeferredConstantInterfaceFallback() + testDirectFormation(context) +
+      testDequantFoldability(context) +
       testConstantExpressionFormation(context, false) +
       testConstantExpressionFormation(context, true) +
       testNormalizeDuplicateCaptureUses(context) +

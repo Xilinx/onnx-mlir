@@ -23,7 +23,16 @@ def DeferredConstantOpInterface : OpInterface<"DeferredConstantOpInterface"> {
         /*methodName=*/"isDeferredConstantResult",
         /*args=*/(ins "unsigned":$index),
         /*methodBody=*/"",
-        /*defaultImplementation=*/[{ return true; }]>
+        /*defaultImplementation=*/[{ return true; }]>,
+    InterfaceMethod<
+        /*description=*/"Return the deferred constant semantics shared by all "
+                        "results. Return std::nullopt to use the per-result "
+                        "query.",
+        /*retTy=*/"::std::optional<bool>",
+        /*methodName=*/"hasDeferredConstantSemantics",
+        /*args=*/(ins),
+        /*methodBody=*/"",
+        /*defaultImplementation=*/[{ return ::std::nullopt; }]>
   ];
 }
 
