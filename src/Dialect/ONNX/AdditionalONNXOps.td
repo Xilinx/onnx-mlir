@@ -120,6 +120,8 @@ def ONNXDeferredFoldableOp : ONNX_Op<"DeferredFoldable",
   let hasCanonicalizer = 1;
   let hasVerifier = 1;
   let extraClassDeclaration = [{
+    ::std::optional<bool> hasDeferredConstantSemantics() { return true; }
+
     /// Return the body operation producing the selected result, or null for
     /// a forwarded capture. Single-result callers may omit the index.
     Operation *getTerminalOperation(unsigned resultIndex = 0);
@@ -170,6 +172,9 @@ def ONNXInitializerSourceOp : ONNX_Op<"InitializerSource",
       DefaultValuedAttr<BoolAttr, "false">:$is_input);
   let results = (outs AnyRankedTensor:$output);
   let hasVerifier = 1;
+  let extraClassDeclaration = [{
+    ::std::optional<bool> hasDeferredConstantSemantics() { return true; }
+  }];
 }
 
 //===----------------------------------------------------------------------===//
