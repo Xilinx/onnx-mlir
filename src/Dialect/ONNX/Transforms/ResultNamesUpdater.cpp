@@ -30,28 +30,6 @@ namespace onnx_mlir {
 
 namespace {
 
-// Install one listener in the greedy driver. Update ResultNames before
-// forwarding replacements to the caller-provided listener.
-class NamePreservingListener : public RewriterBase::ForwardingListener {
-public:
-  explicit NamePreservingListener(RewriterBase::Listener *listener)
-      : RewriterBase::ForwardingListener(listener) {}
-
-  void notifyOperationReplaced(Operation *op, Operation *replacement) override {
-    updater.notifyOperationReplaced(op, replacement);
-    ForwardingListener::notifyOperationReplaced(op, replacement);
-  }
-
-  void notifyOperationReplaced(
-      Operation *op, ValueRange replacements) override {
-    updater.notifyOperationReplaced(op, replacements);
-    ForwardingListener::notifyOperationReplaced(op, replacements);
-  }
-
-private:
-  ResultNamesUpdater updater;
-};
-
 void inferTensorNames(ValueRange replOperands) {
   // Collect the values that don't have TensorNames
   std::unordered_set<Value> workList;
@@ -129,6 +107,18 @@ LogicalResult applyOpPatternsGreedilyWithResultNames(ArrayRef<Operation *> ops,
   config.setListener(&listener);
   return mlir::applyOpPatternsGreedily(
       ops, patterns, config, changed, allErased);
+}
+
+void NamePreservingListener::notifyOperationReplaced(
+    Operation *op, Operation *replacement) {
+  updater.notifyOperationReplaced(op, replacement);
+  ForwardingListener::notifyOperationReplaced(op, replacement);
+}
+
+void NamePreservingListener::notifyOperationReplaced(
+    Operation *op, ValueRange replacements) {
+  updater.notifyOperationReplaced(op, replacements);
+  ForwardingListener::notifyOperationReplaced(op, replacements);
 }
 
 void ResultNamesUpdater::notifyOperationReplaced(
