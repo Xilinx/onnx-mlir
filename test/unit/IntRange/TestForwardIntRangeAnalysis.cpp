@@ -431,6 +431,199 @@ void quotientRemainderRefinement(Test &t) {
   }
 }
 
+void deferredFoldableSkipAndAnalyze(Test &t) {
+  auto mod = parseSourceString<ModuleOp>(R"mlir(
+    func.func @deferred(%x: tensor<4xi64>)
+        -> (tensor<4xi64>, tensor<4xi64>, tensor<4xi64>, tensor<2xi64>) {
+      %captured = "onnx.Constant"() {value = dense<[2, 5]> : tensor<2xi64>} : () -> tensor<2xi64>
+      %delta = "onnx.Constant"() {value = dense<3> : tensor<i64>} : () -> tensor<i64>
+      %src = "onnx.InitializerSource"() {
+        kind = "external_data", length = 32 : i64, name = "src",
+        offset = 0 : i64, path = "/not/read", scope = []
+      } : () -> tensor<4xi64>
+      %resClipped, %resDirect, %resForwarded = "onnx.DeferredFoldable"(%src, %delta, %captured) ({
+      ^bb0(%srcArg: tensor<4xi64>, %deltaArg: tensor<i64>, %capArg: tensor<2xi64>):
+        %lo = "onnx.Constant"() {value = dense<0> : tensor<i64>} : () -> tensor<i64>
+        %hi = "onnx.Constant"() {value = dense<10> : tensor<i64>} : () -> tensor<i64>
+        %clipped = "onnx.Clip"(%srcArg, %lo, %hi) : (tensor<4xi64>, tensor<i64>, tensor<i64>) -> tensor<4xi64>
+        %shifted = "onnx.Add"(%clipped, %deltaArg) : (tensor<4xi64>, tensor<i64>) -> tensor<4xi64>
+        %bodyConst = "onnx.Constant"() {value = dense<[1, 4, 2, 3]> : tensor<4xi64>} : () -> tensor<4xi64>
+        onnx.Yield %shifted, %bodyConst, %capArg : tensor<4xi64>, tensor<4xi64>, tensor<2xi64>
+      }) : (tensor<4xi64>, tensor<i64>, tensor<2xi64>) -> (tensor<4xi64>, tensor<4xi64>, tensor<2xi64>)
+      %downstream = "onnx.Add"(%x, %resClipped) : (tensor<4xi64>, tensor<4xi64>) -> tensor<4xi64>
+      return %downstream, %resClipped, %resDirect, %resForwarded
+          : tensor<4xi64>, tensor<4xi64>, tensor<4xi64>, tensor<2xi64>
+    }
+  )mlir",
+      &t.context);
+  t.check(static_cast<bool>(mod), "parse deferred foldable module");
+  auto fn = *mod->getOps<func::FuncOp>().begin();
+  SmallVector<ONNXConstantOp> topConsts(fn.getOps<ONNXConstantOp>());
+  Value captured = topConsts[0].getResult();
+  Value delta = topConsts[1].getResult();
+  Value src = (*fn.getOps<ONNXInitializerSourceOp>().begin()).getResult();
+  auto deferred = *fn.getOps<ONNXDeferredFoldableOp>().begin();
+  Value resClipped = deferred.getResult(0);
+  Value resDirect = deferred.getResult(1);
+  Value resForwarded = deferred.getResult(2);
+  Value downstream = (*fn.getOps<ONNXAddOp>().begin()).getResult();
+  Block &body = deferred.getBody().front();
+  Value bodyClipped = (*body.getOps<ONNXClipOp>().begin()).getResult();
+  Value bodyShifted = (*body.getOps<ONNXAddOp>().begin()).getResult();
+
+  // 1. Default skipOpsWithRegions = true: DeferredFoldable is a conservative
+  //    boundary, its body is not traversed, captured lazy constants are not
+  //    evaluated, and entryRanges/refinedRanges still apply to its results.
+  {
+    ConstantIntRangeCache cache;
+    ForwardIntRangeAnalysisOptions options;
+    options.constantCache = &cache;
+    options.entryRanges.try_emplace(fn.getArgument(0), sInterval(64, 1, 2));
+    auto solver = runForwardIntRangeAnalysis(fn, std::move(options));
+    t.check(static_cast<bool>(solver), "skip DeferredFoldable solver succeeds");
+    t.check(lookupForwardIntRange(*solver, src) ==
+                IntegerValueRange::getMaxRange(src),
+        "InitializerSource stays unmaterialized with full range");
+    t.check(lookupForwardIntRange(*solver, resClipped) ==
+                IntegerValueRange::getMaxRange(resClipped),
+        "skipped DeferredFoldable result 0 receives full range");
+    t.check(lookupForwardIntRange(*solver, resDirect) ==
+                IntegerValueRange::getMaxRange(resDirect),
+        "skipped DeferredFoldable result 1 receives full range");
+    t.check(lookupForwardIntRange(*solver, resForwarded) ==
+                IntegerValueRange::getMaxRange(resForwarded),
+        "skipped DeferredFoldable result 2 receives full range");
+    t.check(lookupForwardIntRange(*solver, downstream) ==
+                IntegerValueRange::getMaxRange(downstream),
+        "downstream Add over skipped DeferredFoldable receives full range");
+    t.check(!cache.contains(captured) && !cache.contains(delta),
+        "skipped DeferredFoldable does not lazily evaluate captured constants");
+    t.check(lookupForwardIntRange(*solver, bodyClipped).isUninitialized() &&
+                lookupForwardIntRange(*solver, bodyShifted).isUninitialized(),
+        "skipped DeferredFoldable body ops remain uninitialized");
+  }
+
+  // 1b. Skipped DeferredFoldable honors entryRanges and refinedRanges.
+  {
+    ForwardIntRangeAnalysisOptions options;
+    options.entryRanges.try_emplace(fn.getArgument(0), sInterval(64, 1, 2));
+    options.entryRanges.try_emplace(resClipped, sInterval(64, 0, 20));
+    options.refinedRanges.try_emplace(resClipped, sInterval(64, 5, 10));
+    auto solver = runForwardIntRangeAnalysis(fn, std::move(options));
+    t.check(static_cast<bool>(solver),
+        "skipped DeferredFoldable seeded solver succeeds");
+    t.checkSignedRange(*solver, resClipped, 64, 5, 10,
+        "skipped DeferredFoldable applies entryRanges and refinedRanges");
+    t.checkSignedRange(*solver, downstream, 64, 6, 12,
+        "downstream Add consumes seeded skipped DeferredFoldable range");
+  }
+
+  // 2. skipOpsWithRegions = false with scopeOp = nullptr, scopeOp = fn, and
+  //    scopeBlock = &fn.front(), all with lazyConstants = true.
+  for (int mode = 0; mode < 3; ++mode) {
+    ConstantIntRangeCache cache;
+    ForwardIntRangeAnalysisOptions options;
+    options.skipOpsWithRegions = false;
+    options.lazyConstants = true;
+    options.constantCache = &cache;
+    options.entryRanges.try_emplace(fn.getArgument(0), sInterval(64, 1, 2));
+    if (mode == 1)
+      options.scopeOp = fn.getOperation();
+    else if (mode == 2)
+      options.scopeBlock = &fn.front();
+    auto solver = runForwardIntRangeAnalysis(fn, std::move(options));
+    t.check(
+        static_cast<bool>(solver), "analyzed DeferredFoldable solver succeeds");
+    t.check(lookupForwardIntRange(*solver, src) ==
+                IntegerValueRange::getMaxRange(src),
+        "InitializerSource stays unmaterialized with full range when analyzing "
+        "DeferredFoldable");
+    t.check(cache.contains(captured) && cache.contains(delta),
+        "captured lazy constants are initialized when analyzing "
+        "DeferredFoldable");
+    t.checkSignedRange(*solver, bodyClipped, 64, 0, 10,
+        "Clip inside DeferredFoldable narrows InitializerSource to [0, 10]");
+    t.checkSignedRange(*solver, bodyShifted, 64, 3, 13,
+        "Add inside DeferredFoldable propagates captured constant to [3, 13]");
+    t.checkSignedRange(*solver, resClipped, 64, 3, 13,
+        "DeferredFoldable yields body op range [3, 13]");
+    t.checkSignedRange(*solver, resDirect, 64, 1, 4,
+        "DeferredFoldable lazily initializes directly yielded body constant");
+    t.checkSignedRange(*solver, resForwarded, 64, 2, 5,
+        "DeferredFoldable forwards captured constant range [2, 5]");
+    t.checkSignedRange(*solver, downstream, 64, 4, 15,
+        "downstream Add propagates DeferredFoldable range to [4, 15]");
+  }
+
+  // 3. refinedRanges intersects with DeferredFoldable yielded bounds.
+  {
+    ForwardIntRangeAnalysisOptions options;
+    options.skipOpsWithRegions = false;
+    options.entryRanges.try_emplace(fn.getArgument(0), sInterval(64, 1, 2));
+    options.refinedRanges.try_emplace(resClipped, sInterval(64, 6, 9));
+    auto solver = runForwardIntRangeAnalysis(fn, std::move(options));
+    t.check(
+        static_cast<bool>(solver), "refined DeferredFoldable solver succeeds");
+    t.checkSignedRange(*solver, resClipped, 64, 6, 9,
+        "refinedRanges narrows analyzed DeferredFoldable result to [6, 9]");
+    t.checkSignedRange(*solver, downstream, 64, 7, 11,
+        "downstream Add sees refined DeferredFoldable result [7, 11]");
+  }
+
+  // 4. excludedOps and excludeOp override skipOpsWithRegions = false.
+  for (bool usePredicate : {false, true}) {
+    ConstantIntRangeCache cache;
+    ForwardIntRangeAnalysisOptions options;
+    options.skipOpsWithRegions = false;
+    options.constantCache = &cache;
+    if (usePredicate)
+      options.excludeOp = [](Operation *op) {
+        return isa<ONNXDeferredFoldableOp>(op);
+      };
+    else
+      options.excludedOps.insert(deferred.getOperation());
+    auto solver = runForwardIntRangeAnalysis(fn, std::move(options));
+    t.check(
+        static_cast<bool>(solver), "excluded DeferredFoldable solver succeeds");
+    t.check(lookupForwardIntRange(*solver, resClipped) ==
+                IntegerValueRange::getMaxRange(resClipped),
+        "excluded DeferredFoldable receives full range");
+    t.check(!cache.contains(captured) && !cache.contains(delta),
+        "excluded DeferredFoldable skips lazy constant captures");
+    t.check(lookupForwardIntRange(*solver, bodyShifted).isUninitialized(),
+        "excluded DeferredFoldable body is not traversed");
+  }
+
+  // 5. Module-rooted analysis still descends into func.func under both
+  //    skipOpsWithRegions = true and skipOpsWithRegions = false.
+  {
+    ForwardIntRangeAnalysisOptions skipOpts;
+    skipOpts.entryRanges.try_emplace(fn.getArgument(0), sInterval(64, 1, 2));
+    auto skipSolver =
+        runForwardIntRangeAnalysis(mod.get(), std::move(skipOpts));
+    t.check(
+        static_cast<bool>(skipSolver), "module-rooted skip solver succeeds");
+    t.check(lookupForwardIntRange(*skipSolver, resClipped) ==
+                IntegerValueRange::getMaxRange(resClipped),
+        "module-rooted skip solver assigns full range to DeferredFoldable");
+    t.check(lookupForwardIntRange(*skipSolver, bodyShifted).isUninitialized(),
+        "module-rooted skip solver does not traverse DeferredFoldable body");
+
+    ForwardIntRangeAnalysisOptions analyzeOpts;
+    analyzeOpts.skipOpsWithRegions = false;
+    analyzeOpts.scopeOp = fn.getOperation();
+    analyzeOpts.entryRanges.try_emplace(fn.getArgument(0), sInterval(64, 1, 2));
+    auto analyzeSolver =
+        runForwardIntRangeAnalysis(mod.get(), std::move(analyzeOpts));
+    t.check(static_cast<bool>(analyzeSolver),
+        "module-rooted analyzed solver succeeds");
+    t.checkSignedRange(*analyzeSolver, resClipped, 64, 3, 13,
+        "module-rooted solver analyzes DeferredFoldable inside scopeOp");
+    t.checkSignedRange(*analyzeSolver, downstream, 64, 4, 15,
+        "module-rooted solver propagates DeferredFoldable range downstream");
+  }
+}
+
 } // namespace
 
 int main() {
@@ -441,6 +634,7 @@ int main() {
   scopeAndExclusions(test);
   bidirectionalRefinementAndContradiction(test);
   quotientRemainderRefinement(test);
+  deferredFoldableSkipAndAnalyze(test);
   if (!test.good)
     llvm::errs() << "ONNX forward integer range analysis tests failed\n";
   return !test.good;

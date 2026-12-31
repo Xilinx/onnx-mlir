@@ -61,7 +61,7 @@ dtype.
 
 | Operations | Inference |
 | --- | --- |
-| Constant | Integer bounds from dense or disposable elements, with splats read once. Scalar and list integer attributes are also handled. Unmaterialized `InitializerSource` and `DeferredFoldable` operations are not read and retain full ranges until materialized. |
+| Constant | Integer bounds from dense or disposable elements, with splats read once. Scalar and list integer attributes are also handled. Unmaterialized `InitializerSource` operations are not read and retain full ranges until materialized; `DeferredFoldable` operations do not attach `InferIntRangeInterface` directly and are handled through `ForwardIntRangeAnalysis` when `skipOpsWithRegions` is false. |
 | Identity, Reshape, Transpose, Squeeze, Unsqueeze, Flatten, Slice, Expand, Tile, Gather, GatherElements, GatherND, Split | Forward the data operand's range to each integer result. |
 | Add, Sub, Mul | Use MLIR's arithmetic helpers, which account for the actual integer width. Sub also recognizes `x - (x / c) * c` for nonnegative `x` and a positive constant `c`. |
 | Div | Signed truncating or unsigned division, according to the integer type. |
@@ -126,7 +126,16 @@ Compared with upstream `mlir::dataflow::IntegerRangeAnalysis`:
   forward bounds while preserving forward bounds on contradictory intersections.
 - `options.scopeOp`, `options.scopeBlock`, `options.skipOpsWithRegions`,
   `options.excludedOps`, and `options.excludeOp` bound which operations are
-  analyzed and assign entry states to excluded or out-of-scope operations.
+  analyzed and assign entry states to excluded or out-of-scope operations. When
+  `options.skipOpsWithRegions` is true (default), region-bearing operations
+  (including `RegionBranchOpInterface` operations such as
+  `onnx.DeferredFoldable`) are treated as conservative boundaries without
+  traversing their regions. When `options.skipOpsWithRegions` is false,
+  `onnx.DeferredFoldable` bodies are analyzed (including under `scopeOp` or
+  `scopeBlock` covering the enclosing `onnx.DeferredFoldable`), lazily
+  initializing captured or yielded `onnx.Constant` values and intersecting
+  `options.refinedRanges` on yielded results while keeping unmaterialized
+  `onnx.InitializerSource` captures at full range.
 - `options.enableQuotientRemainderRefinement` (enabled by default) recognizes
   non-local `x - (x / c) * c` and `x - c * (x / c)` patterns for nonnegative
   `x` and positive singleton `c`, including distinct SSA values (such as
@@ -134,8 +143,9 @@ Compared with upstream `mlir::dataflow::IntegerRangeAnalysis`:
 
 The unit test `TestForwardIntRangeAnalysis` exercises dynamic-shape singleton
 bounds, invalid seed handling, lazy/eager constant caching, scoping and
-exclusions, bidirectional refinement with `BackwardIntRangeAnalysis`, and
-non-local quotient-remainder refinement.
+exclusions, `skipOpsWithRegions` and `onnx.DeferredFoldable` handling,
+bidirectional refinement with `BackwardIntRangeAnalysis`, and non-local
+quotient-remainder refinement.
 
 For propagating consumer integer bounds upstream to operands, see
 [Backward integer range inference](BackwardIntegerRangeInference.md).
