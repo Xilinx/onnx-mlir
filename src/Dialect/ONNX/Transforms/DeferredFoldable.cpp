@@ -486,6 +486,8 @@ std::optional<int64_t> getTransposedQuantizationAxis(
 // independent of the passes and options that fold materialized constants.
 LogicalResult normalizeDeferredDataMovement(
     Operation *op, RewriterBase &rewriter) {
+  // A follow-up will replace this list with a tensor data movement interface
+  // that identifies which operands supply the elements of each result.
   if (!isa_and_nonnull<ONNXSliceOp, ONNXTransposeOp, ONNXReshapeOp,
           ONNXSqueezeOp, ONNXUnsqueezeOp, ONNXTileOp, ONNXSplitOp,
           tosa::ReshapeOp, tosa::SliceOp, tosa::TransposeOp, tosa::TileOp>(op))
@@ -497,6 +499,11 @@ LogicalResult normalizeDeferredDataMovement(
     return failure();
   if (OpOperand *data = dqOp.getPerTensorDataOperand())
     return moveDataMovementBeforeDequantization(op, *data, rewriter);
+  // Per-channel DQ sinking needs the quantized axis and a mapping through
+  // the movement. Blocked DQ also needs its parameter tensors transformed.
+  // Generalizing this needs axis and block information from the DQ interface
+  // or the quantized type. Here only per-channel ONNX DQ through Transpose
+  // is supported.
   if (!isa<ONNXTransposeOp, tosa::TransposeOp>(op))
     return failure();
   auto onnxDQ = dyn_cast<ONNXDequantizeLinearOp>(dqOp.getOperation());
