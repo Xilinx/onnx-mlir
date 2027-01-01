@@ -1,6 +1,6 @@
 //===- foldDqBinaryQPattern.cpp - Remove DQ-Binary-Q chains -----*- C++ -*-===//
 //
-// (c) Copyright 2022 - 2025 Advanced Micro Devices, Inc. All Rights Reserved.
+// (c) Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
 //
 //===----------------------------------------------------------------------===//
 
@@ -19,6 +19,7 @@
 #include "src/Dialect/ONNX/ElementsAttr/WideNum.hpp"
 #include "src/Dialect/ONNX/ONNXOps.hpp"
 #include "src/Dialect/ONNX/ONNXOps/OpHelper.hpp"
+#include "src/Dialect/ONNX/Transforms/ResultNamesUpdater.hpp"
 #include "src/Pass/Passes.hpp"
 #include "llvm/ADT/STLExtras.h"
 #include <algorithm>
@@ -912,9 +913,7 @@ public:
       rewriter.setInsertionPoint(sharedDq);
       auto privateDq = cast<ONNXDequantizeLinearOp>(
           rewriter.clone(*sharedDq.getOperation()));
-      // The clone must not claim the shared DQ's tensor or node name.
-      privateDq->removeAttr("ResultNames");
-      privateDq->removeAttr("onnx_node_name");
+      clearONNXNameAttrs(privateDq);
       rewriter.modifyOpInPlace(op, [&] {
         op->replaceUsesOfWith(sharedDq.getResult(), privateDq.getResult());
       });

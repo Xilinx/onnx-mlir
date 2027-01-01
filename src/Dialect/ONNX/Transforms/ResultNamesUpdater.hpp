@@ -7,6 +7,10 @@
 
 namespace onnx_mlir {
 
+/// Remove the ONNX node name and ResultNames from a rebuilt or cloned
+/// operation so it can receive its own name metadata.
+void clearONNXNameAttrs(mlir::Operation *op);
+
 class ResultNamesUpdater : public mlir::RewriterBase::Listener {
 public:
   void notifyOperationReplaced(

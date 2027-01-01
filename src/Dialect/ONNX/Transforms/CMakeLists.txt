@@ -158,6 +158,7 @@ add_onnx_mlir_library(OMONNXRewrite
 
   LINK_LIBS PUBLIC
   MLIRAsmParser
+  MLIRDialectUtils
   MLIRQuantDialect
   MLIRTosaDialect
   MLIRTransforms

@@ -130,6 +130,12 @@ LogicalResult ONNXDequantizeLinearOp::verify() {
   return success();
 }
 
+OpOperand *ONNXDequantizeLinearOp::getPerTensorDataOperand() {
+  if (getBlockSize() != 0 || !isPerTensorDequant(*this))
+    return nullptr;
+  return &getXMutable();
+}
+
 //===----------------------------------------------------------------------===//
 // Shape Inference
 //===----------------------------------------------------------------------===//

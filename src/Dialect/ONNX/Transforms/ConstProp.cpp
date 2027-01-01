@@ -2391,6 +2391,8 @@ public:
 
   LogicalResult matchAndRewrite(
       ONNXOp op, PatternRewriter &rewriter) const override {
+    if (!op->getOperand(0).template getDefiningOp<ONNXDequantizeLinearOp>())
+      return failure();
     return sinkPerTensorDequantizationAfterDataMovement(op, rewriter);
   }
 };

@@ -2175,7 +2175,10 @@ def gen_op_def(schema, with_version=False):
         traits.append("ConstantLike")
 
     if domain == "" and schema.name == "DequantizeLinear":
-        traits.append("DequantizationOpInterface")
+        traits.append(
+            "DeclareOpInterfaceMethods<DequantizationOpInterface, "
+            '["getPerTensorDataOperand"]>'
+        )
 
     # OpsWithShapeInference:
     # Now the ShapeInference traits are added to all operation.

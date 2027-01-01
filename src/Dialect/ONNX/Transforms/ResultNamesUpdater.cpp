@@ -110,6 +110,11 @@ LogicalResult applyOpPatternsGreedilyWithResultNames(ArrayRef<Operation *> ops,
       ops, patterns, config, changed, allErased);
 }
 
+void clearONNXNameAttrs(Operation *op) {
+  op->removeAttr("onnx_node_name");
+  op->removeAttr("ResultNames");
+}
+
 void NamePreservingListener::notifyOperationReplaced(
     Operation *op, Operation *replacement) {
   updater.notifyOperationReplaced(op, replacement);
