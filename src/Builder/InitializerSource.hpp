@@ -21,6 +21,11 @@ struct InitializerSourceCache;
 mlir::FailureOr<mlir::ElementsAttr> loadInitializerSource(
     mlir::ONNXInitializerSourceOp op, InitializerSourceCache &cache);
 
+// Read a non-input source for a speculative match. Report failure without
+// emitting read errors. The source remains replaceable until materialized.
+mlir::FailureOr<mlir::ElementsAttr> probeInitializerSource(
+    mlir::ONNXInitializerSourceOp op, InitializerSourceCache &cache);
+
 // Reads one source and replaces all its uses with a compiler-owned constant,
 // making the initializer part of the compiled-model semantics rather than a
 // replaceable source. Preserves discardable metadata. On failure, leaves the
